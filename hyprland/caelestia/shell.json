@@ -66,6 +66,12 @@
             "hiddenIcons": [
                 "org.kde.DiscoverNotifier",
                 "Discover Notifier_org.kde.DiscoverNotifier"
+            ],
+            "iconSubs": [
+                {
+                    "id": "Easy Effects",
+                    "icon": "com.github.wwmm.easyeffects"
+                }
             ]
         }
     },
