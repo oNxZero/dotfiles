@@ -3,8 +3,13 @@
 local ok, pc = pcall(require, "pc")
 if not ok then pc = {} end
 
--- Monitors
-for _, m in ipairs(pc.monitors or {}) do hl.monitor(m) end
+-- Monitors. Refresh rates you picked in the displays menu (Super+Shift+D) win
+local picked, rates = pcall(dofile, (os.getenv("XDG_STATE_HOME") or os.getenv("HOME") .. "/.local/state") .. "/caelestia/displays.lua")
+if not picked or type(rates) ~= "table" then rates = {} end
+for _, m in ipairs(pc.monitors or {}) do
+    m.mode = rates[m.output] or m.mode
+    hl.monitor(m)
+end
 if pc.main then hl.config({ cursor = { default_monitor = pc.main } }) end
 
 -- Four desktops on the main monitor, the one with the bar just has one (5)
@@ -53,6 +58,9 @@ hl.bind("SUPER + Space", hl.dsp.global("caelestia:apps"))
 hl.bind("SUPER + F1", hl.dsp.global("caelestia:keys"))
 hl.bind("SUPER + M", hl.dsp.global("caelestia:mixer"))
 hl.bind("SUPER + SHIFT + W", hl.dsp.global("caelestia:wallpaperPicker"))
+-- Super+Shift+D: displays, Super+Shift+N: quick notes
+hl.bind("SUPER + SHIFT + D", hl.dsp.global("caelestia:displays"))
+hl.bind("SUPER + SHIFT + N", hl.dsp.global("caelestia:notes"))
 
 -- Super+G: all four desktops, like the grid view in KDE
 hl.bind("SUPER + G", hl.dsp.global("caelestia:overview"))
@@ -99,7 +107,7 @@ hl.bind("CTRL + SUPER + Escape", hl.dsp.exec_cmd("hyprctl kill"))
 hl.bind("F12", hl.dsp.global("com.discordapp.Discord:discord-toggle-deafen"))
 
 -- Menus over the whole screen: open and close softly. Small cards grow a little, full-screen ones only fade
-hl.layer_rule({ match = { namespace = "caelestia-(clipboard|emoji|keys|mixer|wallpapers)" }, animation = "popin 92%" })
+hl.layer_rule({ match = { namespace = "caelestia-(clipboard|emoji|keys|mixer|wallpapers|displays|notes)" }, animation = "popin 92%" })
 hl.layer_rule({ match = { namespace = "caelestia-(overview|switcher)" }, animation = "fade" })
 hl.animation({ leaf = "layersIn", enabled = true, speed = 3, bezier = "emphasizedDecel", style = "slide" })
 hl.animation({ leaf = "layersOut", enabled = true, speed = 2, bezier = "standard", style = "slide" })

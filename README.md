@@ -59,6 +59,9 @@ Every file is saved before it changes. This takes back the last run of the insta
 | Alt + Tab | switch windows |
 | Super + F1 | every key on one page |
 | Super + M | sound mixer: volume and device for every app |
+| Super + Shift + D | displays: brightness, refresh rate, switch a monitor off |
+| Super + Shift + N | quick notes, saved by themselves |
+| Super, then type `20 min pizza` | timer or reminder, also `18:30 call mom` |
 | Super + Shift + W | wallpapers |
 | Super + V | clipboard history |
 | Super + . | emojis |

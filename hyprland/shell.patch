@@ -2404,10 +2404,10 @@ index d9a0728..1971564 100644
      }
  }
 diff --git a/modules/bar/popouts/Battery.qml b/modules/bar/popouts/Battery.qml
-index c5c6ddb..2a29dfc 100644
+index c5c6ddb..2fc6cff 100644
 --- a/modules/bar/popouts/Battery.qml
 +++ b/modules/bar/popouts/Battery.qml
-@@ -1,270 +1,91 @@
+@@ -1,270 +1,144 @@
  pragma ComponentBehavior: Bound
  
 +// Power modes with names. This is a PC, so there is no battery to talk about.
@@ -2425,7 +2425,9 @@ index c5c6ddb..2a29dfc 100644
 -        const day = Math.floor(s / 86400);
 -        const hr = Math.floor(s / 3600) % 24;
 -        const min = Math.floor(s / 60) % 60;
--
++    width: 310
++    spacing: Tokens.spacing.extraSmall
+ 
 -        let comps = [];
 -        if (day > 0)
 -            comps.push(Tr.trN("%n day", "%n days", day));
@@ -2435,8 +2437,12 @@ index c5c6ddb..2a29dfc 100644
 -            comps.push(Tr.trN("%n min", "%n mins", min));
 -
 -        return comps.join(Tr.trCtx(", ", "duration component separator"));
--    }
--
++    StyledText {
++        text: "Power mode"
++        font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
++        bottomPadding: Tokens.padding.small
+     }
+ 
 -    function powerProfileToString(p: int): string {
 -        switch (p) {
 -        case PowerProfile.Balanced:
@@ -2448,8 +2454,13 @@ index c5c6ddb..2a29dfc 100644
 -        default:
 -            return Tr.trCtx("Unknown", "power profile");
 -        }
--    }
--
++    Mode {
++        profile: PowerProfile.Performance
++        icon: "rocket_launch"
++        name: "Performance"
++        info: "Full speed, best for games"
+     }
+ 
 -    function perfDegradationToString(p: int): string {
 -        switch (p) {
 -        case PerformanceDegradationReason.HighTemperature:
@@ -2459,21 +2470,26 @@ index c5c6ddb..2a29dfc 100644
 -        default:
 -            return Tr.tr("Unknown reason");
 -        }
--    }
--
--    spacing: Tokens.spacing.medium
--    width: Tokens.sizes.bar.batteryWidth
-+    width: 310
-+    spacing: Tokens.spacing.extraSmall
- 
-     StyledText {
--        text: UPower.displayDevice.isLaptopBattery ? Tr.trCtx("Remaining: %1%", "battery remaining").arg(Math.round(UPower.displayDevice.percentage * 100)) : Tr.tr("No battery detected")
-+        text: "Power mode"
-+        font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
-+        bottomPadding: Tokens.padding.small
++    Mode {
++        profile: PowerProfile.Balanced
++        icon: "balance"
++        name: "Balanced"
++        info: "For everyday use"
      }
  
+-    spacing: Tokens.spacing.medium
+-    width: Tokens.sizes.bar.batteryWidth
+-
 -    StyledText {
+-        text: UPower.displayDevice.isLaptopBattery ? Tr.trCtx("Remaining: %1%", "battery remaining").arg(Math.round(UPower.displayDevice.percentage * 100)) : Tr.tr("No battery detected")
++    Mode {
++        profile: PowerProfile.PowerSaver
++        icon: "energy_savings_leaf"
++        name: "Power saver"
++        info: "Slower, but cool and quiet"
+     }
+ 
+     StyledText {
 -        width: parent.width
 -        wrapMode: Text.WordWrap
 -
@@ -2495,11 +2511,11 @@ index c5c6ddb..2a29dfc 100644
 -                return Tr.tr("Fully charged!");
 -            return Tr.tr("Calculating time until charged...");
 -        }
-+    Mode {
-+        profile: PowerProfile.Performance
-+        icon: "rocket_launch"
-+        name: "Performance"
-+        info: "Full speed, best for games"
++        visible: Batteries.list.length > 0
++        topPadding: Tokens.padding.medium
++        text: "Batteries"
++        font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
++        bottomPadding: Tokens.padding.small
      }
  
 -    Loader {
@@ -2516,20 +2532,30 @@ index c5c6ddb..2a29dfc 100644
 -
 -            color: Colours.palette.m3error
 -            radius: Tokens.rounding.large
--
++    Repeater {
++        model: Batteries.list
+ 
 -            Column {
 -                id: child
--
++        Item {
++            id: device
+ 
 -                anchors.centerIn: parent
--
++            required property var modelData
++            readonly property bool low: modelData.level <= 20 && !modelData.charging
+ 
 -                Row {
 -                    anchors.horizontalCenter: parent.horizontalCenter
 -                    spacing: Tokens.spacing.small
--
++            width: root.width
++            implicitHeight: 40
+ 
 -                    MaterialIcon {
 -                        anchors.verticalCenter: parent.verticalCenter
 -                        anchors.verticalCenterOffset: -font.pointSize / 10
--
++            MaterialIcon {
++                id: deviceIcon
+ 
 -                        text: "warning"
 -                        color: Colours.palette.m3onError
 -                    }
@@ -2557,15 +2583,15 @@ index c5c6ddb..2a29dfc 100644
 -                    text: root.perfDegradationToString(PowerProfiles.degradationReason)
 -                    color: Colours.palette.m3onError
 -                }
--            }
++                anchors.left: parent.left
++                anchors.leftMargin: 14
++                anchors.verticalCenter: parent.verticalCenter
++                text: device.modelData.icon
++                color: device.low ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
+             }
 -        }
-+    Mode {
-+        profile: PowerProfile.Balanced
-+        icon: "balance"
-+        name: "Balanced"
-+        info: "For everyday use"
-     }
- 
+-    }
+-
 -    StyledRect {
 -        id: profiles
 -
@@ -2592,7 +2618,7 @@ index c5c6ddb..2a29dfc 100644
 -            color: Colours.palette.m3primary
 -            radius: Tokens.rounding.full
 -            state: profiles.current
--
+ 
 -            states: [
 -                State {
 -                    name: saver.icon
@@ -2619,7 +2645,16 @@ index c5c6ddb..2a29dfc 100644
 -
 -            transitions: Transition {
 -                AnchorAnim {}
--            }
++            StyledText {
++                anchors.left: deviceIcon.right
++                anchors.leftMargin: 12
++                anchors.right: percent.left
++                anchors.rightMargin: 12
++                anchors.verticalCenter: parent.verticalCenter
++                text: device.modelData.name
++                textFormat: Text.PlainText
++                elide: Text.ElideRight
+             }
 -        }
 -
 -        Profile {
@@ -2641,22 +2676,25 @@ index c5c6ddb..2a29dfc 100644
 -            profile: PowerProfile.Balanced
 -            icon: "balance"
 -        }
--
+ 
 -        Profile {
 -            id: perf
--
++            StyledText {
++                id: percent
+ 
 -            anchors.verticalCenter: parent.verticalCenter
 -            anchors.right: parent.right
 -            anchors.rightMargin: Tokens.padding.extraSmall
 -
 -            profile: PowerProfile.Performance
 -            icon: "rocket_launch"
--        }
-+    Mode {
-+        profile: PowerProfile.PowerSaver
-+        icon: "energy_savings_leaf"
-+        name: "Power saver"
-+        info: "Slower, but cool and quiet"
++                anchors.right: parent.right
++                anchors.rightMargin: 14
++                anchors.verticalCenter: parent.verticalCenter
++                text: device.modelData.charging ? `Charging, ${device.modelData.level}%` : `${device.modelData.level}%`
++                color: device.low ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
++            }
+         }
      }
  
 -    component Fill: AnchorChanges {
@@ -3393,6 +3431,348 @@ index 0000000..3213894
 +        }
 +    }
 +}
+diff --git a/modules/clipboard/Displays.qml b/modules/clipboard/Displays.qml
+new file mode 100644
+index 0000000..96673f9
+--- /dev/null
++++ b/modules/clipboard/Displays.qml
+@@ -0,0 +1,336 @@
++pragma ComponentBehavior: Bound
++
++// Super+Shift+D: brightness, refresh rate, and switching a monitor off.
++import QtQuick
++import QtQuick.Layouts
++import Quickshell
++import Quickshell.Io
++import Caelestia.Config
++import qs.components
++import qs.components.controls
++import qs.services
++import qs.utils
++
++MenuCard {
++    id: root
++
++    property var monitors: []
++    property var places: ({}) // Where a monitor is, also while it is off
++    property var trial: null // A new refresh rate you have not confirmed yet: { name, old, seconds }
++    readonly property int running: monitors.filter(m => !m.disabled).length
++
++    function where(m: var, all: var): string {
++        if (all.length < 2)
++            return "Monitor";
++        const xs = [...new Set(all.map(o => o.x))].sort((a, b) => a - b);
++        const ys = [...new Set(all.map(o => o.y))].sort((a, b) => a - b);
++        if (xs.length === 1 && ys.length === 2)
++            return m.y === ys[0] ? "Top monitor" : "Bottom monitor";
++        if (xs.length === 2 && all.length === 2)
++            return m.x === xs[0] ? "Left monitor" : "Right monitor";
++        return `Monitor ${m.name}`;
++    }
++
++    function rates(m: var): var {
++        const now = Math.round(m.refreshRate);
++        const all = (m.availableModes ?? []).filter(s => s.startsWith(`${m.width}x${m.height}@`)).map(s => Math.round(parseFloat(s.split("@")[1])));
++        return [...new Set([...all, now])].sort((a, b) => b - a).slice(0, 6);
++    }
++
++    function apply(name: string, hz: int): void {
++        const m = monitors.find(o => o.name === name);
++        if (!m)
++            return;
++        const mode = `${m.width}x${m.height}@${hz}`;
++        Extra.run("hyprctl", "eval", `hl.monitor({ output = ${Hypr.luaString(name)}, mode = "${mode}", position = "${m.x}x${m.y}", scale = ${m.scale}, transform = ${m.transform} })`);
++        soon.restart();
++    }
++
++    function tryRate(m: var, hz: int): void {
++        const old = trial?.name === m.name ? trial.old : Math.round(m.refreshRate);
++        if (trial && trial.name !== m.name)
++            keep();
++        apply(m.name, hz);
++        trial = hz === old ? null : {
++            name: m.name,
++            old: old,
++            hz: hz,
++            size: `${m.width}x${m.height}`,
++            seconds: 15
++        };
++    }
++
++    function back(): void {
++        if (trial)
++            apply(trial.name, trial.old);
++        trial = null;
++    }
++
++    // Read by hypr-user.lua, so it stays after you log out
++    function keep(): void {
++        let saved = {};
++        const re = /\["([\w-]+)"\] = "([\dx@]+)"/g;
++        const old = store.text();
++        for (let m = re.exec(old); m; m = re.exec(old))
++            saved[m[1]] = m[2];
++        saved[trial.name] = `${trial.size}@${trial.hz}`;
++        store.setText("-- Refresh rates you picked in the displays menu\nreturn {\n" + Object.entries(saved).map(([n, m]) => `    ["${n}"] = "${m}",\n`).join("") + "}\n");
++        trial = null;
++    }
++
++    function setOn(m: var, on: bool): void {
++        if (on)
++            // Your config knows how it was. The others that are off stay off
++            Extra.run("sh", "-c", 'hyprctl reload; sleep 0.3; for m in "$@"; do hyprctl eval "hl.monitor({ output = \\"$m\\", disabled = true })"; done', "sh", ...monitors.filter(o => o.disabled && o.name !== m.name).map(o => o.name));
++        else if (running > 1)
++            Extra.run("hyprctl", "eval", `hl.monitor({ output = ${Hypr.luaString(m.name)}, disabled = true })`);
++        soon.restart();
++    }
++
++    name: "displays"
++    description: "Displays"
++    hint: "A monitor you switch off is back after the next login"
++    onOpening: look.running = true
++    onClosing: back()
++
++    FileView {
++        id: store
++
++        path: `${Paths.state}/displays.lua`
++        blockLoading: true
++        printErrors: false
++    }
++
++    Process {
++        id: look
++
++        command: ["hyprctl", "monitors", "all", "-j"]
++        stdout: StdioCollector {
++            onStreamFinished: {
++                try {
++                    const all = JSON.parse(text);
++                    const on = all.filter(m => !m.disabled);
++                    if (on.length === all.length || !Object.keys(root.places).length) {
++                        const next = {};
++                        for (const m of on)
++                            next[m.name] = [root.where(m, on), m.y * 100000 + m.x];
++                        root.places = next;
++                    }
++                    root.monitors = all.sort((a, b) => (root.places[a.name]?.[1] ?? 1e12) - (root.places[b.name]?.[1] ?? 1e12));
++                } catch (e) {
++                    console.warn("Could not read the monitors", e);
++                }
++            }
++        }
++    }
++
++    Timer {
++        id: soon
++
++        interval: 900
++        onTriggered: look.running = true
++    }
++
++    Timer {
++        running: !!root.trial
++        repeat: true
++        interval: 1000
++        onTriggered: {
++            if (root.trial.seconds <= 1)
++                root.back();
++            else
++                root.trial = Object.assign({}, root.trial, {
++                    seconds: root.trial.seconds - 1
++                });
++        }
++    }
++
++    content: ColumnLayout {
++        spacing: 6
++
++        Repeater {
++            model: ScriptModel {
++                values: root.monitors.map(m => m.name)
++            }
++
++            StyledRect {
++                id: card
++
++                required property string modelData
++                readonly property var info: root.monitors.find(m => m.name === modelData) ?? ({})
++                readonly property bool on: !info.disabled
++                readonly property var light: Brightness.monitors.find(b => b.modelData?.name === modelData) ?? null
++                readonly property bool dims: light?.isDdc || light?.isAppleDisplay || modelData.startsWith("eDP") || false
++
++                Layout.fillWidth: true
++                implicitHeight: inner.implicitHeight + 28
++                radius: Tokens.rounding.large
++                color: Colours.palette.m3surfaceContainer
++                clip: true
++
++                Behavior on implicitHeight {
++                    Anim {
++                        type: Anim.FastSpatial
++                    }
++                }
++
++                ColumnLayout {
++                    id: inner
++
++                    anchors.left: parent.left
++                    anchors.right: parent.right
++                    anchors.top: parent.top
++                    anchors.margins: 14
++                    spacing: 12
++
++                    RowLayout {
++                        Layout.fillWidth: true
++                        spacing: 12
++
++                        MaterialIcon {
++                            text: card.on ? "desktop_windows" : "desktop_access_disabled"
++                            color: card.on ? Colours.palette.m3primary : Colours.palette.m3outline
++                        }
++
++                        ColumnLayout {
++                            Layout.fillWidth: true
++                            spacing: 0
++
++                            StyledText {
++                                Layout.fillWidth: true
++                                text: root.places[card.modelData]?.[0] ?? card.modelData
++                                font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
++                            }
++
++                            StyledText {
++                                Layout.fillWidth: true
++                                text: card.on ? `${card.info.width} × ${card.info.height}  ·  ${card.modelData}` : "Off"
++                                font: Tokens.font.body.small
++                                color: Colours.palette.m3onSurfaceVariant
++                            }
++                        }
++
++                        StyledSwitch {
++                            checked: card.on
++                            enabled: !card.on || root.running > 1 // Never the last one
++                            opacity: enabled ? 1 : 0.4
++                            onToggled: root.setOn(card.info, checked)
++                        }
++                    }
++
++                    RowLayout {
++                        Layout.fillWidth: true
++                        visible: card.on && card.dims
++                        spacing: 12
++
++                        MaterialIcon {
++                            text: "brightness_6"
++                            color: Colours.palette.m3onSurfaceVariant
++                        }
++
++                        CustomMouseArea {
++                            function onWheel(event: WheelEvent): void {
++                                card.light.setBrightness(card.light.brightness + (event.angleDelta.y > 0 ? 0.05 : -0.05));
++                            }
++
++                            Layout.fillWidth: true
++                            implicitHeight: 18
++
++                            StyledSlider {
++                                anchors.fill: parent
++                                value: card.light?.brightness ?? 0
++                                onInteraction: v => card.light.setBrightness(v)
++                            }
++                        }
++
++                        StyledText {
++                            Layout.preferredWidth: 46
++                            horizontalAlignment: Text.AlignRight
++                            text: `${Math.round((card.light?.brightness ?? 0) * 100)}%`
++                            color: Colours.palette.m3onSurfaceVariant
++                        }
++                    }
++
++                    RowLayout {
++                        Layout.fillWidth: true
++                        visible: card.on
++                        spacing: 8
++
++                        MaterialIcon {
++                            Layout.rightMargin: 4
++                            text: "speed"
++                            color: Colours.palette.m3onSurfaceVariant
++                        }
++
++                        Repeater {
++                            model: card.on ? root.rates(card.info) : []
++
++                            TextButton {
++                                required property int modelData
++
++                                isToggle: true
++                                checked: Math.round(card.info.refreshRate) === modelData
++                                text: `${modelData} Hz`
++                                onClicked: root.tryRate(card.info, modelData)
++                            }
++                        }
++
++                        Item {
++                            Layout.fillWidth: true
++                        }
++                    }
++
++                    RowLayout {
++                        Layout.fillWidth: true
++                        visible: root.trial?.name === card.modelData
++                        spacing: 10
++
++                        StyledText {
++                            Layout.fillWidth: true
++                            text: `Keep ${root.trial?.hz ?? 0} Hz? Goes back in ${root.trial?.seconds ?? 0} s`
++                        }
++
++                        TextButton {
++                            type: TextButton.Text
++                            text: "Go back"
++                            onClicked: root.back()
++                        }
++
++                        TextButton {
++                            text: "Keep it"
++                            onClicked: root.keep()
++                        }
++                    }
++                }
++            }
++        }
++
++        StyledRect {
++            Layout.fillWidth: true
++            implicitHeight: 60
++            radius: Tokens.rounding.large
++            color: Colours.palette.m3surfaceContainer
++
++            RowLayout {
++                anchors.fill: parent
++                anchors.margins: 14
++                spacing: 12
++
++                MaterialIcon {
++                    text: "nightlight"
++                    color: Colours.palette.m3primary
++                }
++
++                StyledText {
++                    Layout.fillWidth: true
++                    text: "Night light"
++                }
++
++                StyledSwitch {
++                    checked: NightLight.active
++                    onToggled: NightLight.toggle()
++                }
++            }
++        }
++    }
++}
 diff --git a/modules/clipboard/Emoji.qml b/modules/clipboard/Emoji.qml
 new file mode 100644
 index 0000000..2b9a1dd
@@ -3637,7 +4017,7 @@ index 0000000..2b9a1dd
 +}
 diff --git a/modules/clipboard/Keys.qml b/modules/clipboard/Keys.qml
 new file mode 100644
-index 0000000..fdf3f64
+index 0000000..1414422
 --- /dev/null
 +++ b/modules/clipboard/Keys.qml
 @@ -0,0 +1,301 @@
@@ -3676,7 +4056,7 @@ index 0000000..fdf3f64
 +            {
 +                title: "Menus",
 +                icon: "widgets",
-+                rows: [["Super+F1", "This list"], ["Super+V", "Clipboard"], ["Super+.", "Emojis", "64 period"], ["Super+M", "Sound mixer"], ["Super+Shift+W", "Wallpapers"], ["Super+N", "Notifications"], ["Super+Shift+G", "All panels at once"], ["Super+L", "Lock"], ["Ctrl+Alt+Del", "Power menu", "12 delete"]]
++                rows: [["Super+F1", "This list"], ["Super+V", "Clipboard"], ["Super+.", "Emojis", "64 period"], ["Super+M", "Sound mixer"], ["Super+Shift+D", "Displays"], ["Super+Shift+N", "Quick notes"], ["Super+Shift+W", "Wallpapers"], ["Super+N", "Notifications"], ["Super+Shift+G", "All panels at once"], ["Super+L", "Lock"], ["Ctrl+Alt+Del", "Power menu", "12 delete"]]
 +            }
 +        ],
 +        [
@@ -3942,12 +4322,152 @@ index 0000000..fdf3f64
 +        }
 +    }
 +}
+diff --git a/modules/clipboard/MenuCard.qml b/modules/clipboard/MenuCard.qml
+new file mode 100644
+index 0000000..ab878ce
+--- /dev/null
++++ b/modules/clipboard/MenuCard.qml
+@@ -0,0 +1,134 @@
++pragma ComponentBehavior: Bound
++
++// The frame of a menu in the middle of the screen: opens with its key, closes with Escape or a click next to it.
++import QtQuick
++import Quickshell
++import Quickshell.Hyprland
++import Quickshell.Wayland
++import Caelestia.Config
++import qs.components
++import qs.components.containers
++import qs.components.effects
++import qs.components.misc
++import qs.services
++
++Scope {
++    id: root
++
++    required property string name
++    required property string description
++    required property Component content
++    property string hint
++    property int cardWidth: 720
++    property bool open
++
++    signal opening
++    signal closing
++    signal shown
++
++    function toggle(): void {
++        if (open)
++            closing();
++        else
++            opening();
++        open = !open;
++    }
++
++    Connections {
++        function onMenuRequested(name: string): void {
++            if (name === root.name && !root.open)
++                root.toggle();
++        }
++
++        target: Extra
++    }
++
++    // qmllint disable unresolved-type
++    CustomShortcut {
++        // qmllint enable unresolved-type
++        name: root.name
++        description: root.description
++        onPressed: root.toggle()
++    }
++
++    LazyLoader {
++        active: root.open
++
++        StyledWindow {
++            id: win
++
++            name: root.name
++            screen: Quickshell.screens.find(s => Hypr.monitorFor(s) === Hypr.focusedMonitor) ?? Quickshell.screens[0]
++            WlrLayershell.layer: WlrLayer.Overlay
++            WlrLayershell.exclusionMode: ExclusionMode.Ignore
++            WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
++
++            anchors.top: true
++            anchors.bottom: true
++            anchors.left: true
++            anchors.right: true
++
++            MouseArea {
++                anchors.fill: parent
++                onClicked: root.toggle()
++            }
++
++            Item {
++                anchors.horizontalCenter: parent.horizontalCenter
++                y: Math.max(24, Math.min(win.height * 0.22, win.height - height - 24))
++                width: root.cardWidth
++                height: Math.min((body.item?.implicitHeight ?? 0) + 40 + (hint.visible ? hint.height + 14 : 0), win.height - 48)
++                focus: true
++                Component.onCompleted: {
++                    forceActiveFocus();
++                    root.shown(); // A menu with a text field takes the keys from here
++                }
++                Keys.onEscapePressed: root.toggle()
++
++                Behavior on height {
++                    Anim {
++                        type: Anim.FastSpatial
++                    }
++                }
++
++                Elevation {
++                    anchors.fill: parent
++                    radius: Tokens.rounding.extraLarge
++                    level: 3
++                }
++
++                StyledRect {
++                    anchors.fill: parent
++                    radius: Tokens.rounding.extraLarge
++                    color: Colours.palette.m3surface
++
++                    MouseArea {
++                        anchors.fill: parent // Clicks between things do not close it
++                    }
++                }
++
++                Loader {
++                    id: body
++
++                    anchors.top: parent.top
++                    anchors.left: parent.left
++                    anchors.right: parent.right
++                    anchors.margins: 20
++                    sourceComponent: root.content
++                }
++
++                StyledText {
++                    id: hint
++
++                    visible: text !== ""
++                    anchors.horizontalCenter: parent.horizontalCenter
++                    anchors.bottom: parent.bottom
++                    anchors.bottomMargin: 14
++                    text: root.hint
++                    font: Tokens.font.body.small
++                    color: Colours.palette.m3outline
++                }
++            }
++        }
++    }
++}
 diff --git a/modules/clipboard/Mixer.qml b/modules/clipboard/Mixer.qml
 new file mode 100644
-index 0000000..999a634
+index 0000000..c75bee7
 --- /dev/null
 +++ b/modules/clipboard/Mixer.qml
-@@ -0,0 +1,520 @@
+@@ -0,0 +1,529 @@
 +pragma ComponentBehavior: Bound
 +
 +// Super+M: how loud everything is and where it plays.
@@ -4034,6 +4554,15 @@ index 0000000..999a634
 +        }
 +
 +        target: Audio
++    }
++
++    Connections {
++        function onMenuRequested(name: string): void {
++            if (name === "mixer" && !root.open)
++                root.toggle();
++        }
++
++        target: Extra
 +    }
 +
 +    Process {
@@ -4463,6 +4992,111 @@ index 0000000..999a634
 +                        line.chosen(modelData);
 +                        line.expanded = false;
 +                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/modules/clipboard/Notes.qml b/modules/clipboard/Notes.qml
+new file mode 100644
+index 0000000..4934ec1
+--- /dev/null
++++ b/modules/clipboard/Notes.qml
+@@ -0,0 +1,99 @@
++pragma ComponentBehavior: Bound
++
++// Super+Shift+N: a notepad that saves by itself, into a normal text file.
++import QtQuick
++import QtQuick.Controls
++import Quickshell.Io
++import Caelestia.Config
++import qs.components
++import qs.components.containers
++import qs.services
++import qs.utils
++
++MenuCard {
++    id: root
++
++    property string saved
++    property string typed
++
++    function save(): void {
++        if (typed === saved)
++            return;
++        saved = typed;
++        store.setText(typed);
++    }
++
++    name: "notes"
++    description: "Quick notes"
++    hint: "Saves by itself  ·  Documents/Notes.txt"
++    cardWidth: 640
++
++    onOpening: {
++        store.reload();
++        store.waitForJob();
++        saved = store.text();
++        typed = saved;
++    }
++    onClosing: save()
++
++    FileView {
++        id: store
++
++        path: `${Paths.home}/Documents/Notes.txt`
++        blockLoading: true
++        printErrors: false
++    }
++
++    Timer {
++        id: soon
++
++        interval: 600
++        onTriggered: root.save()
++    }
++
++    content: Item {
++        implicitHeight: 460
++
++        Connections {
++            function onShown(): void {
++                area.forceActiveFocus();
++            }
++
++            target: root
++        }
++
++        StyledFlickable {
++            id: flick
++
++            anchors.fill: parent
++            clip: true
++            contentHeight: height
++
++            TextArea.flickable: TextArea {
++                id: area
++
++                text: root.saved
++                placeholderText: "Write something down"
++                placeholderTextColor: Colours.palette.m3outline
++                color: Colours.palette.m3onSurface
++                selectionColor: Colours.palette.m3primary
++                selectedTextColor: Colours.palette.m3onPrimary
++                font: Tokens.font.body.medium
++                textFormat: TextEdit.PlainText
++                wrapMode: TextEdit.Wrap
++                selectByMouse: true
++                background: null
++                Component.onCompleted: {
++                    text = root.saved; // No longer follows what was saved, or typing would jump
++                    cursorPosition = length;
++                }
++                onTextChanged: {
++                    if (!activeFocus)
++                        return;
++                    root.typed = text;
++                    soon.restart();
 +                }
 +            }
 +        }
@@ -7106,10 +7740,10 @@ index 0000000..86229b0
 +}
 diff --git a/modules/dock/StartMenu.qml b/modules/dock/StartMenu.qml
 new file mode 100644
-index 0000000..6aca0f8
+index 0000000..0fb857a
 --- /dev/null
 +++ b/modules/dock/StartMenu.qml
-@@ -0,0 +1,706 @@
+@@ -0,0 +1,749 @@
 +pragma ComponentBehavior: Bound
 +
 +// Laid out like the KDE start menu: favourites and categories, places, power.
@@ -7197,6 +7831,30 @@ index 0000000..6aca0f8
 +        if (!searching)
 +            return [];
 +        const out = [];
++        const timer = Timers.parse(input.text);
++        if (timer)
++            out.push({
++                name: timer.text ? `Timer: ${timer.text}` : "Timer",
++                sub: `Rings ${Timers.clock(timer.at)}`,
++                glyph: "timer",
++                timer: timer
++            });
++        if (/^(timers?|remind(er)?s?|alarms?|wecker)$/i.test(input.text.trim())) {
++            for (const t of Timers.list)
++                out.push({
++                    name: t.text || "Timer",
++                    sub: `${Timers.left(t.at)} left  ·  Enter stops it`,
++                    glyph: "timer_off",
++                    stop: t.id
++                });
++            if (!Timers.list.length)
++                out.push({
++                    name: "No timer is running",
++                    sub: "Type something like: 20 min pizza",
++                    glyph: "timer",
++                    nothing: true
++                });
++        }
 +        const sum = input.text.trim().replace(/=$/, "").replace(/(\d),(\d)/g, "$1.$2").replace(/×/g, "*").replace(/÷/g, "/");
 +        if (/^[\d\s.+\-*\/^()%]+$/.test(sum) && /\d\s*[+\-*\/^%]/.test(sum)) {
 +            const value = Qalculator.eval(sum, false);
@@ -7216,6 +7874,13 @@ index 0000000..6aca0f8
 +                icon: Extra.iconFor(a.id)
 +            });
 +        const q = input.text.trim().toLowerCase();
++        for (const m of q.length > 2 ? menus.filter(m => ` ${m[1]} ${m[3]}`.toLowerCase().includes(` ${q}`)) : [])
++            out.push({
++                name: m[1],
++                sub: "Menu",
++                glyph: m[2],
++                menu: m[0]
++            });
 +        for (const p of q.length > 1 ? Extra.settingsPages.filter(p => ` ${p.name} ${p.keywords}`.toLowerCase().includes(` ${q}`)).slice(0, 3) : [])
 +            out.push({
 +                name: p.name,
@@ -7233,6 +7898,8 @@ index 0000000..6aca0f8
 +            });
 +        return out;
 +    }
++
++    readonly property var menus: [["displays", "Displays", "desktop_windows", "monitor screen brightness refresh rate hz night light"], ["notes", "Quick notes", "edit_note", "notepad write"], ["mixer", "Sound mixer", "tune", "volume audio"]]
 +
 +    // The files KDE already keeps an index of, plus your own folders, which that index can leave out. Names that start with your text and are not buried deep come first
 +    function ranked(text: string, q: string): var {
@@ -7285,7 +7952,17 @@ index 0000000..6aca0f8
 +    function start(item: var): void {
 +        if (!item)
 +            return;
-+        if (item.copy) {
++        if (item.nothing)
++            return;
++        if (item.stop) {
++            Timers.remove(item.stop);
++            return;
++        }
++        if (item.timer)
++            Timers.add(item.timer);
++        else if (item.menu)
++            Extra.menuRequested(item.menu);
++        else if (item.copy) {
 +            Extra.run("wl-copy", "--", item.copy);
 +            Toaster.toast("Result copied", item.copy, "content_copy");
 +        } else if (item.page)
@@ -7416,7 +8093,7 @@ index 0000000..6aca0f8
 +
 +            StyledText {
 +                visible: input.text === ""
-+                text: "Search apps, files, settings or do maths"
++                text: "Search, do maths, or type: 20 min pizza"
 +                color: Colours.palette.m3outline
 +            }
 +        }
@@ -8462,6 +9139,19 @@ index 1b8740e..c47f466 100644
              Quickshell.execDetached({
                  command: [...GlobalConfig.general.apps.terminal, `${Quickshell.shellDir}/assets/wrap_term_launch.sh`, ...entry.command],
                  workingDirectory: entry.workingDirectory
+diff --git a/modules/lock/NotifGroup.qml b/modules/lock/NotifGroup.qml
+index 5e047a9..d4d78ab 100644
+--- a/modules/lock/NotifGroup.qml
++++ b/modules/lock/NotifGroup.qml
+@@ -98,7 +98,7 @@ StyledRect {
+                 id: materialIconComp
+ 
+                 MaterialIcon {
+-                    text: Icons.getNotifIcon(root.notifs[0]?.summary, root.urgency)
++                    text: root.notifs[0]?.glyph || Icons.getNotifIcon(root.notifs[0]?.summary, root.urgency)
+                     color: root.urgency === "critical" ? Colours.palette.m3onError : root.urgency === "low" ? Colours.palette.m3onSurface : Colours.palette.m3onSecondaryContainer
+                     fontStyle: Tokens.font.icon.large
+                 }
 diff --git a/modules/lock/center/Clock.qml b/modules/lock/center/Clock.qml
 index 01d9bc9..260e9b1 100644
 --- a/modules/lock/center/Clock.qml
@@ -8485,7 +9175,7 @@ index 01d9bc9..260e9b1 100644
          TextMetrics {
              id: minuteMetrics
 diff --git a/modules/notifications/Notification.qml b/modules/notifications/Notification.qml
-index 118cdbe..c645458 100644
+index 118cdbe..3abfe53 100644
 --- a/modules/notifications/Notification.qml
 +++ b/modules/notifications/Notification.qml
 @@ -4,6 +4,7 @@ import QtQuick
@@ -8507,6 +9197,15 @@ index 118cdbe..c645458 100644
  
      color: root.modelData.urgency === NotificationUrgency.Critical ? Colours.palette.m3secondaryContainer : Colours.tPalette.m3surfaceContainer
      radius: Tokens.rounding.large
+@@ -178,7 +179,7 @@ StyledRect {
+                         anchors.verticalCenterOffset: 1
+ 
+                         sourceComponent: MaterialIcon {
+-                            text: Icons.getNotifIcon(root.modelData.summary, root.modelData.urgency)
++                            text: root.modelData.glyph || Icons.getNotifIcon(root.modelData.summary, root.modelData.urgency)
+                             color: root.modelData.urgency === NotificationUrgency.Critical ? Colours.palette.m3onError : root.modelData.urgency === NotificationUrgency.Low ? Colours.palette.m3onSurface : Colours.palette.m3onSecondaryContainer
+                             fontStyle: Tokens.font.icon.medium
+                         }
 @@ -447,12 +448,32 @@ StyledRect {
                  }
              }
@@ -9120,6 +9819,19 @@ index 1b16e2f..5382575 100644
          Keys.onEnterPressed: exec()
          Keys.onReturnPressed: exec()
          Keys.onEscapePressed: root.screenState.session = false
+diff --git a/modules/sidebar/NotifGroup.qml b/modules/sidebar/NotifGroup.qml
+index b2ac4ab..025a196 100644
+--- a/modules/sidebar/NotifGroup.qml
++++ b/modules/sidebar/NotifGroup.qml
+@@ -111,7 +111,7 @@ StyledRect {
+                 id: materialIconComp
+ 
+                 MaterialIcon {
+-                    text: Icons.getNotifIcon(root.activeNotifs[0]?.summary, root.urgency)
++                    text: root.activeNotifs[0]?.glyph || Icons.getNotifIcon(root.activeNotifs[0]?.summary, root.urgency)
+                     color: root.urgency === NotificationUrgency.Critical ? Colours.palette.m3onError : root.urgency === NotificationUrgency.Low ? Colours.palette.m3onSurface : Colours.palette.m3onSecondaryContainer
+                     fontStyle: Tokens.font.icon.medium
+                 }
 diff --git a/modules/switcher/Switcher.qml b/modules/switcher/Switcher.qml
 new file mode 100644
 index 0000000..ccbb8ed
@@ -9752,12 +10464,73 @@ index c83d80a..eb0ca3a 100644
      function getStreamVolume(stream: PwNode): real {
          return stream?.audio?.volume ?? 0;
      }
+diff --git a/services/Batteries.qml b/services/Batteries.qml
+new file mode 100644
+index 0000000..95ae7d6
+--- /dev/null
++++ b/services/Batteries.qml
+@@ -0,0 +1,55 @@
++pragma Singleton
++
++// Batteries of wireless things: mouse, controller, keyboard, Bluetooth headphones. Tells you before one is empty.
++import QtQuick
++import Quickshell
++import Quickshell.Services.UPower
++import Caelestia.State
++import qs.services
++
++Singleton {
++    id: root
++
++    readonly property var list: UPower.devices.values.filter(d => d.ready && d.isPresent && !d.isLaptopBattery && d.type !== UPowerDeviceType.LinePower && d.percentage > 0).map(d => ({
++                name: d.model || "Wireless device",
++                icon: icon(d.type),
++                level: Math.round(d.percentage * 100),
++                charging: d.state === UPowerDeviceState.Charging || d.state === UPowerDeviceState.FullyCharged
++            }))
++    property var warned: ({}) // The lowest level you were already told about
++
++    function icon(type: int): string {
++        switch (type) {
++        case UPowerDeviceType.Mouse:
++            return "mouse";
++        case UPowerDeviceType.Keyboard:
++            return "keyboard";
++        case UPowerDeviceType.GamingInput:
++            return "sports_esports";
++        case UPowerDeviceType.Headset:
++        case UPowerDeviceType.Headphones:
++            return "headphones";
++        case UPowerDeviceType.Phone:
++            return "smartphone";
++        }
++        return "battery_full";
++    }
++
++    onListChanged: {
++        for (const d of list) {
++            const step = d.charging || d.level > 25 ? 100 : d.level <= 10 ? 10 : d.level <= 20 ? 20 : warned[d.name] ?? 100;
++            const before = warned[d.name] ?? 100;
++            warned[d.name] = step;
++            if (step >= before)
++                continue;
++            Notifs.push({
++                popup: !PersistentState.doNotDisturb, // Also during a game
++                summary: `${d.name}: ${d.level}% left`,
++                body: step === 10 ? "Charge it now" : "Charge it soon",
++                appName: "Batteries",
++                glyph: "battery_alert",
++                expireTimeout: 12000
++            });
++        }
++    }
++}
 diff --git a/services/Extra.qml b/services/Extra.qml
 new file mode 100644
-index 0000000..c35bfed
+index 0000000..3360789
 --- /dev/null
 +++ b/services/Extra.qml
-@@ -0,0 +1,517 @@
+@@ -0,0 +1,518 @@
 +pragma Singleton
 +pragma ComponentBehavior: Bound
 +
@@ -9830,6 +10603,7 @@ index 0000000..c35bfed
 +    }
 +
 +    signal startMenuRequested
++    signal menuRequested(name: string) // Opens one of the menus in the middle of the screen
 +    signal agentRequested
 +
 +    function classOf(t: HyprlandToplevel): string {
@@ -10367,19 +11141,20 @@ index 0000000..24c3883
 +    }
 +}
 diff --git a/services/NotifData.qml b/services/NotifData.qml
-index 6f5a860..8808f76 100644
+index 6f5a860..e36558c 100644
 --- a/services/NotifData.qml
 +++ b/services/NotifData.qml
-@@ -52,6 +52,8 @@ QtObject {
+@@ -52,6 +52,9 @@ QtObject {
      property bool resident
      property bool hasActionIcons
      property list<var> actions
 +    property string preview // A wide picture, for clips
++    property string glyph // A symbol instead of an icon, for the shell's own
 +    property bool startExpanded
  
      readonly property bool hasFullscreen: {
          const monitor = Hypr.focusedMonitor;
-@@ -218,7 +220,7 @@ QtObject {
+@@ -218,7 +221,7 @@ QtObject {
          if (locks.size === 0 && Notifs.list.includes(this)) {
              Notifs.list = Notifs.list.filter(n => n !== this);
              notification?.dismiss();
@@ -10427,8 +11202,191 @@ index cc17da2..c821d08 100644
              notif.tracked = true;
  
              const comp = notifComp.createObject(root, {
+diff --git a/services/Timers.qml b/services/Timers.qml
+new file mode 100644
+index 0000000..6c33e65
+--- /dev/null
++++ b/services/Timers.qml
+@@ -0,0 +1,177 @@
++pragma Singleton
++
++// Timers and reminders from the start menu. They are saved, so they survive a restart of the shell or the PC.
++import QtQuick
++import Quickshell
++import Quickshell.Io
++import Caelestia
++import qs.services
++import qs.utils
++
++Singleton {
++    id: root
++
++    property var list: [] // { id, text, at }
++    property real now: Date.now()
++
++    // "20 min pizza", "pizza in 1h 30m", "18:30 call mom", "tomorrow at 9 dentist". Null when it is none
++    function parse(text: string): var {
++        let t = text.trim().replace(/^(set (a )?)?(timer|reminder|remind me|alarm|wecker)\b\s*/i, "");
++        const named = t !== text.trim();
++        const span = /(?:^|\s)(?:in\s+|for\s+)?((?:\d+(?:[.,]\d+)?\s*(?:hours?|hrs?|h|std|stunden?|minutes?|minuten?|mins?|m|seconds?|sekunden?|secs?|s)(?![a-z])\s*)+)/i;
++        let m = t.match(span);
++        if (m) {
++            let ms = 0;
++            for (const part of m[1].match(/\d+(?:[.,]\d+)?\s*[a-z]+/gi)) {
++                const unit = part.replace(/[\d.,\s]+/, "");
++                ms += parseFloat(part.replace(",", ".")) * (/^(h|st)/i.test(unit) ? 3600000 : /^m/i.test(unit) ? 60000 : 1000);
++            }
++            return ms >= 1000 && ms <= 7 * 86400000 ? made(t.replace(m[0], " "), Date.now() + ms) : null;
++        }
++        m = t.match(/(?:^|\s)((?:tomorrow|morgen)\s+)?(?:(?:at|um)\s+(\d{1,2})(?::(\d{2}))?|(\d{1,2}):(\d{2}))\s*(am|pm|uhr)?(?=\s|$)/i);
++        if (!m)
++            return null;
++        let hour = Number(m[2] ?? m[4]);
++        if (/am|pm/i.test(m[6] ?? "") && hour <= 12)
++            hour = hour % 12 + (/pm/i.test(m[6]) ? 12 : 0);
++        const min = Number(m[3] ?? m[5] ?? 0);
++        if (hour > 23 || min > 59)
++            return null;
++        const at = new Date();
++        at.setHours(hour, min, 0, 0);
++        if (m[1] || at.getTime() <= Date.now())
++            at.setDate(at.getDate() + 1);
++        const out = made(t.replace(m[0], " "), at.getTime());
++        return out.text || named ? out : null; // A time alone could be a search
++    }
++
++    function made(rest: string, at: real): var {
++        const text = rest.replace(/\s+/g, " ").trim().replace(/^(to|for|zum|zur)\s+/i, "").replace(/\s+(in|at|um|for)$/i, "");
++        return {
++            text: text.charAt(0).toUpperCase() + text.slice(1),
++            at: at
++        };
++    }
++
++    function left(at: real): string {
++        const s = Math.max(0, Math.round((at - now) / 1000));
++        const h = Math.floor(s / 3600);
++        const m = Math.floor(s % 3600 / 60);
++        if (h)
++            return m ? `${h} h ${m} min` : `${h} h`;
++        return m >= 10 || (m && s % 60 === 0) ? `${m} min` : m ? `${m} min ${s % 60} s` : `${s} s`;
++    }
++
++    function clock(at: real): string {
++        const d = new Date(at);
++        const day = d.toDateString() === new Date().toDateString() ? "at " : at - Date.now() < 86400000 ? "tomorrow at " : Qt.formatDate(d, "dddd") + " at ";
++        return day + Qt.formatTime(d, "HH:mm");
++    }
++
++    function add(t: var): void {
++        now = Date.now();
++        list = [...list, {
++                id: `${now}-${Math.random()}`,
++                text: t.text,
++                at: t.at
++            }].sort((a, b) => a.at - b.at);
++        save();
++        Toaster.toast(t.text || "Timer set", `Rings ${clock(t.at)}`, "timer");
++    }
++
++    function remove(id: string): void {
++        list = list.filter(t => t.id !== id);
++        save();
++    }
++
++    function save(): void {
++        store.setText(JSON.stringify(list));
++    }
++
++    function ring(t: var): void {
++        const late = Date.now() - t.at > 60000;
++        let n = null;
++        const again = min => ({
++                identifier: String(min),
++                text: `+${min} min`,
++                invoke: () => {
++                    n.close();
++                    root.add({
++                        text: t.text,
++                        at: Date.now() + min * 60000
++                    });
++                }
++            });
++        n = Notifs.push({
++            popup: true, // Also during a game, that is what it is for
++            summary: t.text || "Time is up",
++            body: late ? `This was for ${Qt.formatDateTime(new Date(t.at), "ddd HH:mm")}, the PC was off` : t.text ? "Time is up" : "",
++            appName: "Timer",
++            glyph: "alarm",
++            startExpanded: true,
++            expireTimeout: 600000,
++            actions: [
++                {
++                    identifier: "done",
++                    text: "Done",
++                    invoke: () => n.close()
++                },
++                again(5)
++            ]
++        });
++        if (!sound.running)
++            sound.running = true;
++    }
++
++    Timer {
++        running: root.list.length > 0
++        repeat: true
++        interval: 1000
++        triggeredOnStart: true
++        onTriggered: {
++            root.now = Date.now();
++            const due = root.list.filter(t => t.at <= root.now);
++            if (!due.length)
++                return;
++            root.list = root.list.filter(t => t.at > root.now);
++            root.save();
++            due.forEach(t => root.ring(t));
++        }
++    }
++
++    Process {
++        id: sound
++
++        command: ["sh", "-c", 'f=/usr/share/sounds/ocean/stereo/alarm-clock-elapsed.oga; [ -e "$f" ] || f=/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga; for i in 1 2; do pw-play "$f"; done']
++    }
++
++    FileView {
++        id: store
++
++        path: `${Paths.state}/timers.json`
++        blockLoading: true
++        printErrors: false
++    }
++
++    Component.onCompleted: {
++        try {
++            list = JSON.parse(store.text());
++        } catch (e) {} // Never set one
++    }
++
++    IpcHandler {
++        function add(text: string): string {
++            const t = root.parse(text);
++            if (!t)
++                return "Not a time";
++            root.add(t);
++            return root.clock(t.at);
++        }
++
++        function list(): string {
++            return JSON.stringify(root.list);
++        }
++
++        target: "timers"
++    }
++}
 diff --git a/shell.qml b/shell.qml
-index 7923d41..9c6ff8c 100644
+index 7923d41..2422ef4 100644
 --- a/shell.qml
 +++ b/shell.qml
 @@ -10,8 +10,11 @@ import Caelestia.Config
@@ -10443,15 +11401,17 @@ index 7923d41..9c6ff8c 100644
  import qs.daemons
  
  ShellRoot {
-@@ -25,6 +28,7 @@ ShellRoot {
+@@ -25,6 +28,9 @@ ShellRoot {
          Players;
          Brightness;
          Weather.reload();
 +        NightLight;
++        Timers;
++        Batteries;
  
          if (GlobalConfig.utilities.vpn.enabled)
              VPN;
-@@ -44,6 +48,13 @@ ShellRoot {
+@@ -44,6 +50,15 @@ ShellRoot {
      Background {}
      Drawers {}
      AreaPicker {}
@@ -10460,12 +11420,14 @@ index 7923d41..9c6ff8c 100644
 +    Emoji {}
 +    Keys {}
 +    Mixer {}
++    Displays {}
++    Notes {}
 +    WallpaperPicker {}
 +    Overview {}
  
      Loader {
          active: Config.lock.enabled
-@@ -56,4 +67,5 @@ ShellRoot {
+@@ -56,4 +71,5 @@ ShellRoot {
      GameMode {}
      IdleInhibit {}
      IdleMonitors {}

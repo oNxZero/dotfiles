@@ -3,8 +3,13 @@
 local ok, pc = pcall(require, "pc")
 if not ok then pc = {} end
 
--- Monitors
-for _, m in ipairs(pc.monitors or {}) do hl.monitor(m) end
+-- Monitors. Refresh rates you picked in the displays menu (Super+Shift+D) win
+local picked, rates = pcall(dofile, (os.getenv("XDG_STATE_HOME") or os.getenv("HOME") .. "/.local/state") .. "/caelestia/displays.lua")
+if not picked or type(rates) ~= "table" then rates = {} end
+for _, m in ipairs(pc.monitors or {}) do
+    m.mode = rates[m.output] or m.mode
+    hl.monitor(m)
+end
 if pc.main then hl.config({ cursor = { default_monitor = pc.main } }) end
 
 -- Four desktops on the main monitor, the one with the bar just has one (5)
