@@ -106,6 +106,14 @@ hl.animation({ leaf = "layersOut", enabled = true, speed = 2, bezier = "standard
 hl.animation({ leaf = "fadeLayersIn", enabled = true, speed = 2, bezier = "emphasizedDecel" })
 hl.animation({ leaf = "fadeLayersOut", enabled = true, speed = 2, bezier = "standard" })
 
+-- When you log out, Hyprland leaves its screen settings and its "a desktop is running" mark behind, and KDE programs crash over them
+-- if you log in to KDE right after. This waits until Hyprland is gone and clears both
+if not os.getenv("CAELESTIA_TEST") then
+    hl.on("hyprland.start", function()
+        hl.exec_cmd([[systemd-run --user --quiet --collect sh -c 'tail --pid=$(pgrep -n -u $(id -u) -x Hyprland) -f /dev/null; sleep 0.5; pgrep -u $(id -u) -x "Hyprland|kwin_wayland" || { systemctl --user stop hyprland-session.target graphical-session.target; systemctl --user unset-environment DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP QT_QPA_PLATFORMTHEME; }']])
+    end)
+end
+
 -- Autostart
 if not os.getenv("CAELESTIA_TEST") then
     hl.on("hyprland.start", function()

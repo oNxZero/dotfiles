@@ -154,6 +154,9 @@ def kde():
         cls = next((l[8:] for l in ls if l.startswith("wmclass=")), None)
         if cls in keep or "Description=Global Transparency" in ls:
             rules.append([h, ls])
+    # Fedora comes with a hidden helper window for screen sharing. The transparency rule would make it a black box, so it gets its own rule first
+    rules.insert(0, ["[b0c5b7a4-1f0e-4c57-9f0b-6d1f3f0e7a11]", ["Description=Keep the screen sharing helper hidden", "opacityactive=0", "opacityactiverule=2",
+        "opacityinactive=0", "opacityinactiverule=2", "wmclass=xwaylandvideobridge", "wmclassmatch=2"]])
     ids = [h[1:-1] for h, _ in rules]
     out("kde/kwinrulesrc", join(rules + [["[General]", [f"count={len(ids)}", "rules=" + ",".join(ids)]]]))
 

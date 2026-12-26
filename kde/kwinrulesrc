@@ -1,3 +1,12 @@
+[b0c5b7a4-1f0e-4c57-9f0b-6d1f3f0e7a11]
+Description=Keep the screen sharing helper hidden
+opacityactive=0
+opacityactiverule=2
+opacityinactive=0
+opacityinactiverule=2
+wmclass=xwaylandvideobridge
+wmclassmatch=2
+
 [4008cf9c-f05a-4669-a571-53da7bec5e7e]
 Description=Application settings for kitty
 size=1280,720
@@ -48,5 +57,5 @@ wmclasscomplete=true
 wmclassmatch=1
 
 [General]
-count=5
-rules=4008cf9c-f05a-4669-a571-53da7bec5e7e,465d4c54-4b9e-430a-b970-e6e9384afa7a,5ff2202b-6d68-4a63-a387-2d66ae184a28,6d3f7e1a-d52e-41ff-b869-5a2ef06ce64a,779c8fbb-a7ae-4fb6-8311-67dbc82fd08a
+count=6
+rules=b0c5b7a4-1f0e-4c57-9f0b-6d1f3f0e7a11,4008cf9c-f05a-4669-a571-53da7bec5e7e,465d4c54-4b9e-430a-b970-e6e9384afa7a,5ff2202b-6d68-4a63-a387-2d66ae184a28,6d3f7e1a-d52e-41ff-b869-5a2ef06ce64a,779c8fbb-a7ae-4fb6-8311-67dbc82fd08a

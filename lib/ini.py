@@ -30,6 +30,13 @@ def merge(src, dst):
         have = at[head][1]
         for line in lines:
             key = line.split("=", 1)[0]
+            # Newer KDE keeps the list of window rules in "Order"
+            if head == "[General]" and dst.name == "kwinrulesrc" and any(l.startswith("Order=") for l in have):
+                if key == "rules":
+                    i = next(i for i, l in enumerate(have) if l.startswith("Order="))
+                    ids = [r for r in (have[i].split("=", 1)[1] + "," + line.split("=", 1)[1]).split(",") if r]
+                    have[i] = "Order=" + ",".join(dict.fromkeys(ids))
+                continue
             i = next((i for i, l in enumerate(have) if l.split("=", 1)[0] == key), None)
             if head == "[General]" and key == "rules" and dst.name == "kwinrulesrc" and i is not None:
                 ids = [r for r in (have[i].split("=", 1)[1] + "," + line.split("=", 1)[1]).split(",") if r]
