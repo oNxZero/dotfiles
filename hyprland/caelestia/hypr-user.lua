@@ -1,7 +1,17 @@
 -- Loaded last. What belongs to this one PC (monitors, keyboard, autostart) is in pc.lua next to this file.
 -- Your own extras go into my.lua: the installer never touches that one.
 local ok, pc = pcall(require, "pc")
-if not ok then pc = {} end
+if not ok then
+    local there = io.open(os.getenv("HOME") .. "/.config/caelestia/pc.lua")
+    if there then -- A typo in there must not go unnoticed
+        there:close()
+        local why = tostring(pc):gsub("'", ""):sub(1, 300)
+        hl.on("hyprland.start", function()
+            hl.exec_cmd("sleep 8; notify-send -u critical -a Hyprland 'There is a mistake in ~/.config/caelestia/pc.lua' '" .. why .. "'")
+        end)
+    end
+    pc = {}
+end
 
 -- Monitors. Refresh rates you picked in the displays menu (Super+Shift+D) win
 local picked, rates = pcall(dofile, (os.getenv("XDG_STATE_HOME") or os.getenv("HOME") .. "/.local/state") .. "/caelestia/displays.lua")
@@ -54,7 +64,7 @@ end)
 -- Super opens the start menu (Caelestia's own launcher key), Super+Space the Caelestia launcher
 hl.bind("SUPER + Space", hl.dsp.global("caelestia:apps"))
 
--- Super+F1: all keys, Super+M: sound mixer, Super+Shift+W: wallpapers
+-- Super+F1: all keys, Super+M: sound, Super+Shift+W: wallpapers
 hl.bind("SUPER + F1", hl.dsp.global("caelestia:keys"))
 hl.bind("SUPER + M", hl.dsp.global("caelestia:mixer"))
 hl.bind("SUPER + SHIFT + W", hl.dsp.global("caelestia:wallpaperPicker"))
@@ -63,6 +73,8 @@ hl.bind("SUPER + SHIFT + D", hl.dsp.global("caelestia:displays"))
 hl.bind("SUPER + SHIFT + N", hl.dsp.global("caelestia:notes"))
 -- Super+Escape: what uses the PC
 hl.bind("SUPER + Escape", hl.dsp.global("caelestia:usage"))
+-- Super+O: quick toggles, also with the mouse in the bottom right corner
+hl.bind("SUPER + O", hl.dsp.global("caelestia:utilities"))
 
 -- Super+G: all four desktops, like the grid view in KDE
 hl.bind("SUPER + G", hl.dsp.global("caelestia:overview"))
@@ -90,7 +102,9 @@ local function set_zoom(z)
     zoom = math.max(1, math.min(8, z))
     hl.config({ cursor = { zoom_factor = zoom } })
 end
-hl.bind("SUPER + plus", function() set_zoom(zoom * 1.25) end, { repeating = true })
+for _, key in ipairs({ "plus", "equal", "KP_Add" }) do -- Where + needs Shift, the = key does it
+    hl.bind("SUPER + " .. key, function() set_zoom(zoom * 1.25) end, { repeating = true })
+end
 hl.bind("SUPER + minus", function() set_zoom(zoom / 1.25) end, { repeating = true })
 hl.bind("SUPER + 0", function() set_zoom(1) end)
 
@@ -105,11 +119,8 @@ hl.bind("SUPER + SHIFT + T", hl.dsp.global("caelestia:screenshotText"))
 -- Click a window to kill it
 hl.bind("CTRL + SUPER + Escape", hl.dsp.exec_cmd("hyprctl kill"))
 
--- Discord deafen (Discord offers this shortcut itself)
-hl.bind("F12", hl.dsp.global("com.discordapp.Discord:discord-toggle-deafen"))
-
 -- Menus over the whole screen: open and close softly. Small cards grow a little, full-screen ones only fade
-hl.layer_rule({ match = { namespace = "caelestia-(clipboard|emoji|keys|mixer|wallpapers|displays|notes|usage)" }, animation = "popin 92%" })
+hl.layer_rule({ match = { namespace = "caelestia-(clipboard|emoji|keys)" }, animation = "popin 92%" })
 hl.layer_rule({ match = { namespace = "caelestia-(overview|switcher)" }, animation = "fade" })
 hl.animation({ leaf = "layersIn", enabled = true, speed = 3, bezier = "emphasizedDecel", style = "slide" })
 hl.animation({ leaf = "layersOut", enabled = true, speed = 2, bezier = "standard", style = "slide" })
@@ -131,6 +142,17 @@ if not os.getenv("CAELESTIA_TEST") then
         hl.exec_cmd("/usr/libexec/DiscoverNotifier --check-delay 20") -- tells you about updates
         for _, cmd in ipairs(pc.autostart or {}) do hl.exec_cmd(cmd) end
     end)
+end
+
+-- On French and Belgian keyboards the digits need Shift, so the desktops use the keys themselves there
+if ({ fr = true, be = true })[(pc.keyboard or {}).layout or ""] then
+    local vars, fn = require("variables"), require("utils.functions")
+    for i = 1, 5 do
+        local key = " + code:" .. (9 + i)
+        hl.bind(vars.kbGoToWs .. key, fn.wsaction("focus", "", i))
+        hl.bind(vars.kbMoveWinToWs .. key, fn.wsaction("move", "", i))
+        hl.bind(vars.kbMoveWinToWsSilent .. key, fn.wsaction("move_silent", "", i))
+    end
 end
 
 -- Your own extras

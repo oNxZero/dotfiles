@@ -36,9 +36,17 @@ undo() {
     [ -n "$dir" ] || die "There is no backup to go back to."
     title "Going back to how it was before $(basename "$dir")"
     say "This puts $(grep -c '^changed' "$dir/list") files back and removes $(grep -c '^new' "$dir/list") that were new."
-    hint "Installed packages stay. The backup is deleted afterwards."
+    hint "Installed packages stay. The backup moves to ~/.local/state/dotfiles/undone."
     ask "Go back?" y || exit 0
     list="$(tac "$dir/list")"
+    # Plasma writes its files again when it ends, so it has to be gone first
+    local plasma=""
+    if grep -qE 'plasma|kglobalshortcutsrc' "$dir/list" && pgrep -xu "$(id -u)" plasmashell >/dev/null; then
+        plasma=1
+        systemctl --user stop plasma-plasmashell.service || kquitapp6 plasmashell || true
+        systemctl --user stop plasma-kglobalaccel.service || true
+        sleep 1
+    fi
     while read -r kind rel; do
         [ -n "$rel" ] || continue
         rm -rf "${HOME:?}/$rel"
@@ -47,6 +55,12 @@ undo() {
             cp -a "$dir/files/$rel" "$HOME/$rel"
         fi
     done <<<"$list"
-    rm -rf "$dir"
+    # Kept, but out of the way: the next undo takes the run before this one
+    mkdir -p "$STATE/undone"
+    mv "$dir" "$STATE/undone/"
+    if [ -n "$plasma" ]; then
+        systemctl --user start plasma-kglobalaccel.service || true
+        systemctl --user start plasma-plasmashell.service || true
+    fi
     ok "Done. Log out and in again."
 }

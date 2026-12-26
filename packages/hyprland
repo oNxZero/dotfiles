@@ -2,7 +2,7 @@ hyprland xdg-desktop-portal-hyprland hyprpicker xorg-x11-server-Xwayland
 xdg-desktop-portal xdg-desktop-portal-kde xdg-desktop-portal-gtk
 # what the shell uses
 app2unit cliphist wl-clipboard grim slurp swappy fuzzel libnotify brightnessctl ddcutil lm_sensors jq ImageMagick
-NetworkManager bluez upower wireplumber pipewire-pulseaudio pipewire-utils tuned-ppd xdg-utils ffmpeg-free
+NetworkManager bluez upower wireplumber pipewire-pulseaudio pipewire-utils tuned-ppd xdg-utils xdg-user-dirs ffmpeg-free
 hidapi python3 python3-pillow python3-materialyoucolor libqalculate aubio libcava
 qt6-qtbase qt6-qtdeclarative qt6-qtsvg qt6-qtmultimedia qt6-qtimageformats qt6-qt5compat
 # fonts
@@ -10,4 +10,6 @@ material-symbols-fonts rubik-fonts cascadia-code-nerd-fonts google-noto-sans-fon
 # night light and reading text from the screen
 wlsunset tesseract tesseract-langpack-eng tesseract-langpack-deu
 # the KDE parts it uses: file manager, settings, password prompts, file search, app style
-kitty dolphin kate firefox plasma-systemsettings plasma-breeze breeze-icon-theme polkit-kde pam-kwallet kwalletmanager kf6-baloo-file plasma-integration plasma-discover-notifier
+kitty dolphin kate firefox plasma-systemsettings plasma-pa plasma-breeze breeze-icon-theme polkit-kde pam-kwallet kwalletmanager kf6-baloo-file plasma-integration plasma-discover-notifier
+# what the app menus use: OBS, phone, choosing files
+python3-websockets python3-gobject kdialog

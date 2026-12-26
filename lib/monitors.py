@@ -15,6 +15,15 @@ def run(*cmd):
         return None
 
 
+SCALE = {}  # Name: how much bigger things are drawn, as you had it in KDE
+
+
+def fits(w, h, want):
+    """The closest scale that gives whole pixels, others are refused by Hyprland."""
+    good = [k / 120 for k in range(60, 481) if w * 120 % k == 0 and h * 120 % k == 0]
+    return round(min(good, key=lambda s: abs(s - want)), 6)
+
+
 def monitors():
     found = []
     for o in (run("kscreen-doctor", "-j") or {}).get("outputs", []):
@@ -22,10 +31,12 @@ def monitors():
             size = lambda m: m["size"]["width"] * m["size"]["height"]
             best = max(o["modes"], key=lambda m: (size(m), m["refreshRate"]))
             found.append([o["name"], best["size"]["width"], best["size"]["height"], round(best["refreshRate"])])
+            SCALE[o["name"]] = o.get("scale") or 1
     if found:
         return found
     for o in run("hyprctl", "monitors", "all", "-j") or []:
         found.append([o["name"], o["width"], o["height"], round(o["refreshRate"])])
+        SCALE[o["name"]] = o.get("scale") or 1
     if found:
         return found
     for path in sorted(glob.glob("/sys/class/drm/card*-*")):
@@ -53,7 +64,11 @@ def lua(v, pad=""):
 
 def place(cfg):
     """Where every monitor sits, seen from the main one. Nothing may be left of or above 0,0."""
-    mons = {m[0]: m for m in cfg["monitors"]}
+    monitors()
+    scale = {n: fits(w, h, SCALE.get(n, 1)) for n, w, h, _ in cfg["monitors"]}
+    # Places are counted in scaled pixels
+    mons = {n: [n, round(w / scale[n]), round(h / scale[n]), hz] for n, w, h, hz in cfg["monitors"]}
+    real = {m[0]: m for m in cfg["monitors"]}
     spots, reach = {}, {}
     main = mons[cfg["main"]]
     spots[main[0]] = (0, 0)
@@ -65,8 +80,8 @@ def place(cfg):
     dx, dy = min(x for x, _ in spots.values()), min(y for _, y in spots.values())
     out = []
     for name, (x, y) in spots.items():
-        _, w, h, hz = mons[name]
-        m = {"output": name, "mode": f"{w}x{h}@{hz}" if hz else "preferred", "position": f"{x - dx}x{y - dy}", "scale": 1}
+        _, w, h, hz = real[name]
+        m = {"output": name, "mode": f"{w}x{h}@{hz}" if hz else "preferred", "position": f"{x - dx}x{y - dy}", "scale": int(scale[name]) if scale[name] == int(scale[name]) else scale[name]}
         if name in cfg.get("flipped", []):
             m["transform"] = 2
         out.append(m)

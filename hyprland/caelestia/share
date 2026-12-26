@@ -1,0 +1,3 @@
+#!/bin/sh
+# Asks in the bar what to share. Started by ~/.config/hypr/xdph.conf
+exec python3 "$HOME/.local/share/caelestia-app/etc/xdg/quickshell/caelestia/assets/share.py" "$@"

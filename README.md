@@ -1,13 +1,13 @@
 # My Fedora setup
 
-Hyprland with the [Caelestia](https://github.com/caelestia-dots/shell) shell, changed a lot to feel like the KDE desktop I was used to. My KDE layout is in here too. Catppuccin Macchiato everywhere, with a white accent.
+Hyprland with the [Caelestia](https://github.com/caelestia-dots/shell) shell, changed a lot to feel like the KDE desktop I was used to. My KDE layout is in here too. Catppuccin Macchiato with a white accent, and six more themes that switch with the wallpaper.
 
 ![The desktop](pictures/desktop.png)
 
 | | |
 |---|---|
 | ![Start menu](pictures/start.png) | ![All desktops](pictures/overview.png) |
-| ![Sound mixer](pictures/mixer.png) | ![All keys](pictures/keys.png) |
+| ![Sound](pictures/mixer.png) | ![All keys](pictures/keys.png) |
 | ![Emojis](pictures/emoji.png) | ![The KDE layout](pictures/kde.png) |
 
 ## Install
@@ -49,6 +49,8 @@ Every file is saved before it changes. This takes back the last run of the insta
 
 ## Keys
 
+You do not need most of them: the tools button in the bar has every small menu and the quick toggles, and the start menu finds them by name.
+
 | Keys | What |
 |---|---|
 | Super | start menu with search (apps, files, settings, sums) |
@@ -58,21 +60,42 @@ Every file is saved before it changes. This takes back the last run of the insta
 | Super + 1 to 4 | go to a desktop |
 | Alt + Tab | switch windows |
 | Super + F1 | every key on one page |
-| Super + M | sound mixer: volume and device for every app |
+| Super + M | sound: volume and device for every app |
 | Super + Shift + D | displays: brightness, refresh rate, switch a monitor off |
-| Super + Shift + N | quick notes, saved by themselves |
+| Super + Shift + N | quick notes in the bar: type, Enter, done |
+| Super + O | quick toggles, or the mouse in the bottom right corner |
 | Super + Escape | what uses the memory, processor and graphics card, with a close button |
 | Super, then type `20 min pizza` | timer or reminder, also `18:30 call mom` |
-| Super + Shift + W | wallpapers |
+| Super + Shift + W | wallpapers and colours |
 | Super + V | clipboard history |
 | Super + . | emojis |
-| Super + Shift + S | screenshot |
+| Super + Shift + S | screenshot: copy, save, draw on it or copy the text |
 | Super + Shift + T | copy text out of the screen |
 | Super + A | minimize, with Shift bring it back |
 | Super + D | maximize |
 | Super + arrows | move the window |
 | Super + L | lock |
 | Ctrl + Super + Alt + R | restart the shell |
+
+## Your apps in the bar
+
+An icon only shows up while it matters. All of them are also below the tools button.
+
+| | |
+|---|---|
+| **Discord** | how long you are in the call, mute and deafen |
+| **Spotify** | like button and queue in the Media tab, straight from your own Spotify. Press "Turn it on" there once, it uses [Spicetify](https://spicetify.app) |
+| **OBS** | record, go live, switch scenes. Turn on its remote control once in the menu |
+| **Soundboard** | your Soundux sounds, or files in `~/Music/Soundboard`, with a search box and your most used ones first. Only you hear them until you pick an app, like Discord |
+| **Phone** | battery, files, clipboard and ringing over KDE Connect. The menu installs it |
+| **Videos** | copy a video link and Parabolic can save it |
+| **Games** | the last games from Steam, Heroic, Prism and Modrinth in one row |
+
+## Wallpapers and colours
+
+Every wallpaper brings its own colours for the menus, window borders and terminal: Moon (Catppuccin Macchiato), White, Nord, Gruvbox, Forest, Ocean and Black. For your own pictures the closest one is taken, or choose one below the row of wallpapers. The pictures and themes are made by `tools/themes.py`.
+
+![Themes](pictures/themes.jpg)
 
 ## Make it yours
 
@@ -89,7 +112,7 @@ Every file is saved before it changes. This takes back the last run of the insta
 ./install.sh --help
 ```
 
-After a Fedora update that brings a new Qt, the shell builds itself again in the background and tells you when it is done. The dots in the KDE bar need `./install.sh --only kde` again after a big KDE update.
+After a Fedora update that brings a new Qt, the shell builds itself again in the background and tells you when it is done. It needs no password for that, it uses a container when the build packages are not installed. The dots in the KDE bar need `./install.sh --only kde` again after a big KDE update.
 
 ## For me
 

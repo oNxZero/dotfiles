@@ -46,6 +46,8 @@ PC = 'local ok, pc = pcall(require, "pc")\nif not ok then pc = {} end\n'
 def hyprland():
     copy(CONF / "hypr", "hyprland/hypr")
     (REPO / "hyprland/hypr/scheme/current.lua").unlink(missing_ok=True)
+    share = REPO / "hyprland/hypr/xdph.conf"
+    share.write_text(swap(share.read_text(), str(HOME), "@HOME@", "xdph.conf"))
 
     keys = REPO / "hyprland/hypr/hyprland/keybinds.lua"
     t = keys.read_text()
@@ -68,6 +70,8 @@ def hyprland():
     for b in blocks:
         if "hl.monitor(" in b or "workspace_rule" in b or "hyprland.start" in b or b.startswith("-- Your own settings"):
             continue
+        if "discord-toggle-deafen" in b:  # My own Discord key. F12 belongs to other things elsewhere
+            continue
         lines = [l for l in b.split("\n") if not any(m in l for m in ONLY_MINE)]
         if any(l and not l.startswith("--") for l in lines):
             kept.append("\n".join(lines))
@@ -75,7 +79,7 @@ def hyprland():
     out("hyprland/caelestia/hypr-user.lua", (REPO / "hyprland/parts/head.lua").read_text() + "\n" + text + "\n\n" + (REPO / "hyprland/parts/tail.lua").read_text())
 
     copy(CONF / "caelestia/hypr-vars.lua", "hyprland/caelestia/hypr-vars.lua")
-    for f in ("cli.json", "colours.txt", "terminal"):
+    for f in ("cli.json", "colours.txt", "terminal", "share"):
         copy(CONF / "caelestia" / f, f"hyprland/caelestia/{f}")
     shell = json.loads((CONF / "caelestia/shell.json").read_text())
     shell["bar"]["excludedScreens"] = []  # the installer puts your main monitor here

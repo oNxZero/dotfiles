@@ -55,12 +55,19 @@ mkdir -p "$STATE"
 
 # ---- can this work here?
 
-[ "$(id -u)" != 0 ] || die "Run this as your normal user, not as root. It asks for your password when it needs it."
+[ "$(id -u)" != 0 ] || [ -n "${IN_CONTAINER:-}" ] || die "Run this as your normal user, not as root. It asks for your password when it needs it."
 
 if [ "$MODE" = undo ]; then undo; exit; fi
 if [ "$MODE" = rebuild ]; then
     YES=1
     export REPO STATE BACKUP WHAT APPS WALLPAPER PC NEWPC
+    # Without the build packages it happens in a container: no password, and nothing extra gets installed
+    # shellcheck disable=SC2046
+    if [ -z "${IN_CONTAINER:-}" ] && ! rpm -q $(sed 's/#.*//' "$REPO/packages/build") >/dev/null 2>&1; then
+        command -v podman >/dev/null || die "Run './install.sh --only hyprland' once, the packages for building are missing."
+        step "Building the shell in a container" build_in_container
+        exit
+    fi
     step "Building Quickshell" build_quickshell && step "Building the shell" build_shell
     exit
 fi
@@ -101,9 +108,13 @@ fi
 
 if [ -z "$WHAT" ]; then
     title "What do you want?"
-    picked="$(picks "Pick as many as you like" "Hyprland,Colours and icons,Terminal,Tools and shortcuts" "Hyprland" "KDE layout" "Colours and icons" "Terminal" "Tools and shortcuts")" || exit 1
+    # The colours also change KDE, so they are not a default for somebody who uses it
+    looks="Colours and icons"
+    preset="Hyprland,Terminal,Tools and shortcuts"
+    if command -v plasmashell >/dev/null; then looks+=" (KDE gets them too)"; else preset+=",$looks"; fi
+    picked="$(picks "Pick as many as you like" "$preset" "Hyprland" "KDE layout" "$looks" "Terminal" "Tools and shortcuts")" || exit 1
     [[ "$picked" == *Hyprland* ]] && WHAT+=" hyprland"
-    [[ "$picked" == *KDE* ]] && WHAT+=" kde"
+    [[ "$picked" == *"KDE layout"* ]] && WHAT+=" kde"
     [[ "$picked" == *Colours* ]] && WHAT+=" look"
     [[ "$picked" == *Terminal* ]] && WHAT+=" terminal"
     [[ "$picked" == *Tools* ]] && WHAT+=" tools"
@@ -112,7 +123,15 @@ fi
 
 MONITORS="$(python3 "$REPO/lib/monitors.py" list)"
 MAIN="" TOP="" SIDES="" FLIPPED="" AUTOSTART=""
-if has hyprland || has kde; then
+OLDPC="$HOME/.config/caelestia/pc.lua"
+if has hyprland; then
+    NEWPC=1
+    if [ -e "$OLDPC" ] && ! ask "This PC was set up before. Ask for monitors, keyboard and autostart again?" n; then NEWPC=0; fi
+fi
+if has hyprland && [ "$NEWPC" = 0 ]; then
+    MAIN="$(sed -n 's/^ *main = "\(.*\)",.*/\1/p' "$OLDPC")"
+    TOP="$(sed -n 's/^ *top = "\(.*\)",.*/\1/p' "$OLDPC")"
+elif has hyprland || has kde; then
     count="$(grep -c . <<<"$MONITORS")"
     names=()
     while IFS='|' read -r n w h hz; do [ -n "$n" ] && names+=("$n  ${w}x${h}$([ "$hz" != 0 ] && echo " $hz Hz")"); done <<<"$MONITORS"
@@ -142,14 +161,11 @@ if [ -z "$KB" ]; then
     KBV="$(localectl status 2>/dev/null | sed -n 's/.*X11 Variant: //p' | cut -d, -f1)"
 fi
 KB="${KB:-us}"
-if has hyprland; then
-    if [ -e "$HOME/.config/caelestia/pc.lua" ]; then
-        ask "This PC was set up before. Ask for monitors, keyboard and autostart again?" n && NEWPC=1
-    else
-        NEWPC=1
-    fi
+if [ "$NEWPC" = 1 ]; then
     title "Keyboard"
+    found="$KB"
     KB="$(type_in "Keyboard layout, for example us, de, gb, fr" "$KB")" || exit 1
+    [ "$KB" = "$found" ] || KBV="" # The variant belonged to the other one
 fi
 
 if [ -z "$APPS" ] && [ "$YES" = 0 ]; then
@@ -160,7 +176,7 @@ if [ "$MYTOOLS_SET" = 0 ]; then
     [ "$YES" = 1 ] || title "My tools"
     MYTOOLS="$(picks "Terminal tools I made: countdown, ping with stats, self-playing snake, live ping watcher, host lookup" "$(has tools && echo county,pinger,snaky,dumpy,finder)" county pinger snaky dumpy finder)" || exit 1
 fi
-if has hyprland && [ "$YES" = 0 ]; then
+if [ "$NEWPC" = 1 ] && [ "$YES" = 0 ]; then
     have=()
     { app Steam || command -v steam >/dev/null; } && have+=("Steam")
     { app Discord || flatpak info com.discordapp.Discord >/dev/null 2>&1; } && have+=("Discord")
@@ -201,7 +217,7 @@ PY
 title "This is the plan"
 has hyprland && say "Hyprland with the Caelestia shell, as an extra choice on the login screen"
 has kde && say "KDE: panels, shortcuts, window rules and Alt+Tab. ${Y}This replaces your current KDE panels.$N"
-has look && say "Colours (Catppuccin Macchiato), Colloid icons, Bibata mouse pointer"
+has look && say "Colours (Catppuccin Macchiato), Colloid icons, Bibata mouse pointer$(command -v plasmashell >/dev/null && echo ". ${Y}KDE gets them too.$N")"
 has terminal && say "kitty, fastfetch, cava and btop"
 has tools && say "Terminal tools (lsd, bat, ripgrep, tmux, jq, gh, cmatrix, pipes), the prompt and shortcuts"
 [ -n "$MYTOOLS" ] && say "My tools: $(paste -sd, <<<"$MYTOOLS" | sed 's/,/, /g')"
@@ -241,6 +257,7 @@ if [ -n "$MYTOOLS" ]; then step "Getting my own tools" install_mytools; fi
 if [ -n "$APPS" ]; then step "Installing your apps" install_apps; fi
 if has hyprland; then
     if [ "$SHELL_OK" = 1 ]; then
+        has look || step "Getting the mouse pointer" pointer
         step "Setting up Hyprland" config_hyprland
         step "Connecting the shell" link_tools
         step "Reading headset batteries" build_headset || true

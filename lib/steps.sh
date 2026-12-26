@@ -106,6 +106,22 @@ build_shell() {
     rm -rf "$src/build"
 }
 
+build_in_container() {
+    local share="$HOME/.local/share"
+    mkdir -p "$APP" "$ENGINE" "$BUILD" "$STATE"
+    # Your own user is root in there. It only sees the folders it needs
+    # shellcheck disable=SC2016,SC2046
+    podman run --rm --security-opt label=disable -e HOME="$HOME" -e IN_CONTAINER=1 -e QT="$(qt_version)" \
+        -v "$REPO:$REPO:ro" -v "$share:$share" -v "$BUILD:$BUILD" -v "$STATE:$STATE" \
+        "registry.fedoraproject.org/fedora:$(rpm -E %fedora)" bash -euo pipefail -c '
+            repo="$1"; shift
+            cp "$repo/hyprland/hyprland-caelestia.repo" /etc/yum.repos.d/
+            dnf -yq install --setopt=install_weak_deps=False "$@"
+            have="$(rpm -q --qf "%{VERSION}" qt6-qtdeclarative)"
+            [ "$have" = "$QT" ] || { echo "The container has Qt $have, this PC has $QT. Try again later"; exit 1; }
+            exec "$repo/install.sh" --rebuild' bash "$REPO" findutils gawk which $(sed 's/#.*//' "$REPO/packages/build")
+}
+
 build_headset() { # Reads the battery of wireless headsets. The one in Fedora does not know the newer ones
     local src="$BUILD/headset"
     if [ ! -x "$ENGINE/headsetcontrol" ] || [ "$(cat "$ENGINE/headset-built" 2>/dev/null)" != "$HEADSET_COMMIT" ]; then
@@ -144,18 +160,31 @@ config_hyprland() {
     local c="$HOME/.config" f
     put "$REPO/hyprland/hypr" "$c/hypr"
     cp "$c/hypr/scheme/default.lua" "$c/hypr/scheme/current.lua"
-    for f in hypr-user.lua hypr-vars.lua cli.json colours.txt terminal shell.json; do
+    sed -i "s|@HOME@|$HOME|" "$c/hypr/xdph.conf"
+    for f in hypr-user.lua cli.json colours.txt terminal share; do
         put "$REPO/hyprland/caelestia/$f" "$c/caelestia/$f"
     done
-    chmod 700 "$c/caelestia/terminal"
+    # You may have changed these two. Then they stay, and the new one lies next to it
+    for f in hypr-vars.lua shell.json; do
+        if [ ! -e "$c/caelestia/$f" ] || [ "$(sha256sum <"$c/caelestia/$f")" = "$(cat "$STATE/$f.sum" 2>/dev/null)" ]; then
+            put "$REPO/hyprland/caelestia/$f" "$c/caelestia/$f"
+        else
+            put "$REPO/hyprland/caelestia/$f" "$c/caelestia/$f.new"
+            echo "$c/caelestia/$f was changed by you and stays. The new one is $f.new"
+        fi
+    done
+    chmod 700 "$c/caelestia/terminal" "$c/caelestia/share"
     # Two or more monitors: the bar goes on the other one, the taskbar stays on the main one
     python3 - "$c/caelestia/shell.json" "$PC" <<'PY'
 import json, sys
 path, pc = sys.argv[1], json.loads(sys.argv[2])
 d = json.load(open(path))
-d["bar"]["excludedScreens"] = [pc["main"]] if pc.get("top") else []
+d.setdefault("bar", {})["excludedScreens"] = [pc["main"]] if pc.get("top") else []
 json.dump(d, open(path, "w"), indent=4)
 PY
+    for f in hypr-vars.lua shell.json; do
+        [ -e "$c/caelestia/$f.new" ] || sha256sum <"$c/caelestia/$f" >"$STATE/$f.sum"
+    done
     if [ ! -e "$c/caelestia/pc.lua" ] || [ "$NEWPC" = 1 ]; then
         guard "$c/caelestia/pc.lua"
         python3 "$REPO/lib/monitors.py" pc "$PC" >"$c/caelestia/pc.lua"
@@ -174,6 +203,7 @@ config_wallpaper() {
     if [ "$WALLPAPER" = default ]; then
         [ -e "$dir/macchiato.png" ] || cp "$REPO/look/wallpaper.png" "$dir/macchiato.png"
     fi
+    cp --update=none "$REPO"/look/wallpapers/*.jpg "$dir/" # one or two for every colour theme
     if has hyprland; then
         guard "$HOME/.local/state/caelestia/scheme.json"
         guard "$HOME/.local/state/caelestia/wallpaper"
@@ -208,6 +238,10 @@ look_icons() {
         mkdir -p "$HOME/.local/share/icons"
         "$src/install.sh" -d "$HOME/.local/share/icons"
     fi
+    pointer
+}
+
+pointer() {
     if [ ! -d "$HOME/.icons/Bibata-Modern-Ice" ] && [ ! -d /usr/share/icons/Bibata-Modern-Ice ]; then
         mkdir -p "$HOME/.icons"
         curl -fsSL --retry 3 "$BIBATA_URL" | tar -xJ -C "$HOME/.icons"
@@ -286,7 +320,7 @@ config_kde() {
     if has_flatpak com.spotify.Client; then launchers+=",applications:com.spotify.Client.desktop"; fi
     if has_flatpak com.discordapp.Discord; then launchers+=",applications:com.discordapp.Discord.desktop"; fi
     guard "$c/plasma-org.kde.plasma.desktop-appletsrc"
-    sed -e "s|@ACTIVITY@|$act|; s|@TOPSCREEN@|$two|; s|@LAUNCHERS@|$launchers|; s|@WALLPAPER@|$(wallpaper_file)|" \
+    sed -e "s|@ACTIVITY@|$act|; s|@TOPSCREEN@|$two|; s|@LAUNCHERS@|$launchers|; s|@WALLPAPER@|$(wallpaper_file | sed 's/[&|\\]/\\&/g')|" \
         "$REPO/kde/panels.template" >"$c/plasma-org.kde.plasma.desktop-appletsrc"
     if [ "$two" = 0 ]; then python3 "$REPO/lib/ini.py" drop "$c/plasma-org.kde.plasma.desktop-appletsrc" '[Containments][142]'; fi
     guard "$c/plasmashellrc"
