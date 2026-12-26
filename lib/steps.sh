@@ -56,9 +56,11 @@ pkgs_terminal() { install_packages "$REPO/packages/terminal"; }
 
 build_quickshell() {
     local src="$BUILD/quickshell" stamp
-    stamp="$QUICKSHELL_COMMIT $(qt_version)"
+    # The patch: microphones made by other apps, like the one of Easy Effects, count as microphones too
+    stamp="$QUICKSHELL_COMMIT $(qt_version) $(sha256sum <"$REPO/hyprland/quickshell.patch" | cut -c1-12)"
     if [ -x "$ENGINE/quickshell" ] && [ "$(cat "$ENGINE/built" 2>/dev/null)" = "$stamp" ]; then return; fi
     fetch "$QUICKSHELL_REPO" "$QUICKSHELL_COMMIT" "$src"
+    git -C "$src" apply "$REPO/hyprland/quickshell.patch"
     rm -rf "$src/build"
     cmake -S "$src" -B "$src/build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DDISTRIBUTOR="dotfiles" -DGIT_REVISION="$QUICKSHELL_COMMIT"
     nice cmake --build "$src/build" -j "$(jobs_n)"
