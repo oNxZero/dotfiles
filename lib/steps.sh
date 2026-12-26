@@ -106,6 +106,25 @@ build_shell() {
     rm -rf "$src/build"
 }
 
+build_headset() { # Reads the battery of wireless headsets. The one in Fedora does not know the newer ones
+    local src="$BUILD/headset"
+    if [ ! -x "$ENGINE/headsetcontrol" ] || [ "$(cat "$ENGINE/headset-built" 2>/dev/null)" != "$HEADSET_COMMIT" ]; then
+        fetch "$HEADSET_REPO" "$HEADSET_COMMIT" "$src"
+        rm -rf "$src/build"
+        cmake -S "$src" -B "$src/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_UNIT_TESTS=OFF
+        nice cmake --build "$src/build" -j "$(jobs_n)"
+        mkdir -p "$ENGINE"
+        install -m 755 -s "$src/build/headsetcontrol" "$ENGINE/headsetcontrol"
+        "$ENGINE/headsetcontrol" -u | grep -v '^Generating' >"$ENGINE/70-headsets.rules"
+        echo "$HEADSET_COMMIT" >"$ENGINE/headset-built"
+        rm -rf "$src/build"
+    fi
+    # Lets you, and not only root, talk to the headset
+    sudo install -D -m 644 "$ENGINE/70-headsets.rules" /etc/udev/rules.d/70-headsets.rules
+    sudo udevadm control --reload || true
+    sudo udevadm trigger --subsystem-match=hidraw || true
+}
+
 link_tools() {
     # The night light and the text reader are looked up next to the engine
     mkdir -p "$ENGINE"

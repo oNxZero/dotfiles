@@ -243,6 +243,7 @@ if has hyprland; then
     if [ "$SHELL_OK" = 1 ]; then
         step "Setting up Hyprland" config_hyprland
         step "Connecting the shell" link_tools
+        step "Reading headset batteries" build_headset || true
         step "Setting the wallpaper" config_wallpaper
         step "Checking the Hyprland config" check_hyprland
         step "Checking the login screen" login_screen

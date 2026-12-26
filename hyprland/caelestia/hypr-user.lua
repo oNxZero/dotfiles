@@ -61,6 +61,8 @@ hl.bind("SUPER + SHIFT + W", hl.dsp.global("caelestia:wallpaperPicker"))
 -- Super+Shift+D: displays, Super+Shift+N: quick notes
 hl.bind("SUPER + SHIFT + D", hl.dsp.global("caelestia:displays"))
 hl.bind("SUPER + SHIFT + N", hl.dsp.global("caelestia:notes"))
+-- Super+Escape: what uses the PC
+hl.bind("SUPER + Escape", hl.dsp.global("caelestia:usage"))
 
 -- Super+G: all four desktops, like the grid view in KDE
 hl.bind("SUPER + G", hl.dsp.global("caelestia:overview"))
@@ -107,7 +109,7 @@ hl.bind("CTRL + SUPER + Escape", hl.dsp.exec_cmd("hyprctl kill"))
 hl.bind("F12", hl.dsp.global("com.discordapp.Discord:discord-toggle-deafen"))
 
 -- Menus over the whole screen: open and close softly. Small cards grow a little, full-screen ones only fade
-hl.layer_rule({ match = { namespace = "caelestia-(clipboard|emoji|keys|mixer|wallpapers|displays|notes)" }, animation = "popin 92%" })
+hl.layer_rule({ match = { namespace = "caelestia-(clipboard|emoji|keys|mixer|wallpapers|displays|notes|usage)" }, animation = "popin 92%" })
 hl.layer_rule({ match = { namespace = "caelestia-(overview|switcher)" }, animation = "fade" })
 hl.animation({ leaf = "layersIn", enabled = true, speed = 3, bezier = "emphasizedDecel", style = "slide" })
 hl.animation({ leaf = "layersOut", enabled = true, speed = 2, bezier = "standard", style = "slide" })
