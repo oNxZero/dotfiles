@@ -1,0 +1,16 @@
+-- Loaded last. What belongs to this one PC (monitors, keyboard, autostart) is in pc.lua next to this file.
+-- Your own extras go into my.lua: the installer never touches that one.
+local ok, pc = pcall(require, "pc")
+if not ok then pc = {} end
+
+-- Monitors
+for _, m in ipairs(pc.monitors or {}) do hl.monitor(m) end
+if pc.main then hl.config({ cursor = { default_monitor = pc.main } }) end
+
+-- Four desktops on the main monitor, the one with the bar just has one (5)
+for i, name in ipairs({ "Code", "Game", "Goof", "Edit" }) do
+    hl.workspace_rule({ workspace = tostring(i), monitor = pc.main, default_name = name, persistent = true, default = i == 1 })
+end
+if pc.top then
+    hl.workspace_rule({ workspace = "5", monitor = pc.top, persistent = true, default = true })
+end

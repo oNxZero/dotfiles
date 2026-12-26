@@ -1,0 +1,162 @@
+{
+    "general": {
+        "apps": {
+            "terminal": [
+                "kitty"
+            ],
+            "audio": [
+                "systemsettings",
+                "kcm_pulseaudio"
+            ],
+            "explorer": [
+                "dolphin"
+            ]
+        },
+        "idle": {
+            "lockBeforeSleep": false,
+            "timeouts": []
+        }
+    },
+    "bar": {
+        "workspaces": {
+            "shown": 4,
+            "specialWorkspaceIcons": [
+                {
+                    "name": "special",
+                    "icon": "star"
+                },
+                {
+                    "name": "minimized",
+                    "icon": "minimize"
+                },
+                {
+                    "name": "sysmon",
+                    "icon": "monitor_heart"
+                }
+            ]
+        },
+        "statusIcons": [
+            {
+                "id": "lockStatus",
+                "enabled": true
+            },
+            {
+                "id": "audio",
+                "enabled": true
+            },
+            {
+                "id": "microphone",
+                "enabled": true
+            },
+            {
+                "id": "network",
+                "enabled": true
+            },
+            {
+                "id": "bluetooth",
+                "enabled": true
+            },
+            {
+                "id": "battery",
+                "enabled": true
+            }
+        ],
+        "excludedScreens": [],
+        "tray": {
+            "hiddenIcons": [
+                "org.kde.DiscoverNotifier",
+                "Discover Notifier_org.kde.DiscoverNotifier"
+            ]
+        }
+    },
+    "launcher": {
+        "enableDangerousActions": true,
+        "favouriteApps": [
+            "org.mozilla.firefox",
+            "systemsettings",
+            "org.kde.dolphin",
+            "kitty",
+            "com.discordapp.Discord",
+            "com.spotify.Client"
+        ]
+    },
+    "services": {
+        "smartScheme": false,
+        "clockFormat": "TwentyFourHour",
+        "weatherUnits": "Celsius",
+        "audioIncrement": 0.05
+    },
+    "appearance": {
+        "font": {
+            "headline": {
+                "family": "Noto Sans"
+            },
+            "title": {
+                "family": "Noto Sans"
+            },
+            "body": {
+                "family": "Noto Sans"
+            },
+            "label": {
+                "family": "Noto Sans"
+            },
+            "mono": {
+                "family": "Adwaita Mono"
+            }
+        }
+    },
+    "paths": {},
+    "utilities": {
+        "cards": {
+            "recorder": false
+        },
+        "quickToggles": [
+            {
+                "id": "wifi",
+                "enabled": true
+            },
+            {
+                "id": "bluetooth",
+                "enabled": true
+            },
+            {
+                "id": "mic",
+                "enabled": true
+            },
+            {
+                "id": "settings",
+                "enabled": true
+            },
+            {
+                "id": "nightLight",
+                "enabled": true
+            },
+            {
+                "id": "gameMode",
+                "enabled": true
+            },
+            {
+                "id": "wallpaperPlaying",
+                "enabled": true
+            },
+            {
+                "id": "dnd",
+                "enabled": true
+            }
+        ]
+    },
+    "notifs": {
+        "actionOnClick": true
+    },
+    "session": {
+        "commands": {
+            "hibernate": [
+                "systemctl",
+                "suspend"
+            ]
+        },
+        "icons": {
+            "hibernate": "bedtime"
+        }
+    }
+}

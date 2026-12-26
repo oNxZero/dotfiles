@@ -1,0 +1,56 @@
+# Added for the Hyprland + Caelestia session. includepkgs keeps these
+# third-party repos from replacing anything else on the system.
+[copr-hyprland]
+name=copr-hyprland (COPR lionheartp/Hyprland)
+baseurl=https://download.copr.fedorainfracloud.org/results/lionheartp/Hyprland/fedora-$releasever-$basearch/
+type=rpm-md
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/lionheartp/Hyprland/pubkey.gpg
+repo_gpgcheck=0
+enabled=1
+priority=110
+includepkgs=hyprland,hyprland-guiutils,hyprland-qt-support,hyprutils,hyprlang,hyprcursor,hyprgraphics,hyprwire,hyprtoolkit,aquamarine,xdg-desktop-portal-hyprland,hyprpicker
+
+[copr-caelestia]
+name=copr-caelestia (COPR celestelove/caelestia)
+baseurl=https://download.copr.fedorainfracloud.org/results/celestelove/caelestia/fedora-$releasever-$basearch/
+type=rpm-md
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/celestelove/caelestia/pubkey.gpg
+repo_gpgcheck=0
+enabled=1
+priority=110
+includepkgs=caelestia-shell-git,caelestia-cli-git,python3-materialyoucolor,material-symbols-fonts,rubik-fonts,cascadia-code-nerd-fonts
+
+[copr-libcava]
+name=copr-libcava (COPR celestelove/libcava)
+baseurl=https://download.copr.fedorainfracloud.org/results/celestelove/libcava/fedora-$releasever-$basearch/
+type=rpm-md
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/celestelove/libcava/pubkey.gpg
+repo_gpgcheck=0
+enabled=1
+priority=110
+includepkgs=libcava,libcava-devel,sndio
+
+[copr-app2unit]
+name=copr-app2unit (COPR celestelove/app2unit)
+baseurl=https://download.copr.fedorainfracloud.org/results/celestelove/app2unit/fedora-$releasever-$basearch/
+type=rpm-md
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/celestelove/app2unit/pubkey.gpg
+repo_gpgcheck=0
+enabled=1
+priority=110
+includepkgs=app2unit
+
+[copr-quickshell]
+name=copr-quickshell (COPR errornointernet/quickshell)
+baseurl=https://download.copr.fedorainfracloud.org/results/errornointernet/quickshell/fedora-$releasever-$basearch/
+type=rpm-md
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/errornointernet/quickshell/pubkey.gpg
+repo_gpgcheck=0
+enabled=1
+priority=110
+includepkgs=cpptrace,cpptrace-devel

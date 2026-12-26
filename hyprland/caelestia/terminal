@@ -1,0 +1,3 @@
+#!/bin/sh
+# kitty, reachable for the Agents tab so it can type into Claude Code. Only used in Hyprland.
+exec kitty -o allow_remote_control=socket-only -o "listen_on=unix:${XDG_RUNTIME_DIR}/kitty-agents-{kitty_pid}" "$@"

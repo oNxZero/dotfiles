@@ -1,0 +1,31 @@
+#!/bin/bash
+# Starts the Caelestia shell that lives in your home folder.
+app="$HOME/.local/share/caelestia-app"
+engine="$HOME/.local/share/caelestia-engine"
+state="$HOME/.local/state/dotfiles"
+
+if [ "$1" = record ]; then
+    exec notify-send -a Caelestia "Screen recording" "Use GPU Screen Recorder for this (Alt+Z)."
+fi
+
+# Quickshell has to be built again when Fedora brings a new Qt, or it can crash. That happens here, in the background
+if [ "$1" = shell ] && [ "$2" = -d ] && [ -f "$state/repo" ] && ! grep -q " $(rpm -q --qf '%{VERSION}' qt6-qtdeclarative)$" "$engine/built" 2>/dev/null; then
+    (
+        sleep 10
+        notify-send -a Caelestia "Fedora brought a new Qt" "Preparing the shell for it in the background. This takes a few minutes."
+        if "$(cat "$state/repo")/install.sh" --rebuild >"$state/rebuild.log" 2>&1; then
+            notify-send -a Caelestia "The shell is ready" "Restart it with Ctrl+Super+Alt+R whenever you like."
+        else
+            notify-send -a Caelestia "That did not work" "Run install.sh again. Details: ~/.local/state/dotfiles/rebuild.log"
+        fi
+    ) &
+fi
+
+export PATH="$engine:$PATH"
+export CAELESTIA_LIB_DIR="$app/usr/lib64/caelestia"
+export QML_IMPORT_PATH="$app/usr/lib64/qt6/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
+export PYTHONPATH="$app/usr/lib/python3/site-packages${PYTHONPATH:+:$PYTHONPATH}"
+exec /usr/bin/python3 -c 'import sys
+sys.argv[0] = "caelestia"
+from caelestia import main
+sys.exit(main())' "$@"

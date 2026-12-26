@@ -1,0 +1,16 @@
+[PlasmaViews][Panel 168]
+floating=1
+panelLengthMode=1
+panelVisibility=2
+shell=org.kde.plasma.desktop
+
+[PlasmaViews][Panel 168][Defaults]
+thickness=50
+
+[PlasmaViews][Panel 193]
+floating=0
+panelVisibility=0
+shell=org.kde.plasma.desktop
+
+[PlasmaViews][Panel 193][Defaults]
+thickness=36

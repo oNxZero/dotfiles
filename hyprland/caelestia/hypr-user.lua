@@ -1,0 +1,123 @@
+-- Loaded last. What belongs to this one PC (monitors, keyboard, autostart) is in pc.lua next to this file.
+-- Your own extras go into my.lua: the installer never touches that one.
+local ok, pc = pcall(require, "pc")
+if not ok then pc = {} end
+
+-- Monitors
+for _, m in ipairs(pc.monitors or {}) do hl.monitor(m) end
+if pc.main then hl.config({ cursor = { default_monitor = pc.main } }) end
+
+-- Four desktops on the main monitor, the one with the bar just has one (5)
+for i, name in ipairs({ "Code", "Game", "Goof", "Edit" }) do
+    hl.workspace_rule({ workspace = tostring(i), monitor = pc.main, default_name = name, persistent = true, default = i == 1 })
+end
+if pc.top then
+    hl.workspace_rule({ workspace = "5", monitor = pc.top, persistent = true, default = true })
+end
+
+-- Discord and Spotify open on workspace 2
+hl.window_rule({ match = { class = "discord|com.discordapp.Discord" }, workspace = "2 silent" })
+hl.window_rule({ match = { class = "[Ss]potify|com.spotify.Client" }, workspace = "2 silent" })
+hl.window_rule({ match = { initial_title = "Spotify|Spotify Free|Spotify Premium" }, workspace = "2 silent" })
+
+-- Minimize: Super+A hides a window, Super+Shift+A brings the last hidden one back
+local hidden = {}
+hl.bind("SUPER + A", function()
+    local win = hl.get_active_window()
+    if not win then return end
+    hidden[#hidden + 1] = win.address
+    hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", follow = false }))
+end)
+hl.bind("SUPER + SHIFT + A", function()
+    local open = {}
+    for _, w in ipairs(hl.get_windows()) do
+        if w.workspace and w.workspace.name == "special:minimized" then open[w.address] = true end
+    end
+    local address
+    while #hidden > 0 and not address do
+        local a = table.remove(hidden)
+        if open[a] then address = a end
+    end
+    address = address or next(open) -- still works after a config reload
+    local ws = hl.get_active_workspace()
+    if address and ws then
+        hl.dispatch(hl.dsp.window.move({ workspace = ws.id, window = "address:" .. address }))
+        hl.dispatch(hl.dsp.focus({ window = "address:" .. address }))
+    end
+end)
+
+-- Super opens the start menu (Caelestia's own launcher key), Super+Space the Caelestia launcher
+hl.bind("SUPER + Space", hl.dsp.global("caelestia:apps"))
+
+-- Super+F1: all keys, Super+M: sound mixer, Super+Shift+W: wallpapers
+hl.bind("SUPER + F1", hl.dsp.global("caelestia:keys"))
+hl.bind("SUPER + M", hl.dsp.global("caelestia:mixer"))
+hl.bind("SUPER + SHIFT + W", hl.dsp.global("caelestia:wallpaperPicker"))
+
+-- Super+G: all four desktops, like the grid view in KDE
+hl.bind("SUPER + G", hl.dsp.global("caelestia:overview"))
+
+-- Alt+Tab, the same list as in KDE. Letting go of Alt switches, whatever was pressed in between
+hl.bind("ALT + TAB", hl.dsp.global("caelestia:switchNext"), { repeating = true })
+hl.bind("ALT + SHIFT + TAB", hl.dsp.global("caelestia:switchPrev"), { repeating = true })
+-- The key left of 1: only windows of the app you are in
+hl.bind("ALT + code:49", hl.dsp.global("caelestia:switchApp"), { repeating = true })
+hl.bind("ALT + ALT_L", hl.dsp.global("caelestia:switchDone"), { release = true, transparent = true, non_consuming = true })
+hl.bind("ALT + SHIFT + ALT_L", hl.dsp.global("caelestia:switchDone"), { release = true, transparent = true, non_consuming = true })
+
+-- Games Caelestia does not know by itself (matters for the lower input lag switch)
+hl.window_rule({ match = { class = "(?i).*(minecraft|lunarclient|sober).*" }, immediate = true })
+
+-- If the shell ever crashes it restarts by itself. Its crash report waits in the taskbar instead of popping up over a game
+hl.window_rule({ match = { class = "org.quickshell", initial_title = "quickshell" }, workspace = "special:minimized silent", no_initial_focus = true })
+
+-- KDE open/save windows float in the middle
+hl.window_rule({ match = { class = "org.freedesktop.impl.portal.desktop.kde" }, float = true, center = true, size = { 1150, 760 } })
+
+-- Zoom
+local zoom = 1
+local function set_zoom(z)
+    zoom = math.max(1, math.min(8, z))
+    hl.config({ cursor = { zoom_factor = zoom } })
+end
+hl.bind("SUPER + plus", function() set_zoom(zoom * 1.25) end, { repeating = true })
+hl.bind("SUPER + minus", function() set_zoom(zoom / 1.25) end, { repeating = true })
+hl.bind("SUPER + 0", function() set_zoom(1) end)
+
+-- Volume in small steps, and the microphone, like in KDE
+hl.bind("SHIFT + XF86AudioRaiseVolume", hl.dsp.exec_cmd("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 1%+"), { repeating = true, locked = true })
+hl.bind("SHIFT + XF86AudioLowerVolume", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-"), { repeating = true, locked = true })
+hl.bind("SUPER + XF86AudioMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"), { locked = true })
+
+-- Copy text from the screen: drag over it, and it is in the clipboard
+hl.bind("SUPER + SHIFT + T", hl.dsp.global("caelestia:screenshotText"))
+
+-- Click a window to kill it
+hl.bind("CTRL + SUPER + Escape", hl.dsp.exec_cmd("hyprctl kill"))
+
+-- Discord deafen (Discord offers this shortcut itself)
+hl.bind("F12", hl.dsp.global("com.discordapp.Discord:discord-toggle-deafen"))
+
+-- Menus over the whole screen: open and close softly. Small cards grow a little, full-screen ones only fade
+hl.layer_rule({ match = { namespace = "caelestia-(clipboard|emoji|keys|mixer|wallpapers)" }, animation = "popin 92%" })
+hl.layer_rule({ match = { namespace = "caelestia-(overview|switcher)" }, animation = "fade" })
+hl.animation({ leaf = "layersIn", enabled = true, speed = 3, bezier = "emphasizedDecel", style = "slide" })
+hl.animation({ leaf = "layersOut", enabled = true, speed = 2, bezier = "standard", style = "slide" })
+hl.animation({ leaf = "fadeLayersIn", enabled = true, speed = 2, bezier = "emphasizedDecel" })
+hl.animation({ leaf = "fadeLayersOut", enabled = true, speed = 2, bezier = "standard" })
+
+-- Autostart
+if not os.getenv("CAELESTIA_TEST") then
+    hl.on("hyprland.start", function()
+        hl.exec_cmd("/usr/libexec/kf6/baloo_file") -- keeps the file search up to date
+        hl.exec_cmd("/usr/libexec/DiscoverNotifier --check-delay 20") -- tells you about updates
+        for _, cmd in ipairs(pc.autostart or {}) do hl.exec_cmd(cmd) end
+    end)
+end
+
+-- Your own extras
+local mine = io.open(os.getenv("HOME") .. "/.config/caelestia/my.lua")
+if mine then
+    mine:close()
+    require("my")
+end

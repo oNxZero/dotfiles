@@ -1,0 +1,19 @@
+{
+    "theme": {
+        "enableTerm": false,
+        "enableDiscord": false,
+        "enableSpicetify": false,
+        "enablePandora": false,
+        "enableBtop": false,
+        "enableNvtop": false,
+        "enableHtop": false,
+        "enableGtk": false,
+        "enableQt": false,
+        "enableWarp": false,
+        "enableChromium": false,
+        "enableZed": false,
+        "enableCava": false,
+        "enableHypr": true,
+        "enableFuzzel": true
+    }
+}

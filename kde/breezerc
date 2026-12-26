@@ -1,0 +1,17 @@
+[Common]
+OutlineCloseButton=true
+OutlineIntensity=OutlineMaximum
+ShadowColor=255,255,255
+ShadowSize=ShadowSmall
+ShadowStrength=64
+
+[Windeco]
+DrawBorderOnMaximizedWindows=true
+
+[Windeco Exception 0]
+BorderSize=2
+Enabled=true
+ExceptionPattern=.*
+ExceptionType=1
+HideTitleBar=true
+Mask=16

@@ -1,0 +1,2 @@
+git cmake ninja-build gcc-c++ extra-cmake-modules qt6-qtbase-devel qt6-qtdeclarative-devel
+kf6-kconfig-devel kf6-kcoreaddons-devel kf6-kitemmodels-devel kf6-kirigami-devel kf6-kpackage-devel kf6-ki18n-devel kf6-kservice-devel kf6-kwindowsystem-devel kwin-devel libepoxy-devel libdrm-devel vulkan-headers vulkan-loader-devel wayland-devel libplasma-devel plasma-activities-devel plasma-workspace-devel

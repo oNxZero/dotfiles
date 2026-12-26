@@ -1,0 +1,5 @@
+git cmake ninja-build gcc-c++ pkgconf-pkg-config
+qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel qt6-qtshadertools-devel qt6-qtmultimedia-devel qt6-qtsvg-devel
+wayland-devel wayland-protocols-devel libdrm-devel mesa-libgbm-devel mesa-libEGL-devel mesa-libGL-devel vulkan-headers vulkan-loader-devel libxcb-devel
+pipewire-devel pam-devel polkit-devel glib2-devel jemalloc-devel cli11-devel cpptrace-devel libzstd-devel libdwarf-devel libunwind-devel spirv-tools spirv-tools-devel
+libqalculate-devel aubio-devel lm_sensors-devel libcava-devel

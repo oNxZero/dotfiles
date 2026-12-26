@@ -1,0 +1,52 @@
+[4008cf9c-f05a-4669-a571-53da7bec5e7e]
+Description=Application settings for kitty
+size=1280,720
+sizerule=3
+wmclass=kitty
+wmclassmatch=1
+
+[465d4c54-4b9e-430a-b970-e6e9384afa7a]
+Description=Application settings for discord
+desktops=045865bd-63b3-4351-9d96-cd49bb25a326
+desktopsrule=3
+position=10,46
+positionrule=3
+size=1265,1384
+sizerule=3
+wmclass=discord
+wmclasscomplete=true
+wmclassmatch=1
+
+[5ff2202b-6d68-4a63-a387-2d66ae184a28]
+Description=Application settings for spotify
+desktops=045865bd-63b3-4351-9d96-cd49bb25a326
+desktopsrule=3
+position=1285,46
+positionrule=3
+size=1265,1384
+sizerule=3
+wmclass=\sspotify
+wmclasscomplete=true
+wmclassmatch=1
+
+[6d3f7e1a-d52e-41ff-b869-5a2ef06ce64a]
+Description=Global Transparency
+opacityactiverule=2
+opacityinactive=98
+opacityinactiverule=2
+
+[779c8fbb-a7ae-4fb6-8311-67dbc82fd08a]
+Description=Application settings for discord
+desktops=045865bd-63b3-4351-9d96-cd49bb25a326
+desktopsrule=3
+position=10,46
+positionrule=3
+size=1265,1384
+sizerule=3
+wmclass=\sdiscord
+wmclasscomplete=true
+wmclassmatch=1
+
+[General]
+count=5
+rules=4008cf9c-f05a-4669-a571-53da7bec5e7e,465d4c54-4b9e-430a-b970-e6e9384afa7a,5ff2202b-6d68-4a63-a387-2d66ae184a28,6d3f7e1a-d52e-41ff-b869-5a2ef06ce64a,779c8fbb-a7ae-4fb6-8311-67dbc82fd08a

@@ -1,0 +1,10 @@
+[General]
+ColorScheme=CatppuccinMacchiato
+TerminalApplication=kitty
+TerminalService=kitty.desktop
+
+[Icons]
+Theme=Colloid-Dark
+
+[KDE]
+widgetStyle=Breeze

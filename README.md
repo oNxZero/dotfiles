@@ -1,0 +1,102 @@
+# My Fedora setup
+
+Hyprland with the [Caelestia](https://github.com/caelestia-dots/shell) shell, changed a lot to feel like the KDE desktop I was used to. My KDE layout is in here too. Catppuccin Macchiato everywhere, with a white accent.
+
+![The desktop](pictures/desktop.png)
+
+| | |
+|---|---|
+| ![Start menu](pictures/start.png) | ![All desktops](pictures/overview.png) |
+| ![Sound mixer](pictures/mixer.png) | ![All keys](pictures/keys.png) |
+| ![Emojis](pictures/emoji.png) | ![The KDE layout](pictures/kde.png) |
+
+## Install
+
+On Fedora 44 (KDE, Workstation or a minimal install):
+
+```sh
+sudo dnf install -y git
+git clone https://github.com/oNxZero/dotfiles.git ~/dotfiles
+cd ~/dotfiles
+./install.sh
+```
+
+It asks what you want, shows a plan, and only then starts. Nothing of KDE or GNOME is removed: Hyprland is an extra choice on the login screen.
+
+You can pick any mix of:
+
+| | |
+|---|---|
+| **Hyprland** | the whole desktop below |
+| **KDE layout** | floating taskbar, top bar with dots for the desktops, shortcuts, window rules, Alt+Tab list. Replaces your current KDE panels |
+| **Colours and icons** | Catppuccin Macchiato, Colloid icons, Bibata mouse pointer |
+| **Terminal** | kitty, fastfetch, cava, btop |
+| **Tools and shortcuts** | lsd, bat, ripgrep, tmux, jq, gh, cmatrix, pipes, my prompt and a few shortcuts. They go in a file of their own, your `.bashrc` is not replaced |
+| **My tools** | [county](https://github.com/oNxZero/county) (countdown), [pinger](https://github.com/oNxZero/pinger) (ping with stats), [snaky](https://github.com/oNxZero/snaky) (snake that plays itself), [dumpy](mytools/dumpy.py) (watches pings coming in and out), [finder](mytools/finder.py) (address of a host) |
+| **Apps** | Discord, Spotify, Steam, Easy Effects, KeePassXC, Nextcloud, GPU Screen Recorder |
+
+The installer finds your monitors and asks where they stand. With two, the bar goes on one and the taskbar on the main one. With one, both are on it.
+
+The shell is built on your PC from fixed versions, so it does not break when somebody else updates something. That takes 5 to 30 minutes, depending on your PC.
+
+## Go back
+
+```sh
+./install.sh --undo
+```
+
+Every file is saved before it changes. This takes back the last run of the installer. If you ran it several times, run undo again to go back further. Installed packages stay.
+
+## Keys
+
+| Keys | What |
+|---|---|
+| Super | start menu with search (apps, files, settings, sums) |
+| Super + Q | terminal |
+| Super + W | close window |
+| Super + G | all desktops, drag windows between them |
+| Super + 1 to 4 | go to a desktop |
+| Alt + Tab | switch windows |
+| Super + F1 | every key on one page |
+| Super + M | sound mixer: volume and device for every app |
+| Super + Shift + W | wallpapers |
+| Super + V | clipboard history |
+| Super + . | emojis |
+| Super + Shift + S | screenshot |
+| Super + Shift + T | copy text out of the screen |
+| Super + A | minimize, with Shift bring it back |
+| Super + D | maximize |
+| Super + arrows | move the window |
+| Super + L | lock |
+| Ctrl + Super + Alt + R | restart the shell |
+
+## Make it yours
+
+- `~/.config/caelestia/pc.lua`: monitors, keyboard, autostart of this PC
+- `~/.config/caelestia/my.lua`: your own Hyprland lines. The installer never touches it
+- `~/.config/caelestia/hypr-vars.lua`: keys and default apps
+
+## More options
+
+```sh
+./install.sh --dry-run                          # only show what would happen
+./install.sh --yes --only hyprland,look         # no questions
+./install.sh --rebuild                          # build the shell again
+./install.sh --help
+```
+
+After a Fedora update that brings a new Qt, the shell builds itself again in the background and tells you when it is done. The dots in the KDE bar need `./install.sh --only kde` again after a big KDE update.
+
+## For me
+
+After changing something on my PC, `tools/collect.py` copies it into this repo and stops if anything private got in (words from `.private-words`, which stays on my PC). Then commit and push.
+
+## Thanks
+
+- [caelestia-dots](https://github.com/caelestia-dots) for the shell and the Hyprland config this is built on (GPL-3.0)
+- [Quickshell](https://quickshell.org)
+- [Panel Colorizer](https://github.com/luisbocanegra/plasma-panel-colorizer) and [Kara](https://github.com/dhruv8sh/kara) for the KDE panels, [Kuro](https://github.com/bouteillerAlan/kuro) for the splash screen, [Modern Informative](kde/tabbox/modern_informative) for the Alt+Tab list
+- [pipes.sh](https://github.com/pipeseroni/pipes.sh) for the pipes in the terminal
+- [Catppuccin](https://github.com/catppuccin), [Colloid](https://github.com/vinceliuice/Colloid-icon-theme), [Bibata](https://github.com/ful1e5/Bibata_Cursor)
+
+Licensed under the GPL-3.0, like the shell.
