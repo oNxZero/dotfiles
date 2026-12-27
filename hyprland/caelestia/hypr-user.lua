@@ -257,12 +257,6 @@ hl.bind("SUPER + SHIFT + T", hl.dsp.global("caelestia:screenshotText"))
 -- Record a part of the screen, the same key again stops it
 hl.bind("SUPER + SHIFT + R", hl.dsp.global("caelestia:record"))
 
--- The soundboard: Ctrl+Alt+1 to 9 play a sound, 0 stops. By the place of the key, so it is the same on every keyboard
-for i = 1, 9 do
-    hl.bind("CTRL + ALT + code:" .. (9 + i), hl.dsp.global("caelestia:sound" .. i))
-end
-hl.bind("CTRL + ALT + code:19", hl.dsp.global("caelestia:soundStop"))
-
 -- Click a window to kill it
 hl.bind("CTRL + SUPER + Escape", hl.dsp.exec_cmd("hyprctl kill"))
 
