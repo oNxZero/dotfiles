@@ -308,7 +308,8 @@ create_bind("mouse:272", put_down, { release = true, non_consuming = true, trans
 local function step_to(action, step)
     return function()
         local ws = hl.get_active_workspace()
-        local n = ws and ws.id and ws.id > 0 and (ws.id - 1) % 10 + 1 or 1
+        local id = ws and (ws.id or tonumber((ws.name or ""):match("^hidden%-(%d+)$"))) -- Super+S shows an empty "hidden-1" instead of 1
+        local n = id and id > 0 and (id - 1) % 10 + 1 or 1
         local i = (n - 1 + step) % 4 + 1
         if action == "focus" then go(i)() else fn.wsaction(action, "", i)() end
     end

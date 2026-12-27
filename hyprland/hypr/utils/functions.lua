@@ -3,7 +3,7 @@ local function wsaction(action, range, i)
         local activews = hl.get_active_workspace()
         if not activews then return end
 
-        local id = activews.id
+        local id = activews.id or tonumber((activews.name or ""):match("^hidden%-(%d+)$")) -- While Super+S hides the windows
         if type(id) ~= "number" or id < 1 then
             -- Named workspaces have no numbered group, fall back to the first one.
             id = 1
