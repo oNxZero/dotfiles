@@ -1128,7 +1128,7 @@ index 0000000..bece4b0
 +    print(json.dumps({"folder": folder(), "files": newest()}))
 diff --git a/assets/firefox.py b/assets/firefox.py
 new file mode 100644
-index 0000000..c5ccec4
+index 0000000..cc4432c
 --- /dev/null
 +++ b/assets/firefox.py
 @@ -0,0 +1,70 @@
@@ -1182,7 +1182,7 @@ index 0000000..c5ccec4
 +def main():
 +    seen, painted, ready = None, False, False
 +    while True:
-+        while select.select([0], [], [], 0.5)[0]:
++        while select.select([0], [], [], 0.15)[0]:
 +            wish = json.loads(ask(struct.unpack("@I", ask(4))[0])).get("action")
 +            if wish == "debug:version":
 +                say(wish, "2.9.0")
@@ -2755,10 +2755,10 @@ index 0000000..f82e69c
 +})();
 diff --git a/assets/spotify.py b/assets/spotify.py
 new file mode 100644
-index 0000000..3333b15
+index 0000000..1b9ff8e
 --- /dev/null
 +++ b/assets/spotify.py
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,145 @@
 +"""Talks to the small extension inside your own Spotify (assets/spotify-extension.js). No login and no app ID.
 +Also gives it the colours of the wallpaper. They go away with the bar, so Spotify looks like always in KDE."""
 +import asyncio, configparser, json, os, shutil, subprocess, threading, time
@@ -2799,27 +2799,33 @@ index 0000000..3333b15
 +
 +def colours():
 +    """None: your own Spotify theme, that is what belongs to Macchiato"""
-+    try:
-+        with open(SCHEME) as f:
-+            scheme = json.load(f)
-+        return None if scheme.get("flavour") == "macchiato" else scheme["colours"]
-+    except (OSError, ValueError, KeyError):
-+        return None
++    with open(SCHEME) as f:
++        scheme = json.load(f)
++    return None if scheme.get("flavour") == "macchiato" else scheme["colours"]
 +
 +
 +async def paint():
 +    """Sends the colours whenever they change, or Spotify connects."""
-+    before = None
++    before, stamp, read = None, None, None
 +    while True:
 +        if spotify:
-+            now = (spotify, colours())
++            try:
++                changed = os.stat(SCHEME).st_mtime_ns
++            except OSError:
++                changed = 0
++            if changed != stamp or time.time_ns() - changed < 10 ** 9:  # Just written: maybe only half of it
++                try:
++                    stamp, read = changed, colours()
++                except (OSError, ValueError, KeyError):
++                    pass  # Not finished yet, keeps the last ones
++            now = (spotify, read)
 +            if before is None or now[0] is not before[0] or now[1] != before[1]:
 +                try:
 +                    await spotify.send(json.dumps({"do": "theme", "colours": now[1]}))
 +                    before = now
 +                except Exception:  # Spotify was closed just now
 +                    pass
-+        await asyncio.sleep(0.4)
++        await asyncio.sleep(0.1)  # Has to be there before the ink is
 +
 +
 +def tell():
@@ -26076,7 +26082,7 @@ index 9a8bdac..152d23b 100644
          }
      }
 diff --git a/shell.qml b/shell.qml
-index 7923d41..07e936c 100644
+index 7923d41..0433828 100644
 --- a/shell.qml
 +++ b/shell.qml
 @@ -10,8 +10,13 @@ import Caelestia.Config
@@ -26093,7 +26099,7 @@ index 7923d41..07e936c 100644
  import qs.daemons
  
  ShellRoot {
-@@ -25,6 +30,14 @@ ShellRoot {
+@@ -25,6 +30,15 @@ ShellRoot {
          Players;
          Brightness;
          Weather.reload();
@@ -26103,12 +26109,13 @@ index 7923d41..07e936c 100644
 +        Share;
 +        Github;
 +        Games;
++        Spotify; // Or it only gets its colours after the media menu was open once
 +        Pin;
 +        Fix;
  
          if (GlobalConfig.utilities.vpn.enabled)
              VPN;
-@@ -44,6 +57,16 @@ ShellRoot {
+@@ -44,6 +58,16 @@ ShellRoot {
      Background {}
      Drawers {}
      AreaPicker {}
@@ -26125,7 +26132,7 @@ index 7923d41..07e936c 100644
  
      Loader {
          active: Config.lock.enabled
-@@ -56,4 +79,5 @@ ShellRoot {
+@@ -56,4 +80,5 @@ ShellRoot {
      GameMode {}
      IdleInhibit {}
      IdleMonitors {}
