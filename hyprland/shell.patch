@@ -3256,7 +3256,7 @@ index 0000000..8e83b0d
 +print(json.dumps(res))
 diff --git a/assets/theme.py b/assets/theme.py
 new file mode 100644
-index 0000000..77c7ece
+index 0000000..a4f51d9
 --- /dev/null
 +++ b/assets/theme.py
 @@ -0,0 +1,255 @@
@@ -3451,10 +3451,10 @@ index 0000000..77c7ece
 +        if fit != icons and any((Path(d) / "icons" / fit).is_dir() for d in (Path.home() / ".local/share", "/usr/share")):
 +            lines += ["[Icons][$i]", f"Theme={fit}", ""]
 +        files["kdeglobals"] = "\n".join(lines)
-+        # Programs where you picked colours in their own menu
-+        for file in conf.glob("*rc"):
-+            if file.is_file() and settings(file).get("[UiSettings]", {}).get("ColorScheme"):
-+                files[file.name] = "[UiSettings][$i]\nColorScheme=\n"
++    # Programs where you picked colours in their own menu. In every theme: one that starts with its own colours never looks for others again
++    for file in conf.glob("*rc"):
++        if file.is_file() and settings(file).get("[UiSettings]", {}).get("ColorScheme"):
++            files[file.name] = "[UiSettings][$i]\nColorScheme=\n"
 +    out.mkdir(parents=True, exist_ok=True)
 +    for old in out.iterdir():
 +        if old.name not in files:
