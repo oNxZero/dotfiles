@@ -4754,7 +4754,7 @@ index 0000000..436c6e1
 +    }
 +}
 diff --git a/daemons/GameMode.qml b/daemons/GameMode.qml
-index d9c8d5c..d8c0569 100644
+index d9c8d5c..f515484 100644
 --- a/daemons/GameMode.qml
 +++ b/daemons/GameMode.qml
 @@ -26,7 +26,48 @@ Scope {
@@ -4762,10 +4762,10 @@ index d9c8d5c..d8c0569 100644
      }
  
 -    Component.onCompleted: syncState(false)
-+    // A fullscreen game turns the lighter half on by itself. Gaps stay, so other windows do not jump
++    // A fullscreen game turns the lighter half on by itself. Gaps stay, so other windows do not jump.
++    // Animations stay too: they cost nothing while nothing moves, and without them going to another desktop snaps
 +    function lighten(): void {
 +        Hypr.extras.applyOptions({
-+            "animations:enabled": 0,
 +            "decoration:blur:enabled": 0,
 +            "decoration:shadow:enabled": 0
 +        });
@@ -22143,7 +22143,7 @@ index 0000000..ba566f7
 +}
 diff --git a/services/Extra.qml b/services/Extra.qml
 new file mode 100644
-index 0000000..d4eded8
+index 0000000..a456702
 --- /dev/null
 +++ b/services/Extra.qml
 @@ -0,0 +1,785 @@
@@ -22180,7 +22180,7 @@ index 0000000..d4eded8
 +    property bool typing
 +    property bool agentsOpen // The Agents tab is on screen
 +
-+    // A game is fullscreen on one of the monitors: no popups, no blur, no animations
++    // A game is fullscreen on one of the monitors: no popups, no blur, no shadows
 +    readonly property bool gameFullscreen: Hypr.monitors.values.some(m => m.activeWorkspace?.toplevels.values.some(t => t.lastIpcObject.fullscreen > 1 && isGame(t)))
 +    property bool gaming
 +    property var iconFiles: ({}) // Icons the theme itself does not find
