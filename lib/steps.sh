@@ -356,6 +356,10 @@ config_kde() {
     ini "$REPO/kde/breezerc" "$c/breezerc"
     ini "$REPO/kde/krunnerrc" "$c/krunnerrc"
     ini "$REPO/kde/kglobalshortcutsrc" "$c/kglobalshortcutsrc"
+    if [ -n "$running" ]; then
+        guard "$c/plasma-workspace/env/dotfiles-shortcuts.sh"
+        shortcuts_at_login "$c/kglobalshortcutsrc"
+    fi
     python3 "$REPO/lib/monitors.py" rules "$PC" "$REPO/kde/kwinrulesrc" >"$tmp/rules"
     ini "$tmp/rules" "$c/kwinrulesrc"
     printf '[KSplash]\nTheme=a2n.kuro\n' >"$tmp/splash"

@@ -30,8 +30,26 @@ put() {
     cp -r "$1" "$2"
 }
 
+# KWin keeps the shortcuts in memory and writes them again when it ends. So a running KDE gets them at the next login,
+# in the short moment before KWin starts. No FILE: there were none before
+shortcuts_at_login() {
+    local d="$STATE/shortcuts" env="$HOME/.config/plasma-workspace/env/dotfiles-shortcuts.sh"
+    rm -rf "$d"
+    mkdir -p "$d" "$(dirname "$env")"
+    if [ -n "${1:-}" ]; then cp "$1" "$d/kglobalshortcutsrc"; fi
+    cat >"$env" <<END
+# From the dotfiles, runs once and removes itself
+if [ -d "$d" ]; then
+    rm -f "$HOME/.config/kglobalshortcutsrc"
+    if [ -f "$d/kglobalshortcutsrc" ]; then cp "$d/kglobalshortcutsrc" "$HOME/.config/kglobalshortcutsrc"; fi
+    rm -rf "$d"
+fi
+rm -f "$env"
+END
+}
+
 undo() {
-    local dir list kind rel
+    local dir list kind rel keys
     dir="$(ls -d "$STATE"/backups/*/ 2>/dev/null | tail -1)"
     [ -n "$dir" ] || die "There is no backup to go back to."
     title "Going back to how it was before $(basename "$dir")"
@@ -55,6 +73,10 @@ undo() {
             cp -a "$dir/files/$rel" "$HOME/$rel"
         fi
     done <<<"$list"
+    if [ -n "$plasma" ] && grep -q ' \.config/kglobalshortcutsrc$' "$dir/list"; then
+        keys="$HOME/.config/kglobalshortcutsrc"
+        if [ -f "$keys" ]; then shortcuts_at_login "$keys"; else shortcuts_at_login; fi
+    fi
     # Kept, but out of the way: the next undo takes the run before this one
     mkdir -p "$STATE/undone"
     mv "$dir" "$STATE/undone/"
