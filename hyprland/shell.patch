@@ -3256,10 +3256,10 @@ index 0000000..8e83b0d
 +print(json.dumps(res))
 diff --git a/assets/theme.py b/assets/theme.py
 new file mode 100644
-index 0000000..a4f51d9
+index 0000000..3c8cb3c
 --- /dev/null
 +++ b/assets/theme.py
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,288 @@
 +#!/usr/bin/env python3
 +"""Colour themes that belong to wallpapers.
 +
@@ -3268,7 +3268,7 @@ index 0000000..a4f51d9
 +theme.py use THEME     "picture" makes the colours from the wallpaper that is set
 +theme.py start         what runs when the bar starts: Discord, KDE programs and Firefox
 +theme.py kde           KDE programs in the colours that are set
-+theme.py discord on    Discord in the colours that are set, "off" is how you had it (for KDE)
++theme.py discord on    Discord and GTK programs in the colours that are set, "off" is how you had it (for KDE)
 +"""
 +import colorsys
 +import functools
@@ -3286,8 +3286,8 @@ index 0000000..a4f51d9
 +APP = Path.home() / ".local/share/caelestia-app"
 +STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "caelestia"
 +# name, mode, main colour of pictures that fit
-+THEMES = {"macchiato": ("Macchiato", "dark", "363a4f"), "paper": ("White", "light", "f0f1f3"), "nord": ("Nord", "dark", "46536a"), "gruvbox": ("Gruvbox", "dark", "7a4a30"),
-+          "forest": ("Forest", "dark", "5f776f"), "ocean": ("Ocean", "dark", "143a4c"), "black": ("Black", "dark", "0d0d0e")}
++THEMES = {"macchiato": ("Macchiato", "dark", "363a4f"), "paper": ("White", "light", "f0f1f3"), "nord": ("Nord", "dark", "46536a"), "kanagawa": ("Kanagawa", "dark", "5a4e3c"),
++          "forest": ("Forest", "dark", "5f776f"), "crimson": ("Crimson", "dark", "7a3030"), "black": ("Black", "dark", "0d0d0e")}
 +
 +
 +def schemes():
@@ -3465,6 +3465,34 @@ index 0000000..a4f51d9
 +        subprocess.run(["gdbus", "emit", "--session", "--object-path", "/KGlobalSettings", "--signal", "org.kde.KGlobalSettings.notifyChange", what, "0"], capture_output=True)
 +
 +
++def gtk(on, homes=None):
++    """GTK programs from Flathub, like Pinta. Each one has a folder of its own for this. They read it when they open"""
++    if homes is None and os.environ.get("CAELESTIA_TEST"):
++        return
++    css = ""
++    if on:
++        scheme = json.loads((STATE / "scheme.json").read_text())
++        c = scheme["colours"]
++        if scheme.get("mode") == "light":
++            window, view, card = "mantle", "base", "base"
++        else:
++            window, view, card = "base", "mantle", "surface0"
++        names = {"accent_color": "primary", "accent_bg_color": "primary", "accent_fg_color": "onPrimary", "destructive_color": "red", "destructive_bg_color": "red", "destructive_fg_color": "base",
++                 "success_color": "green", "warning_color": "yellow", "error_color": "red", "window_bg_color": window, "window_fg_color": "text", "view_bg_color": view, "view_fg_color": "text",
++                 "headerbar_bg_color": window, "headerbar_fg_color": "text", "headerbar_backdrop_color": window, "sidebar_bg_color": view, "sidebar_fg_color": "text", "sidebar_backdrop_color": view,
++                 "secondary_sidebar_bg_color": window, "secondary_sidebar_fg_color": "text", "secondary_sidebar_backdrop_color": window,
++                 "card_bg_color": card, "card_fg_color": "text", "dialog_bg_color": window, "dialog_fg_color": "text", "popover_bg_color": card, "popover_fg_color": "text"}
++        css = START + "\n" + "".join(f"@define-color {k} #{c[v]};\n" for k, v in names.items())
++        css += ":root {\n" + "".join(f"  --{k.replace('_', '-')}: #{c[v]};\n" for k, v in names.items()) + "}\n" + END + "\n"
++    for folder in homes or (Path.home() / ".var/app").glob("*/config/gtk-4.0"):
++        file = folder / "gtk.css"
++        old = file.read_text() if file.exists() else ""
++        if old and not old.startswith(START):
++            continue  # Your own
++        if css != old:
++            file.write_text(css) if css else file.unlink()
++
++
 +def firefox():
 +    """Lets the Pywalfox add-on start firefox.py. Without the add-on this does nothing"""
 +    home, script = Path.home() / ".mozilla", Path(__file__).parent / "firefox.py"
@@ -3485,6 +3513,7 @@ index 0000000..a4f51d9
 +        subprocess.run([CLI, "scheme", "set", "-n", "dynamic"], check=True)
 +        terminals(json.loads((STATE / "scheme.json").read_text())["colours"])
 +        discord(True)
++        gtk(True)
 +        kde()
 +        return
 +    mode = THEMES[theme][1]
@@ -3495,6 +3524,7 @@ index 0000000..a4f51d9
 +    subprocess.run([CLI, "scheme", "set", "-n", "kitty", "-f", theme, "-m", mode], check=True)
 +    terminals(None if theme == "macchiato" else colours(theme))
 +    discord(True)
++    gtk(True)
 +    kde()
 +
 +
@@ -3506,11 +3536,14 @@ index 0000000..a4f51d9
 +elif what == "use":
 +    use(rest[0])
 +elif what == "discord":
-+    discord(rest[0] == "on")
++    try:
++        discord(rest[0] == "on")
++    finally:
++        gtk(rest[0] == "on")
 +elif what == "kde":
 +    kde()
 +elif what == "start":
-+    for step in (lambda: discord(True), kde, firefox):
++    for step in (lambda: discord(True), lambda: gtk(True), kde, firefox):
 +        try:
 +            step()
 +        except (OSError, ValueError, KeyError) as e:  # One of them must not stop the others
@@ -3631,6 +3664,122 @@ index 0000000..222a006
 +base 0b0b0c
 +mantle 0a0a0b
 +crust 09090a
+diff --git a/assets/themes/crimson/dark.txt b/assets/themes/crimson/dark.txt
+new file mode 100644
+index 0000000..e58c1c5
+--- /dev/null
++++ b/assets/themes/crimson/dark.txt
+@@ -0,0 +1,110 @@
++background 18181a
++onBackground ebe6e3
++surface 18181a
++surfaceDim 141416
++surfaceBright 403f40
++surfaceContainerLowest 121214
++surfaceContainerLow 1d1d1f
++surfaceContainer 212123
++surfaceContainerHigh 2d2d2e
++surfaceContainerHighest 3c3b3c
++onSurface ebe6e3
++surfaceVariant 3c3b3c
++onSurfaceVariant b8b5b3
++inverseSurface ebe6e3
++inverseOnSurface 18181a
++outline 777574
++outlineVariant 403f40
++shadow 000000
++scrim 000000
++surfaceTint f2665f
++primary f2665f
++onPrimary 18181a
++primaryContainer 482929
++onPrimaryContainer ebe6e3
++primaryFixed f2665f
++primaryFixedDim d15a55
++onPrimaryFixed 18181a
++onPrimaryFixedVariant 403f40
++primary_paletteKeyColor f2665f
++secondary efa09a
++onSecondary 18181a
++secondaryContainer 473636
++onSecondaryContainer ebe6e3
++secondaryFixed efa09a
++secondaryFixedDim cf8c87
++onSecondaryFixed 18181a
++onSecondaryFixedVariant 403f40
++secondary_paletteKeyColor efa09a
++tertiary edc0bb
++onTertiary 18181a
++tertiaryContainer 473d3d
++onTertiaryContainer ebe6e3
++tertiaryFixed edc0bb
++tertiaryFixedDim cda7a3
++onTertiaryFixed 18181a
++onTertiaryFixedVariant 403f40
++tertiary_paletteKeyColor edc0bb
++inversePrimary 853f3c
++neutral_paletteKeyColor 777574
++neutral_variant_paletteKeyColor 777574
++error f2665f
++onError 18181a
++errorContainer 4e2c2b
++onErrorContainer eeb3ae
++success 9cc48a
++onSuccess 18181a
++successContainer 394336
++onSuccessContainer cbd8bf
++term0 403f40
++term1 f2665f
++term2 9cc48a
++term3 e8cd80
++term4 8fb0dc
++term5 eba0aa
++term6 86c5bd
++term7 c1bdbb
++term8 646262
++term9 f2665f
++term10 9cc48a
++term11 e8cd80
++term12 8fb0dc
++term13 eba0aa
++term14 86c5bd
++term15 dad6d3
++rosewater ebcacc
++flamingo ebbcc1
++pink eba0aa
++mauve f2665f
++red f2665f
++maroon f18079
++peach f0a070
++yellow e8cd80
++green 9cc48a
++teal 86c5bd
++sky 8abdc9
++sapphire 8cb6d3
++blue 8fb0dc
++lavender f2665f
++klink 8fb0dc
++klinkSelection 8fb0dc
++kvisited 8abacc
++kvisitedSelection 8abacc
++knegative f2665f
++knegativeSelection f2665f
++kneutral e8cd80
++kneutralSelection e8cd80
++kpositive 9cc48a
++kpositiveSelection 9cc48a
++text ebe6e3
++subtext1 d2cdcb
++subtext0 b8b5b3
++overlay2 a19e9d
++overlay1 8c8989
++overlay0 777574
++surface2 5c5a5a
++surface1 403f40
++surface0 2d2d2e
++base 18181a
++mantle 161617
++crust 131315
 diff --git a/assets/themes/forest/dark.txt b/assets/themes/forest/dark.txt
 new file mode 100644
 index 0000000..e3072a5
@@ -3747,122 +3896,122 @@ index 0000000..e3072a5
 +base 272e33
 +mantle 23292e
 +crust 1f2529
-diff --git a/assets/themes/gruvbox/dark.txt b/assets/themes/gruvbox/dark.txt
+diff --git a/assets/themes/kanagawa/dark.txt b/assets/themes/kanagawa/dark.txt
 new file mode 100644
-index 0000000..a5dcba4
+index 0000000..898efdf
 --- /dev/null
-+++ b/assets/themes/gruvbox/dark.txt
++++ b/assets/themes/kanagawa/dark.txt
 @@ -0,0 +1,110 @@
-+background 282828
-+onBackground ebdbb2
-+surface 282828
-+surfaceDim 222222
-+surfaceBright 4d4a42
-+surfaceContainerLowest 1e1e1e
-+surfaceContainerLow 2d2c2b
-+surfaceContainer 31302e
-+surfaceContainerHigh 3c3a36
-+surfaceContainerHighest 49463f
-+onSurface ebdbb2
-+surfaceVariant 49463f
-+onSurfaceVariant bcb091
-+inverseSurface ebdbb2
-+inverseOnSurface 282828
-+outline 807966
-+outlineVariant 4d4a42
++background 1f1f28
++onBackground dcd7ba
++surface 1f1f28
++surfaceDim 1a1a22
++surfaceBright 434244
++surfaceContainerLowest 17171e
++surfaceContainerLow 24242c
++surfaceContainer 28272f
++surfaceContainerHigh 323137
++surfaceContainerHighest 3f3e41
++onSurface dcd7ba
++surfaceVariant 3f3e41
++onSurfaceVariant afab97
++inverseSurface dcd7ba
++inverseOnSurface 1f1f28
++outline 74726a
++outlineVariant 434244
 +shadow 000000
 +scrim 000000
-+surfaceTint e3b657
-+primary e3b657
-+onPrimary 282828
-+primaryContainer 514732
-+onPrimaryContainer ebdbb2
-+primaryFixed e3b657
-+primaryFixedDim c7a150
-+onPrimaryFixed 282828
-+onPrimaryFixedVariant 4d4a42
-+primary_paletteKeyColor e3b657
-+secondary e7c780
-+onSecondary 282828
-+secondaryContainer 524b3b
-+onSecondaryContainer ebdbb2
-+secondaryFixed e7c780
-+secondaryFixedDim caaf73
-+onSecondaryFixed 282828
-+onSecondaryFixedVariant 4d4a42
-+secondary_paletteKeyColor e7c780
-+tertiary e9d097
-+onTertiary 282828
-+tertiaryContainer 524d40
-+onTertiaryContainer ebdbb2
-+tertiaryFixed e9d097
-+tertiaryFixedDim ccb786
-+onTertiaryFixed 282828
-+onTertiaryFixedVariant 4d4a42
-+tertiary_paletteKeyColor e9d097
-+inversePrimary 866f40
-+neutral_paletteKeyColor 807966
-+neutral_variant_paletteKeyColor 807966
-+error fb6a55
-+onError 282828
-+errorContainer 5d3833
-+onErrorContainer f1ae8d
-+success b8bb26
-+onSuccess 282828
-+successContainer 4c4d28
-+onSuccessContainer d7ce7a
-+term0 4d4a42
-+term1 fb6a55
-+term2 b8bb26
-+term3 fabd2f
-+term4 83a598
-+term5 e2a095
-+term6 8ec07c
-+term7 c4b796
-+term8 6e685a
-+term9 fb6a55
-+term10 b8bb26
-+term11 fabd2f
-+term12 83a598
-+term13 e2a095
-+term14 8ec07c
-+term15 dbcda7
-+rosewater e7c3a6
-+flamingo e6b8a1
-+pink e2a095
-+mauve e3b657
-+red fb6a55
-+maroon f88168
-+peach fe8019
-+yellow fabd2f
-+green b8bb26
-+teal 8ec07c
-+sky 8ab587
-+sapphire 86ad90
-+blue 83a598
-+lavender e3b657
-+klink 83a598
-+klinkSelection 83a598
-+kvisited 88b28a
-+kvisitedSelection 88b28a
-+knegative fb6a55
-+knegativeSelection fb6a55
-+kneutral fabd2f
-+kneutralSelection fabd2f
-+kpositive b8bb26
-+kpositiveSelection b8bb26
-+text ebdbb2
-+subtext1 d4c6a1
-+subtext0 bcb091
-+overlay2 a79c82
-+overlay1 938a74
-+overlay0 807966
-+surface2 666154
-+surface1 4d4a42
-+surface0 3c3a36
-+base 282828
-+mantle 242424
-+crust 202020
++surfaceTint e6c384
++primary e6c384
++onPrimary 1f1f28
++primaryContainer 4b433c
++onPrimaryContainer dcd7ba
++primaryFixed e6c384
++primaryFixedDim c8aa76
++onPrimaryFixed 1f1f28
++onPrimaryFixedVariant 434244
++primary_paletteKeyColor e6c384
++secondary e2cc9c
++onSecondary 1f1f28
++secondaryContainer 4a4542
++onSecondaryContainer dcd7ba
++secondaryFixed e2cc9c
++secondaryFixedDim c5b28b
++onSecondaryFixed 1f1f28
++onSecondaryFixedVariant 434244
++secondary_paletteKeyColor e2cc9c
++tertiary dfd1aa
++onTertiary 1f1f28
++tertiaryContainer 494645
++onTertiaryContainer dcd7ba
++tertiaryFixed dfd1aa
++tertiaryFixedDim c2b696
++onTertiaryFixed 1f1f28
++onTertiaryFixedVariant 434244
++tertiary_paletteKeyColor dfd1aa
++inversePrimary 827156
++neutral_paletteKeyColor 74726a
++neutral_variant_paletteKeyColor 74726a
++error e46876
++onError 1f1f28
++errorContainer 50313c
++onErrorContainer dfab9f
++success 98bb6c
++onSuccess 1f1f28
++successContainer 3d4639
++onSuccessContainer c1cc9b
++term0 434244
++term1 e46876
++term2 98bb6c
++term3 e6c384
++term4 7e9cd8
++term5 d27e99
++term6 7aa89f
++term7 b6b29d
++term8 63615d
++term9 e46876
++term10 98bb6c
++term11 e6c384
++term12 7e9cd8
++term13 d27e99
++term14 7aa89f
++term15 cdc8ae
++rosewater d8b3ad
++flamingo d6a2a6
++pink d27e99
++mauve e6c384
++red e46876
++maroon e27e84
++peach ffa066
++yellow e6c384
++green 98bb6c
++teal 7aa89f
++sky 7ca3b6
++sapphire 7da0c7
++blue 7e9cd8
++lavender e6c384
++klink 7e9cd8
++klinkSelection 7e9cd8
++kvisited 7ca2bc
++kvisitedSelection 7ca2bc
++knegative e46876
++knegativeSelection e46876
++kneutral e6c384
++kneutralSelection e6c384
++kpositive 98bb6c
++kpositiveSelection 98bb6c
++text dcd7ba
++subtext1 c5c1a8
++subtext0 afab97
++overlay2 9a9787
++overlay1 878478
++overlay0 74726a
++surface2 5b5a57
++surface1 434244
++surface0 323137
++base 1f1f28
++mantle 1c1c24
++crust 191920
 diff --git a/assets/themes/nord/dark.txt b/assets/themes/nord/dark.txt
 new file mode 100644
 index 0000000..3c6e025
@@ -3979,122 +4128,6 @@ index 0000000..3c6e025
 +base 2e3440
 +mantle 292f3a
 +crust 252a33
-diff --git a/assets/themes/ocean/dark.txt b/assets/themes/ocean/dark.txt
-new file mode 100644
-index 0000000..e6a7365
---- /dev/null
-+++ b/assets/themes/ocean/dark.txt
-@@ -0,0 +1,110 @@
-+background 0f2230
-+onBackground d6e6ec
-+surface 0f2230
-+surfaceDim 0d1d28
-+surfaceBright 354754
-+surfaceContainerLowest 0b1a24
-+surfaceContainerLow 142735
-+surfaceContainer 182b38
-+surfaceContainerHigh 233643
-+surfaceContainerHighest 314350
-+onSurface d6e6ec
-+surfaceVariant 314350
-+onSurfaceVariant a6b7bf
-+inverseSurface d6e6ec
-+inverseOnSurface 0f2230
-+outline 697a85
-+outlineVariant 354754
-+shadow 000000
-+scrim 000000
-+surfaceTint 7fd1cf
-+primary 7fd1cf
-+onPrimary 0f2230
-+primaryContainer 284853
-+onPrimaryContainer d6e6ec
-+primaryFixed 7fd1cf
-+primaryFixedDim 6eb7b7
-+onPrimaryFixed 0f2230
-+onPrimaryFixedVariant 354754
-+primary_paletteKeyColor 7fd1cf
-+secondary a6dadc
-+onSecondary 0f2230
-+secondaryContainer 304a56
-+onSecondaryContainer d6e6ec
-+secondaryFixed a6dadc
-+secondaryFixedDim 8fbec2
-+onSecondaryFixed 0f2230
-+onSecondaryFixedVariant 354754
-+secondary_paletteKeyColor a6dadc
-+tertiary bce0e3
-+onTertiary 0f2230
-+tertiaryContainer 354c57
-+onTertiaryContainer d6e6ec
-+tertiaryFixed bce0e3
-+tertiaryFixedDim a2c4c8
-+onTertiaryFixed 0f2230
-+onTertiaryFixedVariant 354754
-+tertiary_paletteKeyColor bce0e3
-+inversePrimary 477a80
-+neutral_paletteKeyColor 697a85
-+neutral_variant_paletteKeyColor 697a85
-+error f07f82
-+onError 0f2230
-+errorContainer 473944
-+onErrorContainer e0bdc2
-+success 8fd19e
-+onSuccess 0f2230
-+successContainer 2f4e4c
-+onSuccessContainer badecd
-+term0 354754
-+term1 f07f82
-+term2 8fd19e
-+term3 ecce88
-+term4 6fb3e0
-+term5 f0a8b4
-+term6 7fd1cf
-+term7 aebfc6
-+term8 576974
-+term9 f07f82
-+term10 8fd19e
-+term11 ecce88
-+term12 6fb3e0
-+term13 f0a8b4
-+term14 7fd1cf
-+term15 c6d6dd
-+rosewater e0cdd6
-+flamingo e6c1ca
-+pink f0a8b4
-+mauve 7fd1cf
-+red f07f82
-+maroon eb9497
-+peach f2a272
-+yellow ecce88
-+green 8fd19e
-+teal 7fd1cf
-+sky 79c5d6
-+sapphire 74bcdb
-+blue 6fb3e0
-+lavender 7fd1cf
-+klink 6fb3e0
-+klinkSelection 6fb3e0
-+kvisited 77c2d8
-+kvisitedSelection 77c2d8
-+knegative f07f82
-+knegativeSelection f07f82
-+kneutral ecce88
-+kneutralSelection ecce88
-+kpositive 8fd19e
-+kpositiveSelection 8fd19e
-+text d6e6ec
-+subtext1 beced5
-+subtext0 a6b7bf
-+overlay2 90a1aa
-+overlay1 7c8e97
-+overlay0 697a85
-+surface2 4f616c
-+surface1 354754
-+surface0 233643
-+base 0f2230
-+mantle 0e1f2b
-+crust 0c1b26
 diff --git a/assets/themes/paper/light.txt b/assets/themes/paper/light.txt
 new file mode 100644
 index 0000000..0f44261
@@ -19778,13 +19811,13 @@ index a2e2590..c643c03 100644
  
 diff --git a/modules/launcher/ThemeChips.qml b/modules/launcher/ThemeChips.qml
 new file mode 100644
-index 0000000..18244f7
+index 0000000..4520993
 --- /dev/null
 +++ b/modules/launcher/ThemeChips.qml
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,113 @@
 +pragma ComponentBehavior: Bound
 +
-+// The colours that come with the wallpaper in the middle. Click others and the picture keeps them.
++// The colours that come with the wallpaper in the middle. They come by themselves. The button shows others, and the picture keeps those.
 +import QtQuick
 +import Quickshell
 +import Caelestia.Config
@@ -19798,11 +19831,44 @@ index 0000000..18244f7
 +
 +    required property string path
 +    readonly property string used: Themes.themeFor(path)
++    readonly property bool own: used !== Themes.automatic(path)
++    readonly property string name: used === "picture" ? "From the picture" : Themes.themes.find(t => t.id === used)?.name ?? ""
++    property bool open
++
++    function pick(theme: string): void {
++        if (!path)
++            return;
++        Themes.choose(path, theme);
++        Wallpapers.preview(path);
++        if (path === Wallpapers.actualCurrent)
++            Themes.apply(path);
++        else
++            Wallpapers.setWallpaper(path); // What you see is what you get
++    }
 +
 +    spacing: 6
 +
++    IconTextButton {
++        height: 36
++        text: root.open ? "Done" : root.own ? `Colours: ${root.name}` : `Colours: automatic, ${root.name}`
++        icon: root.open ? "check" : "palette"
++        inactiveColour: Colours.palette.m3surfaceContainerHigh
++        inactiveOnColour: Colours.palette.m3onSurface
++        onClicked: root.open = !root.open
++    }
++
++    IconTextButton {
++        height: 36
++        visible: root.own
++        text: "Automatic"
++        icon: "auto_awesome"
++        inactiveColour: Colours.palette.m3surfaceContainerHigh
++        inactiveOnColour: Colours.palette.m3onSurface
++        onClicked: root.pick("")
++    }
++
 +    Repeater {
-+        model: [...Themes.themes.map(t => [t.id, t.name]), ["picture", "From the picture"]]
++        model: !root.open ? [] : [...Themes.themes.map(t => [t.id, t.name]), ["picture", "From the picture"]]
 +
 +        StyledRect {
 +            id: chip
@@ -19818,14 +19884,7 @@ index 0000000..18244f7
 +            StateLayer {
 +                radius: parent.radius
 +                color: chip.on ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
-+                onClicked: {
-+                    if (!root.path)
-+                        return;
-+                    Themes.choose(root.path, chip.modelData[0]);
-+                    Wallpapers.preview(root.path);
-+                    if (root.path === Wallpapers.actualCurrent)
-+                        Themes.apply(root.path);
-+                }
++                onClicked: root.pick(chip.modelData[0])
 +            }
 +
 +            Row {
@@ -24918,10 +24977,10 @@ index 0000000..1774c59
 +}
 diff --git a/services/Themes.qml b/services/Themes.qml
 new file mode 100644
-index 0000000..ed89d87
+index 0000000..822a9e4
 --- /dev/null
 +++ b/services/Themes.qml
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,167 @@
 +pragma Singleton
 +
 +// Which colours belong to which wallpaper.
@@ -24942,27 +25001,32 @@ index 0000000..ed89d87
 +    readonly property var known: ({
 +            "cat.jpg": "macchiato",
 +            "raiden.jpg": "macchiato",
-+            "black-hole.jpg": "macchiato",
-+            "neon-room.jpg": "ocean",
++            "black-hole.jpg": "picture",
 +            "showdown.jpg": "nord",
 +            "ink.jpg": "paper",
-+            "lanterns.jpg": "gruvbox",
++            "red-moon.jpg": "crimson",
++            "great-wave.jpg": "kanagawa",
++            "halo.jpg": "black",
 +            "ship.jpg": "forest",
-+            "saturn.jpg": "black",
 +            "moon-macchiato.png": "macchiato",
 +            "macchiato.png": "macchiato",
 +            "nord-mountains.jpg": "nord",
 +            "nord-aurora.jpg": "nord",
 +            "paper-hills.jpg": "paper",
 +            "paper-folds.jpg": "paper",
-+            "gruvbox-dunes.jpg": "gruvbox",
++            "kanagawa-waves.jpg": "kanagawa",
++            "crimson-moon.jpg": "crimson",
 +            "forest-mist.jpg": "forest",
-+            "ocean-night.jpg": "ocean",
 +            "black-lines.jpg": "black"
 +        })
 +
 +    function themeFor(path: string): string {
-+        return chosen[path] ?? known[path.split("/").pop()] ?? guessed[path] ?? "";
++        const own = chosen[path];
++        return own === "picture" || themes.some(t => t.id === own) ? own : automatic(path); // One that is gone does not count
++    }
++
++    function automatic(path: string): string {
++        return known[path.split("/").pop()] ?? guessed[path] ?? "";
 +    }
 +
 +    function colour(theme: string, name: string): color {
@@ -24972,16 +25036,20 @@ index 0000000..ed89d87
 +
 +    // Finds out which theme fits a picture nobody chose one for
 +    function look(path: string): void {
-+        if (!path || themeFor(path) || guess.queue.includes(path))
++        if (!path || automatic(path) || guess.queue.includes(path))
 +            return;
 +        guess.queue.push(path);
 +        guess.next();
 +    }
 +
++    // Only something else than the automatic one is remembered. "" is automatic again
 +    function choose(path: string, theme: string): void {
-+        chosen = Object.assign({}, chosen, {
-+            [path]: theme
-+        });
++        const all = Object.assign({}, chosen);
++        if (!theme || theme === automatic(path))
++            delete all[path];
++        else
++            all[path] = theme;
++        chosen = all;
 +        store.setText(JSON.stringify(chosen, null, 4));
 +    }
 +

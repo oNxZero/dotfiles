@@ -11,9 +11,9 @@ from pathlib import Path
 THEMES = {
     "paper/light": "f7f7f5 2c3038 3d4654 c4384b c2622d a87a16 4b8b3b 2f8580 3a6ea5 b8527a",
     "nord/dark": "2e3440 e5e9f0 88c0d0 e07b86 d08770 ebcb8b a3be8c 8fbcbb 81a1c1 d99bab",
-    "gruvbox/dark": "282828 ebdbb2 e3b657 fb6a55 fe8019 fabd2f b8bb26 8ec07c 83a598 e2a095",
+    "kanagawa/dark": "1f1f28 dcd7ba e6c384 e46876 ffa066 e6c384 98bb6c 7aa89f 7e9cd8 d27e99",
     "forest/dark": "272e33 d3c6aa a7c080 e67e80 e69875 dbbc7f a7c080 83c092 7fbbb3 e0a3a8",
-    "ocean/dark": "0f2230 d6e6ec 7fd1cf f07f82 f2a272 ecce88 8fd19e 7fd1cf 6fb3e0 f0a8b4",
+    "crimson/dark": "18181a ebe6e3 f2665f f2665f f0a070 e8cd80 9cc48a 86c5bd 8fb0dc eba0aa",
     "black/dark": "0b0b0c e8e8ea e8e8ea f0737c f0a070 e8cd80 93d08f 84cfc8 82b0ee eba8bb",
 }
 
@@ -163,36 +163,27 @@ def wallpapers(folder):
             img = below(img * (1 - shade), y, mix("fbfbfa", "dfe3e8", i / 8), "ffffff", 260, .6)
         return img
 
-    def gruvbox_dunes():
-        img = disc(down("3a2f2a", "d08a4a", 0, .62), 1180, 900, 190, "f2cf8a", .45, 520)
+    def kanagawa_waves():
+        img = stars(down("16161d", "363646", 0, .7), 6, 320, "dcd7ba", 900)
+        img = disc(img, 2760, 620, 170, "e6c384", .2, 480)
         x = np.arange(W, dtype=np.float32) / W
-        for seed, base, h, c, f, p in ((41, 1130, 90, "b06a3a", "8f5533", .3), (42, 1310, 150, "8a4d30", "6b3d2a", 1.4), (43, 1560, 190, "5f3828", "473026", 2.6), (44, 1850, 190, "3b2b25", "2c2624", 4.2)):
-            y = base - h * np.abs(np.sin(x * 4.4 + p)) ** 1.5 + line(seed, 0, h * .12, .4, 2, 3)
-            img = below(img, y.astype(np.float32), c, f, 330, .9)
+        for seed, base, h, c, f, p in ((41, 1250, 110, "49506e", "363c55", .4), (42, 1450, 150, "3a4260", "2a3048", 1.7), (43, 1690, 170, "2d3450", "20243a", 3.1), (44, 1930, 160, "1c2033", "16161d", 4.5)):
+            y = (base - h * np.abs(np.sin(x * 7.5 + p)) ** 1.3 + line(seed, 0, h * .1, .4, 2, 3)).astype(np.float32)
+            foam = np.exp(-((yy - y[None] - 5) / 4) ** 2)[..., None] * .55
+            img = below(img, y, c, f, 340, .9)
+            img = img * (1 - foam) + col("dcd7ba") * foam
         return img
+
+    def crimson_moon():
+        img = disc(down("1b1b1e", "5a5254", 0, .7), 2560, 720, 330, "e2473f", .3, 620)
+        for seed, base, h, c, f in ((61, 1180, 280, "4d4749", "6a5f60"), (62, 1400, 250, "393538", "544c4e"), (63, 1650, 200, "28262a", "3c373a")):
+            img = below(img, line(seed, base, h, .5, 3), c, f, 480)
+        return below(img, trees(64, line(64, 2060, 80, .45, 2), 330, 88), "121214")
 
     def forest_mist():
         img = disc(down("8fa39a", "c6cdb8", 0, .6), 2500, 560, 120, "f0ead2", .4, 600)
         for seed, base, h, tall, gap, c, f in ((51, 1120, 120, 130, 34, "7d938b", "a9b6a6"), (52, 1340, 130, 200, 50, "5f776f", "8da096"), (53, 1590, 120, 290, 72, "435951", "6c8279"), (54, 1860, 100, 400, 104, "2e3f3a", "43564f"), (55, 2160, 70, 520, 150, "1c2724", None)):
             img = below(img, trees(seed, line(seed, base, h, .45, 2), tall, gap), c, f, 520, .85)
-        return img
-
-    def ocean_night():
-        img = stars(down("091621", "1f4a5e", 0, .55), 6, 380, "e8f4f6", 900)
-        img = disc(img, 1920, 640, 150, "e9f3ee", .24, 480)
-        sea = 1180
-        img = below(img, np.full(W, sea, np.float32), "17394a", "081520", 980, 1)
-        r = np.random.default_rng(61)
-        for _ in range(1500):  # moonlight on the water
-            t = r.uniform(0, 1) ** 1.4
-            y = sea + 8 + t * 900
-            x = 1920 + r.normal(0, 60 + t * 330)
-            w, h, a = r.uniform(20, 70) * (1 + 2.2 * t), 1.5 + 5 * t, r.uniform(.12, .5) * (1 - t * .75)
-            x0, x1, y0, y1 = int(max(0, x - w * 2)), int(min(W, x + w * 2)), int(y - h * 3), int(min(H, y + h * 3))
-            if x1 <= x0:
-                continue
-            k = np.exp(-((xx[y0:y1, x0:x1] - x) / w) ** 2 - ((yy[y0:y1, x0:x1] - y) / h) ** 2)[..., None] * a
-            img[y0:y1, x0:x1] = img[y0:y1, x0:x1] * (1 - k) + col("cfeae6") * k
         return img
 
     def black_lines():
@@ -207,7 +198,7 @@ def wallpapers(folder):
         return col("0b0b0c") * (1 - k) + col("e8e8ea") * k
 
     folder.mkdir(parents=True, exist_ok=True)
-    for f in (nord_mountains, nord_aurora, paper_hills, paper_folds, gruvbox_dunes, forest_mist, ocean_night, black_lines):
+    for f in (nord_mountains, nord_aurora, paper_hills, paper_folds, kanagawa_waves, crimson_moon, forest_mist, black_lines):
         img = f() + np.random.default_rng(1).normal(0, .7, (H, W, 1))  # a little noise, or the sky gets stripes
         Image.fromarray(np.clip(img + .5, 0, 255).astype(np.uint8)).save(folder / (f.__name__.replace("_", "-") + ".jpg"), quality=93, subsampling=0)
 
