@@ -5004,6 +5004,51 @@ index 0000000..436c6e1
 +        onTriggered: root.running = Qt.binding(() => root.wanted)
 +    }
 +}
+diff --git a/components/widgets/WallpaperImpl.qml b/components/widgets/WallpaperImpl.qml
+index 57b2e02..fa2aff4 100644
+--- a/components/widgets/WallpaperImpl.qml
++++ b/components/widgets/WallpaperImpl.qml
+@@ -49,6 +49,13 @@ Item {
+         to: 1
+     }
+ 
++    function show(): void {
++        if (Ink.phase === Ink.Off)
++            transitionAnim.start();
++        else
++            transitionProgress = 1; // The ink is the animation
++    }
++
+     ShaderEffectSource {
+         id: capture1
+ 
+@@ -62,7 +69,7 @@ Item {
+             root.transitionProgress = 0;
+             live.source = root.source;
+             if (live.ready)
+-                transitionAnim.start();
++                root.show();
+         }
+     }
+ 
+@@ -79,7 +86,7 @@ Item {
+             root.transitionProgress = 0;
+             live.source = root.source;
+             if (live.ready)
+-                transitionAnim.start();
++                root.show();
+         }
+     }
+ 
+@@ -94,7 +101,7 @@ Item {
+ 
+         onReadyChanged: {
+             if (ready && source === root.source)
+-                transitionAnim.start();
++                root.show();
+         }
+     }
+ 
 diff --git a/daemons/GameMode.qml b/daemons/GameMode.qml
 index d9c8d5c..f515484 100644
 --- a/daemons/GameMode.qml
@@ -20097,7 +20142,7 @@ index a2e2590..c643c03 100644
  
 diff --git a/modules/launcher/ThemeChips.qml b/modules/launcher/ThemeChips.qml
 new file mode 100644
-index 0000000..9e821f9
+index 0000000..72b5f67
 --- /dev/null
 +++ b/modules/launcher/ThemeChips.qml
 @@ -0,0 +1,116 @@
@@ -20129,7 +20174,7 @@ index 0000000..9e821f9
 +            Themes.choose(picture, theme);
 +            Wallpapers.preview(picture);
 +            if (picture === Wallpapers.actualCurrent)
-+                Themes.apply(picture);
++                Themes.apply(picture, false);
 +            else
 +                Wallpapers.setWallpaper(picture); // What you see is what you get
 +        });
@@ -24229,10 +24274,10 @@ index fa4a99c..a2201a1 100644
              return;
 diff --git a/services/Ink.qml b/services/Ink.qml
 new file mode 100644
-index 0000000..40a4ac2
+index 0000000..a993dfc
 --- /dev/null
 +++ b/services/Ink.qml
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,125 @@
 +pragma Singleton
 +
 +// New colours run over the screen like ink instead of all windows flickering. The old look is held on top (modules/ink),
@@ -24269,6 +24314,14 @@ index 0000000..40a4ac2
 +    // Runs change once the old look is held, or right away when there is nothing to hold
 +    function hold(change: var): void {
 +        // A game in fullscreen must not stand still
++        if (phase === Ink.Taking) {
++            const first = next;
++            next = () => {
++                first?.();
++                change();
++            };
++            return;
++        }
 +        const free = phase === Ink.Off && painted ? Quickshell.screens.filter(s => !Hypr.hasFullscreenWindow(Hypr.monitorFor(s))) : [];
 +        if (!free.length) {
 +            change();
@@ -24295,52 +24348,28 @@ index 0000000..40a4ac2
 +    function go(): void {
 +        giveUp.stop();
 +        shown.stop();
-+        if (phase === Ink.Taking)
-+            phase = Ink.Held;
-+        stuck.restart();
++        phase = Ink.Held;
 +        const change = next;
 +        next = null;
 +        change?.();
-+    }
-+
-+    function run(): void {
-+        if (phase === Ink.Held)
-+            settle.restart();
++        // Does not wait for the programs: they are done before the ink gets to them
++        phase = Ink.Running;
++        flow.restart();
 +    }
 +
 +    // The picture has to be on the screen before anything changes below it
 +    Timer {
 +        id: shown
 +
-+        interval: 50
++        interval: 35
 +        onTriggered: root.go()
 +    }
 +
 +    Timer {
 +        id: giveUp
 +
-+        interval: 500
++        interval: 300
 +        onTriggered: root.go()
-+    }
-+
-+    // Dolphin, Firefox and the like need a moment to repaint
-+    Timer {
-+        id: settle
-+
-+        interval: 180
-+        onTriggered: {
-+            stuck.stop();
-+            root.phase = Ink.Running;
-+            flow.restart();
-+        }
-+    }
-+
-+    // Never leave an old picture on the screen
-+    Timer {
-+        id: stuck
-+
-+        interval: 3000
-+        onTriggered: root.phase = Ink.Off
 +    }
 +
 +    NumberAnimation {
@@ -24348,9 +24377,9 @@ index 0000000..40a4ac2
 +
 +        target: root
 +        property: "progress"
-+        from: 0
++        from: 0.055 // Something is there at once
 +        to: 1
-+        duration: 1500 * Tokens.anim.durations.scale
++        duration: 1300 * Tokens.anim.durations.scale
 +        easing.type: Easing.InOutSine
 +        onFinished: root.phase = Ink.Off
 +    }
@@ -25427,10 +25456,10 @@ index 0000000..1774c59
 +}
 diff --git a/services/Themes.qml b/services/Themes.qml
 new file mode 100644
-index 0000000..5a50845
+index 0000000..7298f8f
 --- /dev/null
 +++ b/services/Themes.qml
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,169 @@
 +pragma Singleton
 +
 +// Which colours belong to which wallpaper.
@@ -25503,10 +25532,11 @@ index 0000000..5a50845
 +        store.setText(JSON.stringify(chosen, null, 4));
 +    }
 +
-+    // After the wallpaper itself is set, because "picture" reads that
-+    function apply(path: string): void {
-+        use.next = [themeFor(path), path];
-+        if (!use.running && Ink.phase !== Ink.Taking)
++    // Also remembers the picture as the wallpaper when "wallpaper" is on
++    function apply(path: string, wallpaper: bool): void {
++        const both = wallpaper || (use.next?.[1] === path && use.next[2] === "yes");
++        use.next = [themeFor(path), path, both ? "yes" : "no", ...Wallpapers.smartArg];
++        if (!use.running)
 +            use.go();
 +    }
 +
@@ -25519,17 +25549,13 @@ index 0000000..5a50845
 +        function go(): void {
 +            if (!next)
 +                return;
-+            command = ["sh", "-c", 'python3 "$1" use "${2:-$(python3 "$1" guess "$3")}"', "sh", root.script, ...next];
++            // Never both at once, they write the same file. The colours come first, only "picture" reads them from the wallpaper
++            command = ["sh", "-c", 'script=$1 theme=$2 path=$3 both=$4; shift 4; set_it() { [ "$both" = no ] || caelestia wallpaper -f "$path" "$@"; }; [ "$theme" = picture ] && set_it "$@"; python3 "$script" use "${theme:-$(python3 "$script" guess "$path")}"; [ "$theme" = picture ] || set_it "$@"', "sh", root.script, ...next];
 +            next = null;
-+            Ink.hold(() => running = true);
++            running = true;
 +        }
 +
-+        onExited: {
-+            if (next)
-+                Qt.callLater(go);
-+            else
-+                Ink.run();
-+        }
++        onExited: Qt.callLater(go)
 +    }
 +
 +    // Discord, KDE apps and Firefox. They have their own colours again when you log out, so KDE looks like always
@@ -25946,10 +25972,10 @@ index ff90e9f..efdbfc7 100644
              onRead: statusCheckTimer.restart()
          }
 diff --git a/services/Wallpapers.qml b/services/Wallpapers.qml
-index 9a8bdac..3199a69 100644
+index 9a8bdac..152d23b 100644
 --- a/services/Wallpapers.qml
 +++ b/services/Wallpapers.qml
-@@ -29,21 +29,39 @@ Searcher {
+@@ -29,21 +29,40 @@ Searcher {
          return category;
      }
  
@@ -25974,9 +26000,10 @@ index 9a8bdac..3199a69 100644
 -        Quickshell.execDetached(["caelestia", "wallpaper", "-f", path, ...smartArg]);
 +        previewColourLock = true; // Keeps the new colours until they are really set
 +        unlock.restart();
-+        // The colours come after the picture, one of them reads it
-+        setProc.queue = path;
-+        setProc.running = true;
++        showPreview = false;
++        if (Themes.preview(path)) // The bar and the menus do not wait for the command
++            pendingPreviewClear = true;
++        Themes.apply(path, true);
      }
  
      function preview(path: string): void {
@@ -25992,7 +26019,7 @@ index 9a8bdac..3199a69 100644
      }
  
      function stopPreview(): void {
-@@ -59,6 +77,55 @@ Searcher {
+@@ -59,6 +78,39 @@ Searcher {
              Colours.showPreview = false;
      }
  
@@ -26001,22 +26028,6 @@ index 9a8bdac..3199a69 100644
 +
 +        interval: 2500
 +        onTriggered: root.previewColourLock = false
-+    }
-+
-+    Process {
-+        id: setProc
-+
-+        property string queue
-+        property string path
-+
-+        command: ["caelestia", "wallpaper", "-f", queue, ...root.smartArg]
-+        onStarted: path = queue
-+        onExited: {
-+            if (path !== queue)
-+                running = true; // Another one was picked meanwhile
-+            else
-+                Themes.apply(path);
-+        }
 +    }
 +
 +    Connections {
@@ -26048,7 +26059,7 @@ index 9a8bdac..3199a69 100644
      list: wallpapers.entries
      key: "relativePath"
      useFuzzy: GlobalConfig.launcher.useFuzzy.wallpapers
-@@ -94,11 +161,13 @@ Searcher {
+@@ -94,11 +146,13 @@ Searcher {
                  Quickshell.execDetached(["caelestia", "wallpaper", "-f", root.fallback, ...root.smartArg]);
              }
              root.actualCurrent = wall;
