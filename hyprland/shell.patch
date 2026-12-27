@@ -4449,7 +4449,7 @@ index 0000000..0f44261
 +crust c6c6c4
 diff --git a/assets/updates.py b/assets/updates.py
 new file mode 100644
-index 0000000..51fcbf4
+index 0000000..bd815ed
 --- /dev/null
 +++ b/assets/updates.py
 @@ -0,0 +1,188 @@
@@ -4618,7 +4618,7 @@ index 0000000..51fcbf4
 +                time.sleep(1.2)
 +            code = 0
 +        elif part == "fedora":
-+            code = follow(["pkexec", "/usr/bin/dnf5", "-y", "upgrade"], dnf_line)
++            code = follow(["pkexec", "/usr/bin/dnf5", "-y", "--refresh", "upgrade"], dnf_line)
 +            if code == 126:  # You closed the password prompt
 +                return tell(state="cancelled", text="", progress=0)
 +        elif part == "flatpak":
