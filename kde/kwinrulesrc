@@ -16,6 +16,7 @@ wmclassmatch=1
 
 [465d4c54-4b9e-430a-b970-e6e9384afa7a]
 Description=Application settings for discord
+Enabled=false
 desktops=045865bd-63b3-4351-9d96-cd49bb25a326
 desktopsrule=3
 position=10,46
@@ -28,6 +29,7 @@ wmclassmatch=1
 
 [5ff2202b-6d68-4a63-a387-2d66ae184a28]
 Description=Application settings for spotify
+Enabled=false
 desktops=045865bd-63b3-4351-9d96-cd49bb25a326
 desktopsrule=3
 position=1285,46
@@ -46,6 +48,7 @@ opacityinactiverule=2
 
 [779c8fbb-a7ae-4fb6-8311-67dbc82fd08a]
 Description=Application settings for discord
+Enabled=false
 desktops=045865bd-63b3-4351-9d96-cd49bb25a326
 desktopsrule=3
 position=10,46
