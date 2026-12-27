@@ -86,7 +86,7 @@ local function looks(what, style, speed)
 end
 local function sideways(from, to) looks("side", to > from and "slidefade -100%" or "slidefade 100%") end
 
--- One monitor goes to another desktop: the others follow, whatever started it (keys, dots, Alt+Tab, all desktops)
+-- One monitor goes to another desktop: the others follow, whatever started it (keys, dots, Alt+Tab)
 hl.on("workspace.active", function(ws)
     if not ws or ws.special or not ws.monitor or not halves[ws.monitor.name] then return end
     local n, empty = desk(ws)
@@ -209,13 +209,8 @@ hl.bind("SUPER + Escape", hl.dsp.global("caelestia:usage"))
 -- Super+O: quick toggles, also with the mouse in the bottom right corner
 hl.bind("SUPER + O", hl.dsp.global("caelestia:utilities"))
 
--- Super+Shift+P: the video that plays goes small into the corner, and back
-hl.bind("SUPER + SHIFT + P", hl.dsp.exec_cmd("caelestia shell pin toggle"))
 -- Something broke: works without the shell too
 hl.bind("CTRL + SUPER + ALT + Z", hl.dsp.exec_cmd("$HOME/.local/bin/caelestia-fix ask"), { locked = false })
-
--- Super+G: all four desktops, like the grid view in KDE
-hl.bind("SUPER + G", hl.dsp.global("caelestia:overview"))
 
 -- Alt+Tab, the same list as in KDE. Letting go of Alt switches, whatever was pressed in between
 hl.bind("ALT + TAB", hl.dsp.global("caelestia:switchNext"), { repeating = true })
@@ -264,7 +259,7 @@ hl.bind("CTRL + SUPER + Escape", hl.dsp.exec_cmd("hyprctl kill"))
 
 -- Menus over the whole screen: open and close softly. Small cards grow a little, full-screen ones only fade
 hl.layer_rule({ match = { namespace = "caelestia-(clipboard|emoji|keys)" }, animation = "popin 92%" })
-hl.layer_rule({ match = { namespace = "caelestia-(overview|switcher)" }, animation = "fade" })
+hl.layer_rule({ match = { namespace = "caelestia-switcher" }, animation = "fade" })
 hl.animation({ leaf = "layersIn", enabled = true, speed = 3, bezier = "emphasizedDecel", style = "slide" })
 hl.animation({ leaf = "layersOut", enabled = true, speed = 2, bezier = "standard", style = "slide" })
 hl.animation({ leaf = "fadeLayersIn", enabled = true, speed = 2, bezier = "emphasizedDecel" })

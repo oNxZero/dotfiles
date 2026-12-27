@@ -1520,161 +1520,6 @@ index 0000000..f5d4f48
 +    except queue.Empty:
 +        return None, None
 +
-diff --git a/assets/obs.py b/assets/obs.py
-new file mode 100644
-index 0000000..395f285
---- /dev/null
-+++ b/assets/obs.py
-@@ -0,0 +1,149 @@
-+"""Start and stop recording and streaming in OBS and switch scenes, over the remote control that OBS has built in."""
-+import base64, glob, hashlib, json, os, threading, time
-+import link
-+
-+CONFIGS = [os.path.expanduser(p + "/obs-studio/plugin_config/obs-websocket/config.json") for p in ("~/.var/app/com.obsproject.Studio/config", "~/.config")]
-+CONFIG = os.environ.get("CAELESTIA_TEST_OBS") or next((p for p in CONFIGS if os.path.exists(p)), CONFIGS[0])
-+EVENTS = 1 | 4 | 64  # General, scenes, outputs
-+problem = ""
-+
-+
-+def settings():
-+    try:
-+        with open(CONFIG) as f:
-+            return json.load(f)
-+    except (OSError, ValueError):
-+        return {}
-+
-+
-+def running():
-+    for p in glob.glob("/proc/[0-9]*/comm"):
-+        try:
-+            with open(p, errors="replace") as f:
-+                if f.read().strip() == "obs":
-+                    return True
-+        except OSError:
-+            continue
-+    return bool(os.environ.get("CAELESTIA_TEST_OBS"))
-+
-+
-+def allow():
-+    """OBS writes this file when it closes, so it has to be closed. Its password stays the one it made."""
-+    global problem
-+    if running() and not os.environ.get("CAELESTIA_TEST_OBS"):
-+        problem = "Close OBS first, then press it again"
-+        return
-+    s = settings()
-+    if not s:
-+        problem = "Open OBS once first, then close it"
-+        return
-+    s["server_enabled"], s["auth_required"], problem = True, True, ""
-+    with open(CONFIG + ".new", "w") as f:
-+        json.dump(s, f, indent=4)
-+    os.chmod(CONFIG + ".new", 0o600)
-+    os.replace(CONFIG + ".new", CONFIG)
-+
-+
-+class Obs:
-+    def __init__(self, s):
-+        from websockets.sync.client import connect
-+        self.ws = connect(f"ws://127.0.0.1:{s['server_port']}", open_timeout=3, max_size=8_000_000)
-+        hello = json.loads(self.ws.recv(timeout=3))["d"]
-+        me = {"rpcVersion": 1, "eventSubscriptions": EVENTS}
-+        if "authentication" in hello:
-+            sha = lambda t: base64.b64encode(hashlib.sha256(t.encode()).digest()).decode()
-+            a = hello["authentication"]
-+            me["authentication"] = sha(sha(s.get("server_password", "") + a["salt"]) + a["challenge"])
-+        self.ws.send(json.dumps({"op": 1, "d": me}))
-+        if json.loads(self.ws.recv(timeout=3))["op"] != 2:
-+            raise OSError
-+        self.scenes, self.scene, self.rec, self.live = [], "", {}, {}
-+        threading.Thread(target=self.read, daemon=True).start()
-+        self.refresh()
-+
-+    def read(self):
-+        try:
-+            for m in self.ws:
-+                link.inbox.put(("obs", (self, json.loads(m))))
-+        except Exception:
-+            pass
-+        link.inbox.put(("lost", (self, None)))
-+
-+    def ask(self, kind, **data):
-+        self.ws.send(json.dumps({"op": 6, "d": {"requestType": kind, "requestId": kind, "requestData": data}}))
-+
-+    def refresh(self):
-+        for k in ("GetSceneList", "GetRecordStatus", "GetStreamStatus"):
-+            self.ask(k)
-+
-+    def take(self, m):
-+        global problem
-+        d = m["d"]
-+        if m["op"] == 7:
-+            kind, ok, r = d["requestType"], d["requestStatus"]["result"], d.get("responseData") or {}
-+            if not ok:
-+                if kind == "StartStream":
-+                    problem = "OBS could not start the stream. Set it up in OBS first"
-+                elif not kind.startswith("Get"):
-+                    problem = d["requestStatus"].get("comment") or "OBS could not do that"
-+            elif kind == "GetSceneList":
-+                self.scenes = [s["sceneName"] for s in reversed(r["scenes"])]
-+                self.scene = r["currentProgramSceneName"]
-+            elif kind == "GetRecordStatus":
-+                self.rec = {**r, "start": since(r)}
-+            elif kind == "GetStreamStatus":
-+                self.live = {**r, "start": since(r)}
-+        elif m["op"] == 5:
-+            e = d["eventType"]
-+            if e == "CurrentProgramSceneChanged":
-+                self.scene = d["eventData"]["sceneName"]
-+            elif e in ("SceneListChanged", "SceneNameChanged", "CurrentSceneCollectionChanged"):
-+                self.ask("GetSceneList")
-+            elif e == "RecordStateChanged":
-+                self.ask("GetRecordStatus")
-+            elif e == "StreamStateChanged":
-+                self.ask("GetStreamStatus")
-+
-+
-+obs = None
-+
-+
-+def since(status):
-+    """When it started, so the clock can run in the menu without asking every second."""
-+    return round(time.time() - status["outputDuration"] / 1000) if status.get("outputActive") else 0
-+
-+
-+def tell():
-+    s = settings()
-+    state = "ready" if obs else "setup" if not s.get("server_enabled") else "wait" if running() else "closed"
-+    link.say(state=state, problem=problem, scenes=obs.scenes if obs else [], scene=obs.scene if obs else "",
-+             recording=obs.rec.get("start", 0) if obs else 0, paused=bool(obs and obs.rec.get("outputPaused")), live=obs.live.get("start", 0) if obs else 0)
-+
-+
-+link.listen()
-+while True:
-+    s = settings()
-+    if not obs and s.get("server_enabled") and running():
-+        try:
-+            obs = Obs(s)
-+        except ImportError:
-+            problem = "python3-websockets is missing, run the dotfiles installer again"
-+        except Exception:
-+            obs = None
-+    tell()
-+    kind, c = link.wait(3 if not obs else 60)
-+    try:
-+        if kind == "obs" and c[0] is obs:
-+            obs.take(c[1])
-+        elif kind == "lost" and c[0] is obs:
-+            obs = None
-+        elif kind == "command" and c["do"] == "allow":
-+            allow()
-+        elif kind == "command" and obs:
-+            problem = ""
-+            if c["do"] == "scene":
-+                obs.ask("SetCurrentProgramScene", sceneName=c["name"])
-+            elif c["do"] in ("ToggleRecord", "ToggleRecordPause", "ToggleStream"):
-+                obs.ask(c["do"].replace("Toggle", "Stop" if (obs.live if "Stream" in c["do"] else obs.rec).get("outputActive") else "Start") if "Pause" not in c["do"] else c["do"])
-+    except Exception:
-+        obs = None
 diff --git a/assets/ocr.sh b/assets/ocr.sh
 new file mode 100644
 index 0000000..4631290
@@ -1698,108 +1543,6 @@ index 0000000..4631290
 +    printf '%s' "$text" | wl-copy --type text/plain
 +    notify-send -a Text -- "Text copied" "$(printf '%s' "${text:0:200}" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g')"
 +fi
-diff --git a/assets/phone.py b/assets/phone.py
-new file mode 100644
-index 0000000..cb6f3a5
---- /dev/null
-+++ b/assets/phone.py
-@@ -0,0 +1,96 @@
-+"""Your phone over KDE Connect: battery, ring it, send files and the clipboard. Its notifications arrive by themselves."""
-+import json, os, sys, threading
-+import gi
-+gi.require_version("Gio", "2.0")
-+from gi.repository import Gio, GLib
-+import link
-+
-+NAME, ROOT = "org.kde.kdeconnect", "/modules/kdeconnect"
-+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-+loop, queued = GLib.MainLoop(), [False]
-+
-+
-+def call(path, face, method, args=None, wait=4000, name=NAME):
-+    return bus.call_sync(name, path, face, method, args, None, 0, wait, None).unpack()
-+
-+
-+def props(path, face):
-+    try:
-+        return call(path, "org.freedesktop.DBus.Properties", "GetAll", GLib.Variant("(s)", (face,)))[0]
-+    except GLib.Error:
-+        return {}
-+
-+
-+def installed():
-+    names = call("/org/freedesktop/DBus", "org.freedesktop.DBus", "ListActivatableNames", name="org.freedesktop.DBus")[0]
-+    return NAME in names or call("/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", GLib.Variant("(s)", (NAME,)), name="org.freedesktop.DBus")[0]
-+
-+
-+def look():
-+    queued[0] = False
-+    try:
-+        if not installed():
-+            link.say(state="missing", phones=[])
-+            return False
-+        phones = []
-+        for dev in call(ROOT, NAME + ".daemon", "devices", GLib.Variant("(bb)", (False, False)))[0]:
-+            at = f"{ROOT}/devices/{dev}"
-+            d = props(at, NAME + ".device")
-+            if not d or not (d.get("isPaired") or d.get("isReachable")):
-+                continue
-+            b = props(at + "/battery", NAME + ".device.battery") if d.get("isPaired") and d.get("isReachable") else {}
-+            phones.append({"id": dev, "name": d.get("name", "Phone"), "type": d.get("type", "phone"), "here": bool(d.get("isReachable")), "paired": bool(d.get("isPaired")),
-+                           "asking": bool(d.get("isPairRequestedByPeer")), "asked": bool(d.get("isPairRequested")), "code": d.get("verificationKey") or "",
-+                           "charge": b.get("charge", -1), "charging": bool(b.get("isCharging"))})
-+        link.say(state="ready", phones=sorted(phones, key=lambda p: (not p["paired"], not p["here"], p["name"])))
-+    except GLib.Error:
-+        link.say(state="wait", phones=[])
-+    return False
-+
-+
-+def soon(*_):
-+    if not queued[0]:
-+        queued[0] = True
-+        GLib.timeout_add(250, look)
-+
-+
-+def act(c):
-+    at = f"{ROOT}/devices/{c.get('id', '')}"
-+    if c["do"] not in ("look", "search") and not c.get("id"):
-+        return False
-+    try:
-+        if c["do"] == "ring":
-+            call(at + "/findmyphone", NAME + ".device.findmyphone", "ring")
-+        elif c["do"] == "clipboard":
-+            call(at + "/clipboard", NAME + ".device.clipboard", "sendClipboard")
-+        elif c["do"] == "send":
-+            call(at + "/share", NAME + ".device.share", "shareUrls", GLib.Variant("(as)", (c["urls"],)))
-+        elif c["do"] == "browse":
-+            call(at + "/sftp", NAME + ".device.sftp", "startBrowsing", wait=20000)
-+        elif c["do"] == "pair":
-+            call(at, NAME + ".device", "acceptPairing" if c.get("accept") else "requestPairing")
-+        elif c["do"] == "refuse":
-+            call(at, NAME + ".device", "cancelPairing")
-+        elif c["do"] == "search":
-+            call(ROOT, NAME + ".daemon", "forceOnNetworkChange")
-+    except GLib.Error as e:
-+        print(f"phone: {e.message}", file=sys.stderr)
-+    soon()
-+    return False
-+
-+
-+def read():
-+    for line in sys.stdin:
-+        try:
-+            GLib.idle_add(act, json.loads(line))
-+        except ValueError:
-+            continue
-+    os._exit(0)  # The shell is gone
-+
-+
-+bus.signal_subscribe(NAME, None, None, None, None, 0, soon)
-+bus.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", None, NAME, 0, soon)
-+threading.Thread(target=read, daemon=True).start()
-+GLib.timeout_add_seconds(60, lambda: soon() or True)
-+soon()
-+loop.run()
 diff --git a/assets/procs.py b/assets/procs.py
 new file mode 100644
 index 0000000..c676c81
@@ -7027,10 +6770,10 @@ index e729427..f33dd35 100644
              }
 diff --git a/modules/background/DesktopMenu.qml b/modules/background/DesktopMenu.qml
 new file mode 100644
-index 0000000..cd3cee3
+index 0000000..e20e28c
 --- /dev/null
 +++ b/modules/background/DesktopMenu.qml
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,282 @@
 +pragma ComponentBehavior: Bound
 +
 +// The menu of a right click on the empty desktop. A window of its own above everything, so no other window covers it.
@@ -7206,12 +6949,6 @@ index 0000000..cd3cee3
 +                        text: "Copy text"
 +                        onClicked: win.act(() => Extra.openTool("text"))
 +                    }
-+
-+                    Quick {
-+                        icon: "colorize"
-+                        text: "Colour"
-+                        onClicked: win.act(() => Extra.openTool("colour"))
-+                    }
 +                }
 +
 +                Line {}
@@ -7226,12 +6963,6 @@ index 0000000..cd3cee3
 +                    text: "Displays"
 +                    icon: "desktop_windows"
 +                    onClicked: win.act(() => Extra.openTool("displays"))
-+                }
-+
-+                MenuRow {
-+                    text: "All desktops"
-+                    icon: "grid_view"
-+                    onClicked: win.act(() => Extra.openTool("desktops"))
 +                }
 +
 +                Line {}
@@ -7297,7 +7028,7 @@ index 0000000..cd3cee3
 +
 +        signal clicked
 +
-+        width: (parent?.width ?? 0) / 4
++        width: (parent?.width ?? 0) / 3
 +        height: 76
 +
 +        StateLayer {
@@ -7326,10 +7057,10 @@ index 0000000..cd3cee3
 +    }
 +}
 diff --git a/modules/bar/Bar.qml b/modules/bar/Bar.qml
-index 060b4e4..36401b8 100644
+index 060b4e4..38f7ee4 100644
 --- a/modules/bar/Bar.qml
 +++ b/modules/bar/Bar.qml
-@@ -1,204 +1,405 @@
+@@ -1,204 +1,400 @@
  pragma ComponentBehavior: Bound
  
 +// Workspaces on the left, clock in the middle, tray and status icons on the right.
@@ -7380,7 +7111,7 @@ index 060b4e4..36401b8 100644
 +            enabled: true
 +        })
 +    // Apps, each only there while it matters
-+    readonly property var appIcons: ["call", "obs", "clips", "phone", "downloads", "github"].map(id => ({
++    readonly property var appIcons: ["call", "clips", "downloads", "github"].map(id => ({
 +                id: id,
 +                enabled: true
 +            }))
@@ -7801,8 +7532,7 @@ index 060b4e4..36401b8 100644
 -        Layout.topMargin: index === 0 ? root.vPadding : 0
 -        Layout.bottomMargin: index === repeater.count - 1 ? root.vPadding : 0
 -        Layout.alignment: Qt.AlignHCenter
-+        // On air, or a phone that is nearly empty
-+        readonly property bool hot: modelData.id === "github" ? Github.broken : modelData.id === "obs" ? Obs.status.recording > 0 || Obs.status.live > 0 : modelData.id === "phone" && !!Phone.phone && Phone.phone.charge >= 0 && Phone.phone.charge <= 15 && !Phone.phone.charging
++        readonly property bool hot: modelData.id === "github" && Github.broken
  
 -        implicitWidth: item?.implicitWidth ?? 0
 -        implicitHeight: item?.implicitHeight ?? 0
@@ -7811,7 +7541,7 @@ index 060b4e4..36401b8 100644
 +        color: hot ? Colours.palette.m3error : Colours.palette.m3secondary
 +        fontStyle: Tokens.font.icon.builders.medium.weight(Font.Medium).build()
 +        grade: 0
-+        fill: modelData.id === "phone" || modelData.id === "notifications" && !Notifs.notClosed.length ? 0 : 1 // A filled phone is only a blob, a filled bell has something for you
++        fill: modelData.id === "notifications" && !Notifs.notClosed.length ? 0 : 1 // A filled bell has something for you
 +        opacity: modelData.id === "bluetooth" && !Bluetooth.defaultAdapter?.enabled ? 0.4 : 1 // Dimmed when off
 +        text: {
 +            switch (modelData.id) {
@@ -7819,12 +7549,8 @@ index 060b4e4..36401b8 100644
 +                return !Updates.shown ? "" : Updates.running ? "downloading" : "arrow_circle_up";
 +            case "call":
 +                return Discord.inCall ? "call" : "";
-+            case "obs":
-+                return !Obs.shown ? "" : Obs.status.live > 0 ? "sensors" : Obs.status.recording > 0 ? "radio_button_checked" : "videocam";
 +            case "clips":
 +                return Clips.fresh || Shots.fresh || root.popouts.hasCurrent && root.popouts.currentName === "clips" ? (Extra.galleryTab === "shots" ? "photo_library" : "movie") : "";
-+            case "phone":
-+                return Phone.phone ? "smartphone" : "";
 +            case "downloads":
 +                return Downloads.fresh ? "download_done" : "";
 +            case "github":
@@ -10279,7 +10005,7 @@ index 0000000..3a1b8b0
 +    }
 +}
 diff --git a/modules/bar/popouts/Content.qml b/modules/bar/popouts/Content.qml
-index 86ec53f..aff24b2 100644
+index 86ec53f..45b4f29 100644
 --- a/modules/bar/popouts/Content.qml
 +++ b/modules/bar/popouts/Content.qml
 @@ -15,10 +15,8 @@ Item {
@@ -10295,7 +10021,7 @@ index 86ec53f..aff24b2 100644
  
      implicitWidth: currentPopout ? currentPopout.implicitWidth + Tokens.padding.large * 2 : 0
      implicitHeight: currentPopout ? currentPopout.implicitHeight + Tokens.padding.large * 2 : 0
-@@ -109,11 +107,98 @@ Item {
+@@ -109,11 +107,84 @@ Item {
  
          Popout {
              name: "audio"
@@ -10320,22 +10046,8 @@ index 86ec53f..aff24b2 100644
 +        }
 +
 +        Popout {
-+            name: "obs"
-+            sourceComponent: ObsMenu {
-+                popouts: root.popouts
-+            }
-+        }
-+
-+        Popout {
 +            name: "clips"
 +            sourceComponent: GalleryMenu {
-+                popouts: root.popouts
-+            }
-+        }
-+
-+        Popout {
-+            name: "phone"
-+            sourceComponent: PhoneMenu {
 +                popouts: root.popouts
 +            }
 +        }
@@ -10395,7 +10107,7 @@ index 86ec53f..aff24b2 100644
          Popout {
              name: "kblayout"
              sourceComponent: KbLayout {}
-@@ -134,7 +219,7 @@ Item {
+@@ -134,7 +205,7 @@ Item {
  
                  required property SystemTrayItem modelData
  
@@ -10404,7 +10116,7 @@ index 86ec53f..aff24b2 100644
                  sourceComponent: trayMenuComp
  
                  Connections {
-@@ -160,6 +245,37 @@ Item {
+@@ -160,6 +231,37 @@ Item {
          }
      }
  
@@ -10442,7 +10154,7 @@ index 86ec53f..aff24b2 100644
      component Popout: Loader {
          id: popout
  
-@@ -167,7 +283,9 @@ Item {
+@@ -167,7 +269,9 @@ Item {
          readonly property bool shouldBeActive: root.popouts.currentName === name
          property bool ready: true
  
@@ -10453,7 +10165,7 @@ index 86ec53f..aff24b2 100644
  
          opacity: 0
          active: false
-@@ -190,7 +308,7 @@ Item {
+@@ -190,7 +294,7 @@ Item {
                  SequentialAnimation {
                      Anim {
                          property: "opacity"
@@ -12694,480 +12406,6 @@ index 0000000..13c8e97
 +        }
 +    }
 +}
-diff --git a/modules/bar/popouts/ObsMenu.qml b/modules/bar/popouts/ObsMenu.qml
-new file mode 100644
-index 0000000..fbaf559
---- /dev/null
-+++ b/modules/bar/popouts/ObsMenu.qml
-@@ -0,0 +1,220 @@
-+pragma ComponentBehavior: Bound
-+
-+// Record, go live and switch scenes without looking for the OBS window.
-+import QtQuick
-+import QtQuick.Layouts
-+import Quickshell
-+import Caelestia.Config
-+import qs.components
-+import qs.components.containers
-+import qs.components.controls
-+import qs.services
-+
-+ColumnLayout {
-+    id: root
-+
-+    required property PopoutState popouts
-+    property bool sure // Going live takes two clicks
-+    property real now: Date.now() / 1000
-+    readonly property var status: Obs.status
-+    readonly property bool ready: status.state === "ready"
-+
-+    function clock(start: real): string {
-+        const s = Math.max(0, Math.floor(now - start));
-+        const rest = `${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-+        return s >= 3600 ? `${Math.floor(s / 3600)}:${rest}` : rest;
-+    }
-+
-+    width: 420
-+    spacing: 12
-+    Component.onCompleted: Obs.users++
-+    Component.onDestruction: Obs.users--
-+
-+    Timer {
-+        running: root.status.recording > 0 || root.status.live > 0
-+        interval: 1000
-+        repeat: true
-+        triggeredOnStart: true
-+        onTriggered: root.now = Date.now() / 1000
-+    }
-+
-+    Timer {
-+        id: unsure
-+
-+        interval: 4000
-+        onTriggered: root.sure = false
-+    }
-+
-+    MenuHead {
-+        icon: "videocam"
-+        title: "OBS"
-+        info: !root.ready ? "" : root.status.live > 0 ? "You are live" : root.status.recording > 0 ? (root.status.paused ? "Recording is paused" : "Recording") : "Ready"
-+        infoColour: root.status.live > 0 || root.status.recording > 0 ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
-+        page: "apps"
-+
-+        IconTextButton {
-+            text: Obs.open ? "Show" : "Open"
-+            icon: "open_in_new"
-+            inactiveColour: Colours.palette.m3surfaceContainerHigh
-+            inactiveOnColour: Colours.palette.m3onSurface
-+            onClicked: {
-+                root.popouts.hasCurrent = false;
-+                Extra.open("com.obsproject.Studio");
-+            }
-+        }
-+    }
-+
-+    RowLayout {
-+        Layout.fillWidth: true
-+        visible: root.ready
-+        spacing: 8
-+
-+        Big {
-+            on: root.status.recording > 0
-+            icon: on ? "stop_circle" : "radio_button_checked"
-+            title: on ? (root.status.paused ? "Paused" : root.clock(root.status.recording)) : "Record"
-+            line: on ? "Stop recording" : "Start recording"
-+            onClicked: Obs.send({
-+                do: "ToggleRecord"
-+            })
-+        }
-+
-+        Big {
-+            on: root.status.live > 0
-+            icon: on ? "stop_circle" : "sensors"
-+            title: on ? root.clock(root.status.live) : "Go live"
-+            line: root.sure ? "Click again to be sure" : on ? "Stop the stream" : "Start the stream"
-+            onClicked: {
-+                if (root.sure)
-+                    Obs.send({
-+                        do: "ToggleStream"
-+                    });
-+                else
-+                    unsure.restart();
-+                root.sure = !root.sure;
-+            }
-+        }
-+    }
-+
-+    ActionCard {
-+        visible: root.ready && root.status.recording > 0
-+        text: root.status.paused ? "Go on recording" : "Pause recording"
-+        icon: root.status.paused ? "play_arrow" : "pause"
-+        onClicked: Obs.send({
-+            do: "ToggleRecordPause"
-+        })
-+    }
-+
-+    StyledText {
-+        Layout.leftMargin: 6
-+        Layout.bottomMargin: -4
-+        visible: root.ready && root.status.scenes.length > 0
-+        text: "Scenes"
-+        font: Tokens.font.title.builders.small.weight(Font.Medium).build()
-+    }
-+
-+    GridLayout {
-+        Layout.fillWidth: true
-+        visible: root.ready
-+        columns: 2
-+        rowSpacing: 8
-+        columnSpacing: 8
-+
-+        Repeater {
-+            model: root.status.scenes
-+
-+            ActionCard {
-+                required property string modelData
-+
-+                implicitHeight: 52
-+                text: modelData
-+                icon: on ? "check" : "movie"
-+                on: root.status.scene === modelData
-+                onClicked: Obs.send({
-+                    do: "scene",
-+                    name: modelData
-+                })
-+            }
-+        }
-+    }
-+
-+    EmptyNote {
-+        visible: !root.ready && !root.status.problem
-+        icon: "videocam"
-+        title: root.status.state === "setup" ? "Control OBS from here" : root.status.state === "wait" ? "Connecting to OBS" : "OBS is not open"
-+        text: root.status.state === "setup" ? "Record, go live and switch scenes. This turns on the remote control in OBS: other devices in your home network can reach it too, but only with the password OBS made." : ""
-+    }
-+
-+    StyledText {
-+        Layout.fillWidth: true
-+        visible: text !== ""
-+        text: root.status.problem ?? ""
-+        wrapMode: Text.Wrap
-+        color: root.status.problem ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
-+    }
-+
-+    IconTextButton {
-+        Layout.fillWidth: true
-+        visible: root.status.state === "setup"
-+        text: "Turn it on"
-+        icon: "settings_remote"
-+        onClicked: Obs.send({
-+            do: "allow"
-+        })
-+    }
-+
-+    component Big: StyledRect {
-+        id: big
-+
-+        property bool on
-+        property string icon
-+        property string title
-+        property string line
-+
-+        signal clicked
-+
-+        Layout.fillWidth: true
-+        Layout.preferredWidth: 1
-+        implicitHeight: 132
-+        radius: Tokens.rounding.large
-+        color: on ? Colours.palette.m3errorContainer : Colours.palette.m3surfaceContainer
-+        raised: true
-+
-+        StateLayer {
-+            radius: parent.radius
-+            onClicked: big.clicked()
-+        }
-+
-+        Column {
-+            anchors.centerIn: parent
-+            spacing: 2
-+
-+            IconBadge {
-+                anchors.horizontalCenter: parent.horizontalCenter
-+                size: 48
-+                icon: big.icon
-+                color: big.on ? Colours.palette.m3error : Colours.palette.m3secondaryContainer
-+                symbol.color: big.on ? Colours.palette.m3onError : Colours.palette.m3primary
-+            }
-+
-+            Item {
-+                width: 1
-+                height: 4
-+            }
-+
-+            StyledText {
-+                anchors.horizontalCenter: parent.horizontalCenter
-+                text: big.title
-+                font: Tokens.font.body.builders.large.weight(Font.Medium).build()
-+                color: big.on ? Colours.palette.m3onErrorContainer : Colours.palette.m3onSurface
-+            }
-+
-+            StyledText {
-+                anchors.horizontalCenter: parent.horizontalCenter
-+                text: big.line
-+                font: Tokens.font.body.small
-+                color: big.on ? Colours.palette.m3onErrorContainer : Colours.palette.m3onSurfaceVariant
-+            }
-+        }
-+    }
-+}
-diff --git a/modules/bar/popouts/PhoneMenu.qml b/modules/bar/popouts/PhoneMenu.qml
-new file mode 100644
-index 0000000..e5a75a5
---- /dev/null
-+++ b/modules/bar/popouts/PhoneMenu.qml
-@@ -0,0 +1,242 @@
-+pragma ComponentBehavior: Bound
-+
-+// Battery, files, clipboard and ringing for the phone you connected with KDE Connect.
-+import QtQuick
-+import QtQuick.Layouts
-+import Quickshell
-+import Caelestia.Config
-+import qs.components
-+import qs.components.containers
-+import qs.components.controls
-+import qs.services
-+
-+ColumnLayout {
-+    id: root
-+
-+    required property PopoutState popouts
-+    readonly property var status: Phone.status
-+
-+    width: 420
-+    spacing: 12
-+    Component.onCompleted: Phone.users++
-+    Component.onDestruction: Phone.users--
-+
-+    MenuHead {
-+        visible: root.status.phones.length === 0
-+        icon: "smartphone"
-+        title: "Phone"
-+        page: "bluetooth"
-+    }
-+
-+    Repeater {
-+        model: ScriptModel {
-+            values: root.status.phones.map(p => p.id)
-+        }
-+
-+        ColumnLayout {
-+            id: phone
-+
-+            required property string modelData
-+            readonly property var info: root.status.phones.find(p => p.id === modelData) ?? ({})
-+            readonly property bool usable: !!info.paired && !!info.here
-+
-+            Layout.fillWidth: true
-+            spacing: 12
-+
-+            RowLayout {
-+                Layout.fillWidth: true
-+                spacing: 12
-+
-+                IconBadge {
-+                    Layout.leftMargin: 2
-+                    size: 44
-+                    icon: phone.info.type === "tablet" ? "tablet" : /desktop|laptop/.test(phone.info.type) ? "computer" : "smartphone"
-+                    opacity: phone.usable ? 1 : 0.5
-+                }
-+
-+                ColumnLayout {
-+                    Layout.fillWidth: true
-+                    spacing: 0
-+
-+                    StyledText {
-+                        Layout.fillWidth: true
-+                        text: phone.info.name ?? ""
-+                        textFormat: Text.PlainText
-+                        elide: Text.ElideRight
-+                        font: Tokens.font.title.builders.medium.weight(Font.Medium).build()
-+                    }
-+
-+                    StyledText {
-+                        text: !phone.info.paired ? (phone.info.asking ? "Wants to connect" : phone.info.asked ? "Say yes on the phone" : "Not connected yet") : !phone.info.here ? "Not in your network" : phone.info.charging ? "Connected, charging" : "Connected"
-+                        font: Tokens.font.body.small
-+                        color: phone.usable && phone.info.charge >= 0 && phone.info.charge <= 15 && !phone.info.charging ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
-+                    }
-+                }
-+
-+                SettingsButton {
-+                    page: "bluetooth"
-+                }
-+            }
-+
-+            // How full it is
-+            RowCard {
-+                id: battery
-+
-+                readonly property int charge: phone.info.charge ?? 0
-+                readonly property bool low: charge <= 15 && !phone.info.charging
-+
-+                visible: phone.usable && phone.info.charge >= 0
-+
-+                MaterialIcon {
-+                    text: phone.info.charging ? "battery_charging_full" : battery.low ? "battery_alert" : battery.charge > 90 ? "battery_full" : battery.charge > 50 ? "battery_5_bar" : "battery_3_bar"
-+                    fill: 1
-+                    color: battery.low ? Colours.palette.m3error : Colours.palette.m3primary
-+                }
-+
-+                StyledRect {
-+                    id: track
-+
-+                    Layout.fillWidth: true
-+                    implicitHeight: 10
-+                    radius: 5
-+                    color: Colours.palette.m3surfaceContainerHighest
-+
-+                    StyledRect {
-+                        width: Math.max(10, track.width * battery.charge / 100)
-+                        height: parent.height
-+                        radius: 5
-+                        color: battery.low ? Colours.palette.m3error : Colours.palette.m3primary
-+                    }
-+                }
-+
-+                StyledText {
-+                    Layout.rightMargin: 6
-+                    text: `${battery.charge}%`
-+                    font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
-+                }
-+            }
-+
-+            GridLayout {
-+                Layout.fillWidth: true
-+                visible: phone.usable
-+                columns: 2
-+                rowSpacing: 8
-+                columnSpacing: 8
-+
-+                ActionCard {
-+                    text: "Send files"
-+                    icon: "upload_file"
-+                    onClicked: {
-+                        root.popouts.hasCurrent = false;
-+                        Phone.sendFiles(phone.modelData);
-+                    }
-+                }
-+
-+                ActionCard {
-+                    text: "Its files"
-+                    icon: "folder_open"
-+                    onClicked: {
-+                        root.popouts.hasCurrent = false;
-+                        Phone.send({
-+                            do: "browse",
-+                            id: phone.modelData
-+                        });
-+                    }
-+                }
-+
-+                ActionCard {
-+                    text: sent.running ? "Sent" : "Copied text"
-+                    on: sent.running
-+                    icon: sent.running ? "check" : "content_paste_go"
-+                    onClicked: {
-+                        Phone.send({
-+                            do: "clipboard",
-+                            id: phone.modelData
-+                        });
-+                        sent.restart();
-+                    }
-+
-+                    Timer {
-+                        id: sent
-+
-+                        interval: 1500
-+                    }
-+                }
-+
-+                ActionCard {
-+                    text: "Ring it"
-+                    icon: "notifications_active"
-+                    onClicked: Phone.send({
-+                        do: "ring",
-+                        id: phone.modelData
-+                    })
-+                }
-+            }
-+
-+            StyledText {
-+                Layout.fillWidth: true
-+                visible: !phone.info.paired && !!phone.info.code && (phone.info.asking || phone.info.asked)
-+                text: `Both should show ${phone.info.code}`
-+                color: Colours.palette.m3onSurfaceVariant
-+            }
-+
-+            RowLayout {
-+                visible: !phone.info.paired
-+                spacing: 8
-+
-+                IconTextButton {
-+                    visible: !phone.info.asked
-+                    text: phone.info.asking ? "Accept" : "Connect"
-+                    icon: phone.info.asking ? "check" : "link"
-+                    onClicked: Phone.send({
-+                        do: "pair",
-+                        id: phone.modelData,
-+                        accept: !!phone.info.asking
-+                    })
-+                }
-+
-+                IconTextButton {
-+                    visible: !!phone.info.asking || !!phone.info.asked
-+                    text: phone.info.asking ? "No" : "Cancel"
-+                    icon: "close"
-+                    inactiveColour: Colours.palette.m3surfaceContainerHigh
-+                    inactiveOnColour: Colours.palette.m3onSurface
-+                    onClicked: Phone.send({
-+                        do: "refuse",
-+                        id: phone.modelData
-+                    })
-+                }
-+            }
-+        }
-+    }
-+
-+    EmptyNote {
-+        visible: root.status.state === "missing" || root.status.phones.length === 0
-+        icon: "smartphone"
-+        title: root.status.state === "missing" ? "Your phone, up here" : "No phone found"
-+        text: root.status.state === "missing" ? "See its battery, send files both ways and make it ring. Needs KDE Connect on this PC and on your phone." : "Open the KDE Connect app on your phone. Both have to be in the same Wi-Fi."
-+    }
-+
-+    IconTextButton {
-+        Layout.fillWidth: true
-+        visible: root.status.state === "missing"
-+        text: "Install KDE Connect"
-+        icon: "download"
-+        onClicked: {
-+            root.popouts.hasCurrent = false;
-+            Extra.terminalRun(Quickshell.env("HOME"), "sudo", "dnf", "install", "kde-connect");
-+        }
-+    }
-+
-+    IconTextButton {
-+        Layout.fillWidth: true
-+        visible: root.status.state === "ready" && !Phone.phone
-+        text: "Look again"
-+        icon: "refresh"
-+        inactiveColour: Colours.palette.m3surfaceContainerHigh
-+        inactiveOnColour: Colours.palette.m3onSurface
-+        onClicked: Phone.send({
-+            do: "search"
-+        })
-+    }
-+}
 diff --git a/modules/bar/popouts/PopoutState.qml b/modules/bar/popouts/PopoutState.qml
 index 6be8169..3db1b8b 100644
 --- a/modules/bar/popouts/PopoutState.qml
@@ -14463,13 +13701,13 @@ index 0000000..2a302e7
 +}
 diff --git a/modules/bar/popouts/ToolsMenu.qml b/modules/bar/popouts/ToolsMenu.qml
 new file mode 100644
-index 0000000..0477d75
+index 0000000..608c837
 --- /dev/null
 +++ b/modules/bar/popouts/ToolsMenu.qml
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,113 @@
 +pragma ComponentBehavior: Bound
 +
-+// All the small tools and switches in one place.
++// The small tools and switches in one place. Screenshot, clipboard and emojis have keys and are in the start menu.
 +import QtQuick
 +import QtQuick.Layouts
 +import Quickshell
@@ -14482,8 +13720,8 @@ index 0000000..0477d75
 +    id: root
 +
 +    required property PopoutState popouts
-+    readonly property var titles: ["Capture and copy", "Sound and apps", "Desktop and system"]
-+    readonly property var rows: [["screenshot", "record", "clips", "text", "colour", "pin", "clipboard", "emoji"], ["mixer", "call", "sounds", "obs", "phone", "downloads", "github", "notes"], ["desktops", "wallpapers", "displays", "usage", "updates", "keys", "welcome", "fix"]]
++    readonly property var titles: ["Media and apps", "Desktop and system"]
++    readonly property var rows: [["record", "clips", "text", "mixer", "call", "sounds", "downloads", "github"], ["notes", "wallpapers", "displays", "usage", "updates", "keys", "welcome", "fix"]]
 +    readonly property var others: [
 +        {
 +            id: "updates",
@@ -14548,7 +13786,6 @@ index 0000000..0477d75
 +        id: tile
 +
 +        required property var modelData
-+        readonly property bool on: modelData.id === "pin" && Pin.on
 +
 +        Layout.fillWidth: true
 +        Layout.preferredWidth: 1
@@ -14571,12 +13808,11 @@ index 0000000..0477d75
 +                anchors.horizontalCenter: parent.horizontalCenter
 +                icon: tile.modelData.icon
 +                size: 48
-+                on: tile.on
 +            }
 +
 +            StyledText {
 +                anchors.horizontalCenter: parent.horizontalCenter
-+                text: tile.on ? "Unpin" : tile.modelData.name
++                text: tile.modelData.name
 +                font: Tokens.font.body.small
 +            }
 +        }
@@ -14952,10 +14188,10 @@ index 0000000..7603d21
 +}
 diff --git a/modules/bar/popouts/WelcomeMenu.qml b/modules/bar/popouts/WelcomeMenu.qml
 new file mode 100644
-index 0000000..3cc942f
+index 0000000..45cb57c
 --- /dev/null
 +++ b/modules/bar/popouts/WelcomeMenu.qml
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,336 @@
 +pragma ComponentBehavior: Bound
 +
 +// The first thing you see: what you need to know, and whether everything works.
@@ -14978,14 +14214,10 @@ index 0000000..3cc942f
 +    spacing: 8
 +
 +    Component.onCompleted: {
-+        Obs.users++;
-+        Phone.users++;
 +        Spotify.users++;
 +        Github.checkIfOld();
 +    }
 +    Component.onDestruction: {
-+        Obs.users--;
-+        Phone.users--;
 +        Spotify.users--;
 +    }
 +
@@ -15042,7 +14274,7 @@ index 0000000..3cc942f
 +                Tip {
 +                    keys: ["Alt", "Tab"]
 +                    title: "Switch windows"
-+                    line: "Super + G: all desktops"
++                    line: "Super + 1 to 4: desktops"
 +                }
 +
 +                Tip {
@@ -15154,32 +14386,6 @@ index 0000000..3cc942f
 +                    else
 +                    Extra.open("com.spotify.Client");
 +                }
-+            }
-+
-+            Check {
-+                visible: !!Extra.entryFor("com.obsproject.Studio")
-+                name: "OBS"
-+                good: Obs.status.state === "ready"
-+                maybe: true
-+                line: good ? "Connected" : Obs.status.state === "setup" ? "Its remote control is off" : Obs.open ? "Connecting" : "Open it once to check"
-+                button: good ? "" : Obs.status.state === "setup" ? "Turn it on" : Obs.open ? "" : "Open"
-+                onClicked: {
-+                    if (Obs.status.state === "setup")
-+                    Obs.send({
-+                            do: "allow"
-+                        });
-+                    else
-+                    Extra.open("com.obsproject.Studio");
-+                }
-+            }
-+
-+            Check {
-+                name: "Phone"
-+                good: !!Phone.phone
-+                maybe: true
-+                line: good ? `${Phone.phone.name} is connected` : Phone.status.state === "missing" ? "Not set up" : "Not connected"
-+                button: good ? "" : "Set up"
-+                onClicked: Extra.popoutRequested("phone")
 +            }
 +
 +            Check {
@@ -16413,7 +15619,7 @@ index 0000000..c05df6b
 +}
 diff --git a/modules/clipboard/Keys.qml b/modules/clipboard/Keys.qml
 new file mode 100644
-index 0000000..fa4cb77
+index 0000000..64213ad
 --- /dev/null
 +++ b/modules/clipboard/Keys.qml
 @@ -0,0 +1,301 @@
@@ -16459,19 +15665,19 @@ index 0000000..fa4cb77
 +            {
 +                title: "Windows",
 +                icon: "select_window",
-+                rows: [["Alt+Tab", "Switch windows"], ["Alt+Key left of 1", "Switch windows of this app", "8 code:49"], ["Super+W", "Close"], ["Super+A", "Minimize"], ["Super+Shift+A", "Bring the last one back"], ["Super+S", "Hide all windows, and back"], ["Super+D", "Maximize"], ["Super+F", "Fullscreen"], ["Super+T", "Float or tile"], ["Super+P", "Keep on top"], ["Super+Shift+P", "Pin a video in the corner"], ["Super+Arrows", "Move", "64 left"], ["Super+Shift+Arrows", "Go to a neighbour", "65 left"], ["Super+Alt+Arrows", "Resize", "72 left"], ["Super+Left mouse", "Drag", "64 mouse:272"], ["Super+Right mouse", "Resize", "64 mouse:273"], ["Ctrl+Super+Esc", "Kill what you click", "68 escape"]]
++                rows: [["Alt+Tab", "Switch windows"], ["Alt+Key left of 1", "Switch windows of this app", "8 code:49"], ["Super+W", "Close"], ["Super+A", "Minimize"], ["Super+Shift+A", "Bring the last one back"], ["Super+S", "Hide all windows, and back"], ["Super+D", "Maximize"], ["Super+F", "Fullscreen"], ["Super+T", "Float or tile"], ["Super+P", "Keep on top"], ["Super+Arrows", "Move", "64 left"], ["Super+Shift+Arrows", "Go to a neighbour", "65 left"], ["Super+Alt+Arrows", "Resize", "72 left"], ["Super+Left mouse", "Drag", "64 mouse:272"], ["Super+Right mouse", "Resize", "64 mouse:273"], ["Ctrl+Super+Esc", "Kill what you click", "68 escape"]]
 +            }
 +        ],
 +        [
 +            {
 +                title: "Desktops",
 +                icon: "grid_view",
-+                rows: [["Super+G", "Show all desktops"], ["Super+1 – 4", "Go to a desktop", "64 1"], ["Super+Alt+1 – 4", "Take the window there", "72 1"], ["Super+Shift+1 – 4", "Send the window there", "65 1"], ["Super+Drag+1 – 4", "Bring the window along", "64 mouse:272"], ["Super+Wheel", "Next or previous", "64 mouse_down"]]
++                rows: [["Super+1 – 4", "Go to a desktop", "64 1"], ["Super+Alt+1 – 4", "Take the window there", "72 1"], ["Super+Shift+1 – 4", "Send the window there", "65 1"], ["Super+Drag+1 – 4", "Bring the window along", "64 mouse:272"], ["Super+Wheel", "Next or previous", "64 mouse_down"]]
 +            },
 +            {
 +                title: "Screen",
 +                icon: "screenshot_region",
-+                rows: [["Right-click", "On the desktop: menu", "mouse"], ["Super+Shift+S", "Screenshot of a part"], ["Super+Shift+B", "Newest screenshots"], ["Super+Shift+R", "Record a part, again to stop"], ["Print", "Screenshot of everything"], ["Super+Shift+T", "Copy text from the screen"], ["Super+Shift+C", "Pick a colour"], ["Super+Plus", "Zoom in"], ["Super+Minus", "Zoom out"]]
++                rows: [["Right-click", "On the desktop: menu", "mouse"], ["Super+Shift+S", "Screenshot of a part"], ["Super+Shift+B", "Newest screenshots"], ["Super+Shift+R", "Record a part, again to stop"], ["Print", "Screenshot of everything"], ["Super+Shift+T", "Copy text from the screen"], ["Super+Plus", "Zoom in"], ["Super+Minus", "Zoom out"]]
 +            },
 +            {
 +                title: "Sound",
@@ -20980,10 +20186,10 @@ index 0000000..6737507
 +}
 diff --git a/modules/dock/DockPopup.qml b/modules/dock/DockPopup.qml
 new file mode 100644
-index 0000000..3f7e891
+index 0000000..a529e7f
 --- /dev/null
 +++ b/modules/dock/DockPopup.qml
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,297 @@
 +pragma ComponentBehavior: Bound
 +
 +// Grows out of the taskbar: the start menu, window previews or an app's right-click menu.
@@ -21198,19 +20404,6 @@ index 0000000..3f7e891
 +                icon: pinned ? "keep_off" : "keep"
 +                onClicked: {
 +                    Extra.togglePin(menu.key);
-+                    root.dock.close();
-+                }
-+            }
-+
-+            MenuRow {
-+                readonly property var video: menu.wins.find(w => Pin.isPlayer(w)) ?? null
-+                readonly property bool pinned: Pin.on && menu.wins.includes(Pin.win)
-+
-+                visible: !!video
-+                text: pinned ? "Put the video back" : "Pin video in the corner"
-+                icon: "picture_in_picture_alt"
-+                onClicked: {
-+                    pinned ? Pin.unpin() : Pin.pin(menu.wins.length > 1 ? Pin.find() : video);
 +                    root.dock.close();
 +                }
 +            }
@@ -23934,7 +23127,7 @@ index fe72730..4005613 100644
  
      ExclusionZone {
 diff --git a/modules/drawers/Interactions.qml b/modules/drawers/Interactions.qml
-index 0636ba8..1f9d8d3 100644
+index 0636ba8..9bb3682 100644
 --- a/modules/drawers/Interactions.qml
 +++ b/modules/drawers/Interactions.qml
 @@ -4,6 +4,8 @@ import Quickshell
@@ -24274,7 +23467,7 @@ index 0636ba8..1f9d8d3 100644
                  if (!inDashboardArea) {
                      root.screenState.dashboard = false;
                  }
-+                // Same for the quick toggles, or they stay open for good after Super+G and Esc
++                // Same for the quick toggles, or they stay open for good after a page over everything and Esc
 +                if (!root.inBottomPanel(root.panels.utilities, root.mouseX, root.mouseY, true))
 +                    root.screenState.utilities = false;
                  if (!inOsdArea) {
@@ -25668,557 +24861,6 @@ index b79bbfb..976dc5f 100644
              root.sourceVolume = Audio.sourceVolume;
          }
  
-diff --git a/modules/overview/Overview.qml b/modules/overview/Overview.qml
-new file mode 100644
-index 0000000..107327a
---- /dev/null
-+++ b/modules/overview/Overview.qml
-@@ -0,0 +1,545 @@
-+pragma ComponentBehavior: Bound
-+
-+// Super+G, like the grid view in KDE: your four desktops with everything that is open on them, each monitor shows its half.
-+// Click a window or a desktop to go there, drag a window to another desktop, middle click closes it.
-+import QtQuick
-+import QtQuick.Effects
-+import Quickshell
-+import Quickshell.Hyprland
-+import Quickshell.Wayland
-+import Quickshell.Widgets
-+import Caelestia.Config
-+import qs.components
-+import qs.components.containers
-+import qs.components.misc
-+import qs.modules.dock
-+import qs.services
-+
-+Scope {
-+    id: root
-+
-+    property bool open
-+    property int picked: 1
-+    readonly property HyprlandMonitor monitor: Hypr.workspaceByAddress("1")?.monitor ?? Hypr.focusedMonitor
-+    readonly property var hiddenWins: Hypr.toplevels.values.filter(t => Extra.isMinimized(t))
-+
-+    function toggle(): void {
-+        if (!open) {
-+            Hyprland.refreshToplevels();
-+            const now = Number(Hypr.deskOf(monitor));
-+            picked = now >= 1 && now <= 4 ? now : 1; // The other monitors are always on the same one
-+        }
-+        open = !open;
-+    }
-+
-+    function goTo(n: int): void {
-+        open = false;
-+        Hypr.dispatch(`hl.dsp.focus({ workspace = ${n} })`);
-+    }
-+
-+    function goToWindow(t: var): void {
-+        open = false;
-+        later.target = t;
-+        later.restart(); // The overview has to give the keyboard back first
-+    }
-+
-+    function moveTo(t: var, n: int): void {
-+        Hypr.dispatch(`hl.dsp.window.move({ window = "address:0x${t.address}", workspace = "${n}", follow = false })`);
-+        again.restart();
-+    }
-+
-+    Timer {
-+        id: later
-+
-+        property var target: null
-+
-+        interval: 70
-+        onTriggered: {
-+            if (target)
-+                Extra.focusWindow(target);
-+            target = null;
-+        }
-+    }
-+
-+    // Where the windows ended up
-+    Timer {
-+        id: again
-+
-+        interval: 200
-+        onTriggered: {
-+            Hyprland.refreshToplevels();
-+            retake.restart();
-+        }
-+    }
-+
-+    // Moving a window resizes others, so all pictures are taken again
-+    Timer {
-+        id: retake
-+
-+        interval: 120
-+    }
-+
-+    Connections {
-+        function onValuesChanged(): void {
-+            if (root.open)
-+                again.restart();
-+        }
-+
-+        target: Hypr.toplevels
-+    }
-+
-+    // qmllint disable unresolved-type
-+    CustomShortcut {
-+        // qmllint enable unresolved-type
-+        name: "overview"
-+        description: "All desktops"
-+        onPressed: root.toggle()
-+    }
-+
-+    Variants {
-+        model: root.open ? Screens.screens : []
-+
-+        StyledWindow {
-+            id: win
-+
-+            required property ShellScreen modelData
-+            readonly property HyprlandMonitor mon: Hypr.monitorFor(modelData)
-+            readonly property bool main: mon === root.monitor
-+            readonly property int base: Hypr.desktopBase(mon)
-+
-+            name: "overview"
-+            screen: modelData
-+            WlrLayershell.layer: WlrLayer.Overlay
-+            WlrLayershell.exclusionMode: ExclusionMode.Ignore
-+            WlrLayershell.keyboardFocus: main ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-+
-+            anchors.top: true
-+            anchors.bottom: true
-+            anchors.left: true
-+            anchors.right: true
-+
-+            Rectangle {
-+                anchors.fill: parent
-+                color: Colours.palette.m3surfaceContainerLowest
-+
-+                Paper {
-+                    anchors.fill: parent
-+                    layer.enabled: true
-+                    layer.effect: MultiEffect {
-+                        autoPaddingEnabled: false
-+                        blurEnabled: true
-+                        blurMax: 64
-+                        blur: 1
-+                    }
-+                }
-+
-+                Rectangle {
-+                    anchors.fill: parent
-+                    color: Colours.palette.m3surfaceContainerLowest
-+                    opacity: 0.6
-+                }
-+            }
-+
-+            MouseArea {
-+                anchors.fill: parent
-+                onClicked: root.open = false
-+            }
-+
-+            Item {
-+                id: page
-+
-+                readonly property real strip: win.main && root.hiddenWins.length ? 150 : 0
-+                readonly property real tileWidth: Math.min((width - 160 - 40) / 2, (height - 140 - 100 - strip) / 2 * win.width / win.height)
-+                readonly property real tileHeight: tileWidth * win.height / win.width
-+
-+                anchors.fill: parent
-+                focus: true
-+                scale: 0.95
-+                Component.onCompleted: scale = 1
-+
-+                Behavior on scale {
-+                    Anim {
-+                        type: Anim.FastSpatial
-+                    }
-+                }
-+
-+                Keys.onPressed: e => {
-+                    e.accepted = true;
-+                    if (e.key === Qt.Key_Escape)
-+                        root.open = false;
-+                    else if (e.key >= Qt.Key_1 && e.key <= Qt.Key_4)
-+                        root.goTo(e.key - Qt.Key_0);
-+                    else if (e.key === Qt.Key_Left || e.key === Qt.Key_Right)
-+                        root.picked = root.picked % 2 ? root.picked + 1 : root.picked - 1;
-+                    else if (e.key === Qt.Key_Up || e.key === Qt.Key_Down)
-+                        root.picked = root.picked > 2 ? root.picked - 2 : root.picked + 2;
-+                    else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space)
-+                        root.goTo(root.picked);
-+                    else
-+                        e.accepted = false;
-+                }
-+
-+                Grid {
-+                    id: tiles
-+
-+                    // Which desktop is under this point? 0: none
-+                    function at(p: point): int {
-+                        for (let i = 0; i < 4; i++) {
-+                            const t = rep.itemAt(i)?.area;
-+                            if (!t)
-+                                continue;
-+                            const q = t.mapFromItem(null, p.x, p.y);
-+                            if (q.x >= 0 && q.y >= 0 && q.x < t.width && q.y < t.height)
-+                                return i + 1;
-+                        }
-+                        return 0;
-+                    }
-+
-+                    property int dropOn
-+
-+                    anchors.horizontalCenter: parent.horizontalCenter
-+                    y: (parent.height - page.strip - height) / 2
-+                    columns: 2
-+                    columnSpacing: 40
-+                    rowSpacing: 24
-+
-+                    Repeater {
-+                        id: rep
-+
-+                        model: 4
-+
-+                        Column {
-+                            id: desk
-+
-+                            required property int index
-+                            readonly property int number: index + 1
-+                            readonly property alias area: area
-+
-+                            z: area.busy ? 1 : 0
-+                            spacing: 8
-+
-+                            StyledRect {
-+                                readonly property bool here: root.picked === desk.number
-+
-+                                anchors.horizontalCenter: parent.horizontalCenter
-+                                width: name.implicitWidth + 28
-+                                height: name.implicitHeight + 10
-+                                radius: height / 2
-+                                color: here ? Colours.palette.m3primary : Colours.palette.m3surfaceContainerHigh
-+                                raised: true
-+
-+                                StyledText {
-+                                    id: name
-+
-+                                    anchors.centerIn: parent
-+                                    text: `Desktop ${desk.number}`
-+                                    font: Tokens.font.body.builders.small.weight(Font.Medium).build()
-+                                    color: parent.here ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
-+                                }
-+                            }
-+
-+                            Item {
-+                                id: area
-+
-+                                property bool busy
-+                                readonly property real ratio: width / win.width
-+                                readonly property bool lit: tiles.dropOn === desk.number || root.picked === desk.number
-+
-+                                width: page.tileWidth
-+                                height: page.tileHeight
-+
-+                                RectangularShadow {
-+                                    anchors.fill: parent
-+                                    radius: Tokens.rounding.large
-+                                    blur: 28
-+                                    offset.y: 6
-+                                    color: Qt.alpha(Colours.palette.m3shadow, 0.45)
-+                                }
-+
-+                                ClippingRectangle {
-+                                    anchors.fill: parent
-+                                    radius: Tokens.rounding.large
-+                                    color: Colours.palette.m3surface
-+
-+                                    Paper {
-+                                        anchors.fill: parent
-+                                    }
-+                                }
-+
-+                                StyledRect {
-+                                    anchors.fill: parent
-+                                    radius: Tokens.rounding.large
-+                                    color: "transparent"
-+                                    border.width: area.lit ? 3 : 1
-+                                    border.color: area.lit ? Colours.palette.m3primary : Colours.palette.m3outlineVariant
-+
-+                                    Behavior on border.color {
-+                                        CAnim {
-+                                            duration: 150
-+                                        }
-+                                    }
-+                                }
-+
-+                                MouseArea {
-+                                    anchors.fill: parent
-+                                    hoverEnabled: true
-+                                    cursorShape: Qt.PointingHandCursor
-+                                    onPositionChanged: root.picked = desk.number
-+                                    onClicked: root.goTo(win.base + desk.number)
-+                                }
-+
-+                                Repeater {
-+                                    model: ScriptModel {
-+                                        values: Hypr.toplevels.values.filter(t => t.workspace?.address === String(win.base + desk.number) && t.lastIpcObject.size).sort((a, b) => (a.lastIpcObject.fullscreen > 0) - (b.lastIpcObject.fullscreen > 0) || a.lastIpcObject.floating - b.lastIpcObject.floating || b.lastIpcObject.focusHistoryID - a.lastIpcObject.focusHistoryID)
-+                                    }
-+
-+                                    Mini {
-+                                        readonly property var info: modelData.lastIpcObject
-+
-+                                        homeX: (info.at[0] - win.screen.x) * area.ratio
-+                                        homeY: (info.at[1] - win.screen.y) * area.ratio
-+                                        width: info.size[0] * area.ratio
-+                                        height: info.size[1] * area.ratio
-+                                        onBusyChanged: area.busy = busy
-+                                    }
-+                                }
-+                            }
-+                        }
-+                    }
-+                }
-+
-+                // Minimized windows, so nothing keeps running without you knowing
-+                Column {
-+                    anchors.horizontalCenter: parent.horizontalCenter
-+                    anchors.bottom: parent.bottom
-+                    anchors.bottomMargin: 50
-+                    visible: win.main && root.hiddenWins.length > 0
-+                    spacing: 8
-+
-+                    StyledText {
-+                        anchors.horizontalCenter: parent.horizontalCenter
-+                        text: "Minimized"
-+                        color: Colours.palette.m3onSurfaceVariant
-+                    }
-+
-+                    Row {
-+                        spacing: 12
-+
-+                        Repeater {
-+                            model: ScriptModel {
-+                                values: root.hiddenWins.slice(0, 8)
-+                            }
-+
-+                            Item {
-+                                id: slot
-+
-+                                required property HyprlandToplevel modelData
-+
-+                                width: 176
-+                                height: 99
-+
-+                                Mini {
-+                                    modelData: slot.modelData
-+                                    width: slot.width
-+                                    height: slot.height
-+                                }
-+                            }
-+                        }
-+                    }
-+                }
-+            }
-+
-+            // The wallpaper, small and only loaded once for all places
-+            component Paper: Image {
-+                source: `file://${Wallpapers.actualCurrent}`
-+                sourceSize.width: 1280
-+                fillMode: Image.PreserveAspectCrop
-+                asynchronous: true
-+            }
-+
-+            component Mini: Item {
-+                id: mini
-+
-+                required property HyprlandToplevel modelData
-+                property real homeX
-+                property real homeY
-+                readonly property bool busy: mouse.dragging
-+
-+                z: busy ? 100 : 0
-+                x: homeX
-+                y: homeY
-+                opacity: busy ? 0.85 : 1
-+                scale: busy ? 1.04 : 1
-+
-+                Behavior on scale {
-+                    Anim {
-+                        type: Anim.FastSpatial
-+                    }
-+                }
-+
-+                Behavior on opacity {
-+                    Anim {
-+                        type: Anim.FastEffects
-+                    }
-+                }
-+
-+                // Dropped next to a desktop, it glides back
-+                Behavior on x {
-+                    enabled: glide.running
-+
-+                    Anim {
-+                        type: Anim.FastSpatial
-+                    }
-+                }
-+
-+                Behavior on y {
-+                    enabled: glide.running
-+
-+                    Anim {
-+                        type: Anim.FastSpatial
-+                    }
-+                }
-+
-+                Timer {
-+                    id: glide
-+
-+                    interval: 400
-+                }
-+
-+                RectangularShadow {
-+                    anchors.fill: parent
-+                    radius: Tokens.rounding.small
-+                    blur: 18
-+                    offset.y: 4
-+                    color: Qt.alpha(Colours.palette.m3shadow, 0.5)
-+                }
-+
-+                WindowPreview {
-+                    anchors.fill: parent
-+                    win: mini.modelData
-+                    live: false
-+                    note: false
-+                    active: !again.running && !retake.running
-+                    radius: Tokens.rounding.small
-+                }
-+
-+                Rectangle {
-+                    anchors.fill: parent
-+                    radius: Tokens.rounding.small
-+                    color: "transparent"
-+                    border.width: mouse.containsMouse ? 2 : 1
-+                    border.color: mouse.containsMouse ? Colours.palette.m3primary : Colours.palette.m3outlineVariant
-+
-+                    Behavior on border.color {
-+                        CAnim {
-+                            duration: 150
-+                        }
-+                    }
-+                }
-+
-+                // What it is. Small ones only have room for the icon
-+                StyledRect {
-+                    readonly property bool roomy: mini.width > 150
-+
-+                    anchors.horizontalCenter: parent.horizontalCenter
-+                    anchors.bottom: parent.bottom
-+                    anchors.bottomMargin: Math.min(10, parent.height / 12)
-+                    visible: mini.height > 50
-+                    width: roomy ? Math.min(Math.ceil(long.advanceWidth) + 54, mini.width - 20) : 34
-+                    height: 34
-+                    radius: height / 2
-+                    color: mouse.containsMouse ? Colours.palette.m3surfaceContainerHighest : Colours.palette.m3surfaceContainer
-+                    raised: true
-+
-+                    TextMetrics {
-+                        id: long
-+
-+                        text: title.text
-+                        font: title.font
-+                    }
-+
-+                    IconImage {
-+                        id: badge
-+
-+                        x: 6
-+                        anchors.verticalCenter: parent.verticalCenter
-+                        implicitSize: 22
-+                        source: Extra.iconFor(Extra.classOf(mini.modelData))
-+                        asynchronous: true
-+                    }
-+
-+                    StyledText {
-+                        id: title
-+
-+                        anchors.left: badge.right
-+                        anchors.leftMargin: 8
-+                        anchors.right: parent.right
-+                        anchors.rightMargin: 14
-+                        anchors.verticalCenter: parent.verticalCenter
-+                        visible: parent.roomy
-+                        text: mini.modelData.title || Extra.classOf(mini.modelData)
-+                        textFormat: Text.PlainText
-+                        elide: Text.ElideRight
-+                        font: Tokens.font.body.small
-+                    }
-+                }
-+
-+                MouseArea {
-+                    id: mouse
-+
-+                    property point grabbed
-+                    property bool dragging
-+
-+                    anchors.fill: parent
-+                    hoverEnabled: true
-+                    preventStealing: true
-+                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton
-+                    cursorShape: dragging ? Qt.ClosedHandCursor : Qt.PointingHandCursor
-+                    onPressed: e => grabbed = Qt.point(e.x, e.y)
-+                    onPositionChanged: e => {
-+                        if (!(pressedButtons & Qt.LeftButton))
-+                            return;
-+                        if (!dragging && Math.abs(e.x - grabbed.x) + Math.abs(e.y - grabbed.y) < 10)
-+                            return;
-+                        dragging = true;
-+                        mini.x += e.x - grabbed.x;
-+                        mini.y += e.y - grabbed.y;
-+                        tiles.dropOn = tiles.at(mapToItem(null, e.x, e.y));
-+                    }
-+                    onReleased: e => {
-+                        if (!dragging)
-+                            return;
-+                        const to = tiles.dropOn;
-+                        tiles.dropOn = 0;
-+                        if (to && String(win.base + to) !== mini.modelData.workspace?.address)
-+                            root.moveTo(mini.modelData, win.base + to);
-+                        glide.restart();
-+                        mini.x = Qt.binding(() => mini.homeX);
-+                        mini.y = Qt.binding(() => mini.homeY);
-+                        settled.start();
-+                    }
-+                    onCanceled: {
-+                        tiles.dropOn = 0;
-+                        dragging = false;
-+                    }
-+                    onClicked: e => {
-+                        if (dragging)
-+                            return;
-+                        if (e.button === Qt.MiddleButton)
-+                            Hypr.dispatch(`hl.dsp.window.close({ window = "address:0x${mini.modelData.address}" })`);
-+                        else
-+                            root.goToWindow(mini.modelData);
-+                    }
-+
-+                    // The click after a drag is not a click
-+                    Timer {
-+                        id: settled
-+
-+                        interval: 1
-+                        onTriggered: mouse.dragging = false
-+                    }
-+                }
-+            }
-+        }
-+    }
-+}
 diff --git a/modules/polkit/Ask.qml b/modules/polkit/Ask.qml
 new file mode 100644
 index 0000000..1594740
@@ -28301,10 +26943,10 @@ index 0000000..ba566f7
 +}
 diff --git a/services/Extra.qml b/services/Extra.qml
 new file mode 100644
-index 0000000..309bea4
+index 0000000..ee79b57
 --- /dev/null
 +++ b/services/Extra.qml
-@@ -0,0 +1,832 @@
+@@ -0,0 +1,793 @@
 +pragma Singleton
 +pragma ComponentBehavior: Bound
 +
@@ -28447,12 +27089,6 @@ index 0000000..309bea4
 +            words: "ocr read screen"
 +        },
 +        {
-+            id: "colour",
-+            name: "Pick colour",
-+            icon: "colorize",
-+            words: "color hex eyedropper"
-+        },
-+        {
 +            id: "clipboard",
 +            name: "Clipboard",
 +            icon: "content_paste",
@@ -28489,12 +27125,6 @@ index 0000000..309bea4
 +            words: "what uses the pc memory ram cpu processor task manager slow close kill graphics"
 +        },
 +        {
-+            id: "desktops",
-+            name: "Desktops",
-+            icon: "grid_view",
-+            words: "overview workspaces windows"
-+        },
-+        {
 +            id: "notifications",
 +            name: "Messages",
 +            icon: "notifications",
@@ -28505,12 +27135,6 @@ index 0000000..309bea4
 +            name: "All keys",
 +            icon: "keyboard",
 +            words: "shortcuts keybinds help"
-+        },
-+        {
-+            id: "pin",
-+            name: "Pin video",
-+            icon: "picture_in_picture_alt",
-+            words: "picture in picture pip corner youtube twitch small on top unpin"
 +        },
 +        {
 +            id: "welcome",
@@ -28532,24 +27156,10 @@ index 0000000..309bea4
 +            app: true
 +        },
 +        {
-+            id: "obs",
-+            name: "OBS",
-+            icon: "videocam",
-+            words: "record stream live scene",
-+            app: true
-+        },
-+        {
 +            id: "sounds",
 +            name: "Soundboard",
 +            icon: "music_note",
 +            words: "soundboard soundux meme play",
-+            app: true
-+        },
-+        {
-+            id: "phone",
-+            name: "Phone",
-+            icon: "smartphone",
-+            words: "kde connect battery send files ring find",
 +            app: true
 +        },
 +        {
@@ -28670,18 +27280,11 @@ index 0000000..309bea4
 +            record: "record",
 +            clipboard: "clipboard",
 +            emoji: "emoji",
-+            desktops: "overview",
 +            notifications: "sidebar",
 +            keys: "keys",
 +            wallpapers: "wallpaperPicker"
 +        };
-+        if (id === "pin") {
-+            Pin.toggle();
-+            return;
-+        }
-+        if (id === "colour")
-+            later.command = ["hyprpicker", "-a"];
-+        else if (keys[id])
++        if (keys[id])
 +            later.command = ["hyprctl", "dispatch", `hl.dsp.global("caelestia:${keys[id]}")`];
 +        else {
 +            popoutRequested(id === "mixer" ? "audio" : id);
@@ -30342,295 +28945,6 @@ index cc17da2..7affdae 100644
                  root.list.push(notifComp.createObject(root, properties));
              }
              root.list.sort((a, b) => b.time - a.time);
-diff --git a/services/Obs.qml b/services/Obs.qml
-new file mode 100644
-index 0000000..c196663
---- /dev/null
-+++ b/services/Obs.qml
-@@ -0,0 +1,45 @@
-+// Recording, streaming and scenes in OBS. Runs only while OBS or its menu is open
-+pragma Singleton
-+
-+import QtQuick
-+import Quickshell
-+import Quickshell.Io
-+import qs.components.misc
-+import qs.services
-+import Quickshell.Services.SystemTray
-+
-+Singleton {
-+    id: root
-+
-+    property int users
-+    property var status: ({
-+            state: "closed",
-+            scenes: [],
-+            scene: "",
-+            recording: 0,
-+            live: 0,
-+            problem: ""
-+        })
-+    readonly property bool open: Hypr.toplevels.values.some(t => /obsproject|^obs$/i.test(Extra.classOf(t))) || SystemTray.items.values.some(i => /^obs/i.test(i.id))
-+    readonly property bool shown: open && status.state === "ready"
-+
-+    function send(command: var): void {
-+        helper.send(command);
-+    }
-+
-+    Helper {
-+        id: helper
-+
-+        script: "obs.py"
-+        wanted: root.open || root.users > 0
-+        onHeard: news => root.status = news
-+        onRunningChanged: {
-+            if (!running)
-+                root.status = Object.assign({}, root.status, {
-+                    state: "closed",
-+                    recording: 0,
-+                    live: 0
-+                });
-+        }
-+    }
-+}
-diff --git a/services/Phone.qml b/services/Phone.qml
-new file mode 100644
-index 0000000..2a45352
---- /dev/null
-+++ b/services/Phone.qml
-@@ -0,0 +1,80 @@
-+// Your phone over KDE Connect
-+pragma Singleton
-+
-+import QtQuick
-+import Quickshell
-+import Quickshell.Io
-+import qs.components.misc
-+import qs.services
-+
-+Singleton {
-+    id: root
-+
-+    property int users
-+    property var status: ({
-+            state: "wait",
-+            phones: []
-+        })
-+    readonly property var phone: status.phones.find(p => p.paired && p.here) ?? null
-+
-+    function send(command: var): void {
-+        helper.send(command);
-+    }
-+
-+    // Choose files, then they go to the phone
-+    function sendFiles(id: string): void {
-+        picker.phone = id;
-+        picker.running = true;
-+    }
-+
-+    Process {
-+        id: picker
-+
-+        property string phone
-+
-+        command: ["kdialog", "--title", "Send to your phone", "--multiple", "--separate-output", "--getopenfilename", Quickshell.env("HOME")]
-+        stdout: StdioCollector {
-+            onStreamFinished: {
-+                const files = text.split("\n").filter(f => f.startsWith("/"));
-+                if (files.length)
-+                    root.send({
-+                        do: "send",
-+                        id: picker.phone,
-+                        urls: files.map(f => `file://${f.split("/").map(encodeURIComponent).join("/")}`)
-+                    });
-+            }
-+        }
-+    }
-+
-+    // Nothing runs before KDE Connect is installed
-+    FileView {
-+        id: installed
-+
-+        path: Quickshell.env("CAELESTIA_TEST_PHONE") || "/usr/share/dbus-1/services/org.kde.kdeconnect.service"
-+        printErrors: false
-+        onLoaded: helper.there = true
-+        onLoadFailed: helper.there = false
-+    }
-+
-+    Timer {
-+        running: root.users > 0 && root.status.state !== "ready"
-+        interval: 3000
-+        repeat: true
-+        onTriggered: {
-+            installed.reload();
-+            root.send({
-+                do: "look"
-+            });
-+        }
-+    }
-+
-+    Helper {
-+        id: helper
-+
-+        property bool there
-+
-+        script: "phone.py"
-+        wanted: there || root.users > 0
-+        onHeard: news => root.status = news
-+    }
-+}
-diff --git a/services/Pin.qml b/services/Pin.qml
-new file mode 100644
-index 0000000..ff0f871
---- /dev/null
-+++ b/services/Pin.qml
-@@ -0,0 +1,146 @@
-+pragma Singleton
-+
-+// A video in the corner: the window gets small, stays on top and comes along to every desktop. A second click puts it back.
-+import QtQuick
-+import Quickshell
-+import Quickshell.Hyprland
-+import Quickshell.Io
-+import Caelestia
-+import qs.services
-+
-+Singleton {
-+    id: root
-+
-+    property var pinned: null // { address, floating, at, size, workspace }
-+    readonly property HyprlandToplevel win: pinned ? Hypr.toplevels.values.find(t => t.address === pinned.address) ?? null : null
-+    readonly property bool on: !!win
-+    readonly property var players: /firefox|zen|librewolf|chrom|brave|vivaldi|opera|edge|mpv|vlc|clapper|haruna|celluloid|showtime|totem|dragon|freetube|twitch|chatterino|streamlink|jellyfin|plex|stremio/i
-+
-+    function isPlayer(t: var): bool {
-+        return players.test(Extra.classOf(t));
-+    }
-+
-+    // The window that plays right now, else the one you were in, else the only one there is
-+    function find(): var {
-+        const wins = Hypr.toplevels.values.filter(t => isPlayer(t) && !Extra.isGame(t));
-+        const song = Players.active?.trackTitle ?? "";
-+        const recent = [...wins].sort((a, b) => a.lastIpcObject.focusHistoryID - b.lastIpcObject.focusHistoryID);
-+        return wins.find(t => song && t.title.includes(song)) ?? recent.find(t => /youtube|twitch|netflix|prime video|disney|vimeo|crunchyroll/i.test(t.title)) ?? recent[0] ?? null;
-+    }
-+
-+    function toggle(): void {
-+        if (on) {
-+            unpin();
-+            return;
-+        }
-+        const t = find();
-+        if (t)
-+            pin(t);
-+        else
-+            Toaster.toast("No video found", "Open one in your browser or a video player first", "picture_in_picture_alt");
-+    }
-+
-+    function pin(t: var): void {
-+        if (on)
-+            putBack(pinned);
-+        const o = t.lastIpcObject;
-+        pinned = {
-+            address: t.address,
-+            floating: !!o.floating,
-+            at: o.at ?? [0, 0],
-+            size: o.size ?? [1280, 720],
-+            workspace: t.workspace?.address ?? "",
-+            // On these sites F shows only the video
-+            key: /youtube|twitch/i.test(t.title)
-+        };
-+        steps.go([small, onlyVideo, onTop, small], [300, 900, 150, 0]);
-+    }
-+
-+    function unpin(): void {
-+        const p = pinned;
-+        steps.go([() => {
-+                if (p.key && win?.lastIpcObject.fullscreenClient > 1)
-+                    press(p);
-+            }, () => putBack(p)], [600, 0]);
-+    }
-+
-+    function send(p: var, what: string, args: string): void {
-+        Hypr.dispatch(`hl.dsp.${what}({ ${args}, window = "address:0x${p.address}" })`);
-+    }
-+
-+    function press(p: var): void {
-+        send(p, "send_shortcut", 'mods = "", key = "f"');
-+    }
-+
-+    function small(): void {
-+        const m = win.monitor ?? Hypr.focusedMonitor;
-+        const scale = m.lastIpcObject.scale || 1;
-+        const width = Math.round(m.width / scale / 4);
-+        const height = Math.round(width * 9 / 16);
-+        if (!win.lastIpcObject.floating)
-+            send(pinned, "window.float", 'action = "on"');
-+        send(pinned, "window.resize", `x = ${width}, y = ${height}`);
-+        send(pinned, "window.move", `x = ${Math.round(m.x + m.width / scale - width - 48)}, y = ${Math.round(m.y + m.height / scale - height - 48)}, relative = false`);
-+    }
-+
-+    function onlyVideo(): void {
-+        if (pinned.key)
-+            press(pinned);
-+    }
-+
-+    // The window still thinks it fills the screen, so a browser hides its tabs and the video fills the window
-+    function onTop(): void {
-+        send(pinned, "window.fullscreen_state", "internal = 0, client = 2");
-+        send(pinned, "window.pin", 'action = "on"');
-+    }
-+
-+    function putBack(p: var): void {
-+        steps.stop();
-+        pinned = null;
-+        send(p, "window.pin", 'action = "off"');
-+        send(p, "window.fullscreen_state", "internal = 0, client = 0");
-+        if (p.floating) {
-+            send(p, "window.resize", `x = ${p.size[0]}, y = ${p.size[1]}`);
-+            send(p, "window.move", `x = ${p.at[0]}, y = ${p.at[1]}, relative = false`);
-+        } else {
-+            send(p, "window.float", 'action = "off"');
-+        }
-+        if (p.workspace)
-+            send(p, "window.move", `workspace = "${p.workspace}", follow = false`);
-+    }
-+
-+    // One step after the other, each needs a moment
-+    Timer {
-+        id: steps
-+
-+        property var todo: []
-+        property var waits: []
-+
-+        function go(list: var, pauses: var): void {
-+            todo = list;
-+            waits = pauses;
-+            interval = 1;
-+            restart();
-+        }
-+
-+        onTriggered: {
-+            if (!root.win || !todo.length)
-+                return;
-+            const next = todo[0];
-+            interval = Math.max(1, waits[0]);
-+            todo = todo.slice(1);
-+            waits = waits.slice(1);
-+            if (todo.length)
-+                restart();
-+            next();
-+        }
-+    }
-+
-+    IpcHandler {
-+        function toggle(): void {
-+            root.toggle();
-+        }
-+
-+        target: "pin"
-+    }
-+}
 diff --git a/services/ScreenRec.qml b/services/ScreenRec.qml
 new file mode 100644
 index 0000000..9522f64
@@ -31951,10 +30265,10 @@ index 9a8bdac..152d23b 100644
          }
      }
 diff --git a/shell.qml b/shell.qml
-index 7923d41..b0c7f58 100644
+index 7923d41..8433d29 100644
 --- a/shell.qml
 +++ b/shell.qml
-@@ -10,8 +10,15 @@ import Caelestia.Config
+@@ -10,8 +10,14 @@ import Caelestia.Config
  import qs.services
  import qs.modules.areapicker
  import qs.modules.background
@@ -31964,13 +30278,12 @@ index 7923d41..b0c7f58 100644
 +import qs.modules.ink as InkModule
 +import qs.modules.dropspot
  import qs.modules.lock
-+import qs.modules.overview
 +import qs.modules.polkit
 +import qs.modules.switcher
  import qs.daemons
  
  ShellRoot {
-@@ -25,6 +32,15 @@ ShellRoot {
+@@ -25,6 +31,14 @@ ShellRoot {
          Players;
          Brightness;
          Weather.reload();
@@ -31981,12 +30294,11 @@ index 7923d41..b0c7f58 100644
 +        Github;
 +        Games;
 +        Spotify; // Or it only gets its colours after the media menu was open once
-+        Pin;
 +        Fix;
  
          if (GlobalConfig.utilities.vpn.enabled)
              VPN;
-@@ -42,8 +58,21 @@ ShellRoot {
+@@ -42,8 +56,20 @@ ShellRoot {
  
      // Modules
      Background {}
@@ -32001,14 +30313,13 @@ index 7923d41..b0c7f58 100644
 +    Displays {}
 +    BarKeys {}
 +    Usage {}
-+    Overview {}
 +    Ask {}
 +    DropSpot {}
 +    InkModule.Ink {}
  
      Loader {
          active: Config.lock.enabled
-@@ -56,4 +85,5 @@ ShellRoot {
+@@ -56,4 +82,5 @@ ShellRoot {
      GameMode {}
      IdleInhibit {}
      IdleMonitors {}

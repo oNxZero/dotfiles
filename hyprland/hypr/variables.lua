@@ -126,7 +126,6 @@ return {
     kbRecord                   = "CTRL + ALT + R",
     kbRecordSound              = "SUPER + ALT + R",
     kbRecordRegion             = "SUPER + SHIFT + ALT + R",
-    kbColorPicker              = "SUPER + SHIFT + C",
 
     -- Media
     kbMediaToggle              = "CTRL + SUPER + Space",

@@ -279,7 +279,7 @@ title "$([ "${#FAILED[@]}" = 0 ] && echo Done || echo "Done, but not everything 
 for f in "${FAILED[@]}"; do warn "$f"; done
 if has hyprland && [ "$SHELL_OK" = 1 ]; then
     say "Log out. On the login screen, switch the session to Hyprland, then log in."
-    hint "Super opens the start menu. Super+Q terminal, Super+G all desktops, Super+V clipboard, Alt+Tab windows."
+    hint "Super opens the start menu. Super+Q terminal, Super+V clipboard, Alt+Tab windows."
 fi
 has kde && say "KDE: log out and in once, so the shortcuts and window rules apply."
 has tools && say "Open a new terminal for the new prompt and shortcuts."

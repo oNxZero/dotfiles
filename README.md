@@ -6,9 +6,10 @@ Hyprland with the [Caelestia](https://github.com/caelestia-dots/shell) shell, ch
 
 | | |
 |---|---|
-| ![A new wallpaper runs over the screen like ink](pictures/ink.webp) | ![All desktops](pictures/overview.png) |
+| ![A new wallpaper runs over the screen like ink](pictures/ink.webp) | ![All keys](pictures/keys.png) |
 | ![GitHub in the bar](pictures/github.png) | ![Settings](pictures/settings.png) |
-| ![All keys](pictures/keys.png) | ![The KDE layout](pictures/kde.png) |
+
+![The KDE layout](pictures/kde.png)
 
 ![Right-click menu, screenshots and microphone](pictures/menus.png)
 
@@ -51,7 +52,7 @@ Every file is saved before it changes. This takes back the last run of the insta
 
 ## Keys
 
-You do not need most of them: the tools button in the bar has every small menu and the quick toggles, and the start menu finds them by name.
+You do not need most of them: the tools button in the bar has the small menus and the quick toggles, and the start menu finds them by name.
 
 | Keys | What |
 |---|---|
@@ -59,7 +60,6 @@ You do not need most of them: the tools button in the bar has every small menu a
 | Right-click on the desktop | screenshot, record, wallpapers, displays, terminal, files, settings |
 | Super + Q | terminal |
 | Super + W | close window |
-| Super + G | all desktops, drag windows between them |
 | Super + 1 to 4 | go to a desktop, all monitors switch together |
 | Super + drag | move a window. An outline shows where it lands and the others make room. Super can be released |
 | Super + drag, then 1 to 4 | bring the window along to that desktop |
@@ -83,7 +83,6 @@ You do not need most of them: the tools button in the bar has every small menu a
 | Super + A | minimize, with Shift bring it back |
 | Super + S | hide all windows of this desktop, again brings them back as they were. It stays hidden while you are on another one |
 | Super + D | maximize |
-| Super + Shift + P | the video that plays goes small into the corner and stays on every desktop. Again puts it back |
 | Super + arrows | move the window |
 | Super + L | lock |
 | Ctrl + Super + Alt + R | restart the shell |
@@ -97,9 +96,7 @@ An icon only shows up while it matters. All of them are also below the tools but
 |---|---|
 | **Discord** | how long you are in the call, mute and deafen. A tab of the sound menu. |
 | **Spotify** | the Media tab takes the colours of the cover. Like button and queue in the Media tab, straight from your own Spotify. Press "Turn it on" there once, it uses [Spicetify](https://spicetify.app) |
-| **OBS** | record, go live, switch scenes. Turn on its remote control once in the menu |
 | **Soundboard** | a tab of the sound menu: your Soundux sounds, or files in `~/Music/Soundboard`, with a search box and your most used ones first. Only you hear them until you pick an app, like Discord |
-| **Phone** | battery, files, clipboard and ringing over KDE Connect. The menu installs it |
 | **Downloads** | tells you when one is finished. Open it, or drag it from the menu into Discord. Copy a video link and Parabolic can save it |
 | **GitHub** | your contributions, your latest repos, and new issues, pull requests and failed builds, with an X for the ones you do not care about. Uses the `gh` program and the account you signed in there |
 | **Agents** | your Claude Code and Codex chats with their pictures, to read and answer, and how much of the limits is used |

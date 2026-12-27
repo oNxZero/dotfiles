@@ -21,7 +21,7 @@ return {
 
     -- Moved out of the way of your KDE keys
     kbBrowser = "SUPER + B",
-    kbShowPanels = "SUPER + SHIFT + G", -- Super+G shows all desktops like in KDE
+    kbShowPanels = "SUPER + SHIFT + G",
     kbToggleWindowFloating = { "SUPER + T", "SUPER + ALT + Space" },
     kbWindowDecreaseWidth = "SUPER + ALT + Left",
     kbWindowIncreaseWidth = "SUPER + ALT + Right",
