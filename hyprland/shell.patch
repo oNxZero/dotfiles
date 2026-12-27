@@ -15035,10 +15035,10 @@ index 0000000..7fda8bb
 +}
 diff --git a/modules/clipboard/Usage.qml b/modules/clipboard/Usage.qml
 new file mode 100644
-index 0000000..48b4116
+index 0000000..50547b9
 --- /dev/null
 +++ b/modules/clipboard/Usage.qml
-@@ -0,0 +1,378 @@
+@@ -0,0 +1,393 @@
 +pragma ComponentBehavior: Bound
 +
 +// Super+Escape: which app uses the memory, the processor or the graphics card, with a button to close it.
@@ -15190,7 +15190,10 @@ index 0000000..48b4116
 +        StyledListView {
 +            id: view
 +
++            // Wider than the cards, or it would cut their shadows
 +            Layout.fillWidth: true
++            Layout.leftMargin: -8
++            Layout.rightMargin: -8
 +            implicitHeight: 575
 +            clip: true
 +            spacing: 6
@@ -15220,7 +15223,21 @@ index 0000000..48b4116
 +                }
 +            }
 +
-+            delegate: AppRow {}
++            delegate: Item {
++                id: place
++
++                required property string modelData
++
++                width: ListView.view.width
++                height: 52
++
++                AppRow {
++                    anchors.fill: parent
++                    anchors.leftMargin: 8
++                    anchors.rightMargin: 8
++                    modelData: place.modelData
++                }
++            }
 +
 +            StyledText {
 +                anchors.centerIn: parent
@@ -15331,8 +15348,6 @@ index 0000000..48b4116
 +        property var app: root.apps[modelData] ?? app // Keeps the last numbers while it fades out
 +        readonly property bool waiting: Date.now() - (root.asked[modelData] ?? 0) < 4000 && !!root.info
 +
-+        width: ListView.view.width
-+        height: 52
 +        radius: Tokens.rounding.large
 +        color: over.hovered ? Colours.palette.m3surfaceContainerHigh : Colours.palette.m3surfaceContainer
 +        raised: true
@@ -26720,10 +26735,18 @@ index 0000000..1ac388e
 +    }
 +}
 diff --git a/services/Nmcli.qml b/services/Nmcli.qml
-index 6e765d3..dfdd54f 100644
+index 6e765d3..c718d90 100644
 --- a/services/Nmcli.qml
 +++ b/services/Nmcli.qml
-@@ -1702,7 +1702,7 @@ Singleton {
+@@ -1430,6 +1430,7 @@ Singleton {
+         getWifiStatus(() => {});
+         getNetworks(() => {});
+         loadSavedConnections(() => {});
++        getWirelessInterfaces(() => {}); // Otherwise only known after the first change
+         getEthernetInterfaces(() => {});
+ 
+         Qt.callLater(() => {
+@@ -1702,7 +1703,7 @@ Singleton {
          id: monitorProc
  
          running: true
