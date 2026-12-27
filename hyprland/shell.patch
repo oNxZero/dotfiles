@@ -12141,10 +12141,10 @@ index 0000000..1d2a4ab
 +}
 diff --git a/modules/bar/popouts/ToolsMenu.qml b/modules/bar/popouts/ToolsMenu.qml
 new file mode 100644
-index 0000000..5d248e2
+index 0000000..2ae34ec
 --- /dev/null
 +++ b/modules/bar/popouts/ToolsMenu.qml
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,150 @@
 +pragma ComponentBehavior: Bound
 +
 +// All the small tools and switches in one place.
@@ -12178,8 +12178,8 @@ index 0000000..5d248e2
 +            }
 +        })
 +
-+    width: 720
-+    spacing: 8
++    width: 616
++    spacing: 6
 +
 +    MenuHead {
 +        icon: "widgets"
@@ -12189,8 +12189,8 @@ index 0000000..5d248e2
 +    GridLayout {
 +        Layout.fillWidth: true
 +        columns: 2
-+        rowSpacing: 8
-+        columnSpacing: 8
++        rowSpacing: 6
++        columnSpacing: 6
 +
 +        Repeater {
 +            model: [["Every day", ["clipboard", "emoji", "notes", "notifications", "desktops", "keys"]], ["Your apps", ["call", "sounds", "downloads", "github", "obs", "phone"]], ["Screen", ["screenshot", "text", "colour", "pin", "displays", "wallpapers"]], ["This PC", ["usage", "mixer", "network", "updates", "welcome", "fix"]]]
@@ -12202,7 +12202,7 @@ index 0000000..5d248e2
 +
 +                Layout.fillWidth: true
 +                Layout.preferredWidth: 1
-+                implicitHeight: inside.implicitHeight + 22
++                implicitHeight: inside.implicitHeight + 14
 +                radius: Tokens.rounding.large
 +                color: Colours.tPalette.m3surfaceContainer
 +                raised: true
@@ -12213,9 +12213,9 @@ index 0000000..5d248e2
 +                    anchors.left: parent.left
 +                    anchors.right: parent.right
 +                    anchors.top: parent.top
-+                    anchors.margins: 8
-+                    anchors.topMargin: 12
-+                    spacing: 6
++                    anchors.margins: 6
++                    anchors.topMargin: 8
++                    spacing: 3
 +
 +                    StyledText {
 +                        Layout.leftMargin: 8
@@ -12227,8 +12227,8 @@ index 0000000..5d248e2
 +                    GridLayout {
 +                        Layout.fillWidth: true
 +                        columns: 3
-+                        rowSpacing: 2
-+                        columnSpacing: 2
++                        rowSpacing: 0
++                        columnSpacing: 0
 +
 +                        Repeater {
 +                            model: group.modelData[1].map(id => root.more[id] ?? Extra.tools.find(t => t.id === id)).filter(t => t)
@@ -12243,6 +12243,7 @@ index 0000000..5d248e2
 +
 +    Toggles {
 +        Layout.fillWidth: true
++        compact: true
 +        screenState: ShellState.forScreen((root.QsWindow.window as QsWindow)?.screen ?? null) ?? ShellState.forActive()
 +    }
 +
@@ -12254,7 +12255,7 @@ index 0000000..5d248e2
 +
 +        Layout.fillWidth: true
 +        Layout.preferredWidth: 1
-+        implicitHeight: 82
++        implicitHeight: 66
 +
 +        StateLayer {
 +            radius: Tokens.rounding.large
@@ -12267,13 +12268,13 @@ index 0000000..5d248e2
 +
 +        Column {
 +            anchors.centerIn: parent
-+            spacing: 6
++            spacing: 3
 +
 +            StyledRect {
 +                anchors.horizontalCenter: parent.horizontalCenter
-+                width: 42
-+                height: 42
-+                radius: 14
++                width: 34
++                height: 34
++                radius: 11
 +                color: tile.on ? Colours.palette.m3primary : Colours.palette.m3secondaryContainer
 +                raised: true
 +
@@ -12282,7 +12283,7 @@ index 0000000..5d248e2
 +                    text: tile.modelData.icon
 +                    fill: 1
 +                    color: tile.on ? Colours.palette.m3onPrimary : Colours.palette.m3primary
-+                    fontStyle: Tokens.font.icon.medium
++                    fontStyle: Tokens.font.icon.small
 +                }
 +            }
 +
@@ -22721,19 +22722,28 @@ index cdaaad0..c75db2d 100644
      Ref {
          service: Recorder
 diff --git a/modules/utilities/cards/Toggles.qml b/modules/utilities/cards/Toggles.qml
-index 6cf1669..637cb99 100644
+index 6cf1669..f64e53d 100644
 --- a/modules/utilities/cards/Toggles.qml
 +++ b/modules/utilities/cards/Toggles.qml
-@@ -17,7 +17,7 @@ StyledRect {
+@@ -17,7 +17,8 @@ StyledRect {
      id: root
  
      required property ScreenState screenState
 -    required property BarPopouts.Wrapper popouts
 +    property BarPopouts.Wrapper popouts
++    property bool compact // Everything in one low row
  
      readonly property var quickToggles: {
          const seenIds = new Set();
-@@ -42,6 +42,7 @@ StyledRect {
+@@ -36,21 +37,23 @@ StyledRect {
+         });
+     }
+     readonly property int splitIndex: Math.ceil(quickToggles.length / 2)
+-    readonly property bool needExtraRow: quickToggles.length > 6
++    readonly property bool needExtraRow: quickToggles.length > (compact ? 8 : 6)
+ 
+-    implicitHeight: layout.implicitHeight + Tokens.padding.extraLargeIncreased
++    implicitHeight: layout.implicitHeight + (compact ? 16 : Tokens.padding.extraLargeIncreased)
  
      radius: Tokens.rounding.large
      color: Colours.tPalette.m3surfaceContainer
@@ -22741,7 +22751,19 @@ index 6cf1669..637cb99 100644
  
      ColumnLayout {
          id: layout
-@@ -65,7 +66,7 @@ StyledRect {
+ 
+         anchors.fill: parent
+-        anchors.margins: Tokens.padding.large
+-        spacing: Tokens.spacing.medium
++        anchors.margins: root.compact ? 8 : Tokens.padding.large
++        spacing: root.compact ? 6 : Tokens.spacing.medium
+ 
+         StyledText {
++            visible: !root.compact
+             text: Tr.tr("Quick toggles")
+             font: Tokens.font.body.medium
+         }
+@@ -65,11 +68,11 @@ StyledRect {
          }
      }
  
@@ -22750,7 +22772,12 @@ index 6cf1669..637cb99 100644
          property alias model: repeater.model
  
          Layout.fillWidth: true
-@@ -80,6 +81,7 @@ StyledRect {
+-        spacing: Tokens.spacing.small
++        spacing: root.compact ? 4 : Tokens.spacing.small
+ 
+         Repeater {
+             id: repeater
+@@ -80,6 +83,7 @@ StyledRect {
                  DelegateChoice {
                      roleValue: "wifi"
                      delegate: Toggle {
@@ -22758,7 +22785,7 @@ index 6cf1669..637cb99 100644
                          icon: "wifi"
                          checked: Nmcli.wifiEnabled
                          onClicked: Nmcli.toggleWifi()
-@@ -88,6 +90,7 @@ StyledRect {
+@@ -88,6 +92,7 @@ StyledRect {
                  DelegateChoice {
                      roleValue: "bluetooth"
                      delegate: Toggle {
@@ -22766,7 +22793,7 @@ index 6cf1669..637cb99 100644
                          icon: "bluetooth"
                          checked: Bluetooth.defaultAdapter?.enabled ?? false
                          onClicked: {
-@@ -100,6 +103,7 @@ StyledRect {
+@@ -100,6 +105,7 @@ StyledRect {
                  DelegateChoice {
                      roleValue: "mic"
                      delegate: Toggle {
@@ -22774,7 +22801,7 @@ index 6cf1669..637cb99 100644
                          icon: "mic"
                          checked: !Audio.sourceMuted
                          onClicked: {
-@@ -112,6 +116,7 @@ StyledRect {
+@@ -112,6 +118,7 @@ StyledRect {
                  DelegateChoice {
                      roleValue: "settings"
                      delegate: Toggle {
@@ -22782,7 +22809,7 @@ index 6cf1669..637cb99 100644
                          icon: "settings"
                          inactiveOnColour: Colours.palette.m3onSurfaceVariant
                          isToggle: false
-@@ -124,6 +129,7 @@ StyledRect {
+@@ -124,6 +131,7 @@ StyledRect {
                  DelegateChoice {
                      roleValue: "gameMode"
                      delegate: Toggle {
@@ -22790,7 +22817,7 @@ index 6cf1669..637cb99 100644
                          icon: "gamepad"
                          checked: RuntimeState.gameMode
                          onClicked: RuntimeState.gameMode = !RuntimeState.gameMode
-@@ -132,14 +138,25 @@ StyledRect {
+@@ -132,14 +140,25 @@ StyledRect {
                  DelegateChoice {
                      roleValue: "wallpaperPlaying"
                      delegate: Toggle {
@@ -22803,7 +22830,7 @@ index 6cf1669..637cb99 100644
 +                DelegateChoice {
 +                    roleValue: "nightLight"
 +                    delegate: Toggle {
-+                        name: "Night light"
++                        name: root.compact ? "Night" : "Night light"
 +                        icon: "nightlight"
 +                        checked: NightLight.active
 +                        onClicked: NightLight.toggle()
@@ -22816,7 +22843,7 @@ index 6cf1669..637cb99 100644
                          icon: "notifications_off"
                          checked: PersistentState.doNotDisturb
                          onClicked: PersistentState.doNotDisturb = !PersistentState.doNotDisturb
-@@ -148,6 +165,7 @@ StyledRect {
+@@ -148,6 +167,7 @@ StyledRect {
                  DelegateChoice {
                      roleValue: "vpn"
                      delegate: Toggle {
@@ -22824,7 +22851,7 @@ index 6cf1669..637cb99 100644
                          icon: "vpn_key"
                          checked: VPN.connected && VPN.status.state !== "needs-auth" && VPN.status.state !== "error"
                          enabled: !VPN.connecting && !VPN.disconnecting
-@@ -160,11 +178,39 @@ StyledRect {
+@@ -160,11 +180,39 @@ StyledRect {
          }
      }
  
@@ -22847,7 +22874,7 @@ index 6cf1669..637cb99 100644
 +
 +        Layout.fillWidth: true
 +        Layout.preferredWidth: 1 // All the same width
-+        spacing: 4
++        spacing: root.compact ? 3 : 4
 +
 +        IconButton {
 +            id: button
@@ -22864,7 +22891,7 @@ index 6cf1669..637cb99 100644
 +            Layout.fillWidth: true
 +            horizontalAlignment: Text.AlignHCenter
 +            text: toggle.name
-+            font: Tokens.font.body.small
++            font: root.compact ? Tokens.font.label.small : Tokens.font.body.small
 +            color: Colours.palette.m3onSurfaceVariant
 +            elide: Text.ElideRight
 +        }
