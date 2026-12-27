@@ -10,6 +10,7 @@ local dirs = os.getenv("XDG_CONFIG_DIRS") or ""
 if dirs == "" then dirs = "/etc/xdg" end
 if not (":" .. dirs .. ":"):find(":" .. mine .. ":", 1, true) then dirs = mine .. ":" .. dirs end
 hl.env("XDG_CONFIG_DIRS", dirs)
+hl.env("KITTY_CONFIG_DIRECTORY", os.getenv("HOME") .. "/.config/hypr/kitty") -- the same for a kitty that another program opens
 hl.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
 hl.env("QT_AUTO_SCREEN_SCALE_FACTOR", "1")
 hl.env("XCURSOR_THEME", vars.cursorTheme)

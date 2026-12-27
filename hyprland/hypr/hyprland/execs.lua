@@ -6,6 +6,12 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("/usr/libexec/pam_kwallet_init")
     hl.exec_cmd("/usr/libexec/kf6/polkit-kde-authentication-agent-1")
 
+    -- Programs that others open over D-Bus ("show in folder", file picker) get the colours of the wallpaper too (env.lua).
+    -- Taken back as soon as Hyprland is gone, KDE must never see it
+    if not os.getenv("CAELESTIA_TEST") then
+        hl.exec_cmd([[systemd-run --user --quiet --collect --setenv=XDG_CONFIG_DIRS sh -c 'systemctl --user set-environment "XDG_CONFIG_DIRS=$XDG_CONFIG_DIRS"; tail --pid=$(pgrep -n -u $(id -u) -x Hyprland) -f /dev/null; systemctl --user unset-environment XDG_CONFIG_DIRS']])
+    end
+
     -- Clipboard history
     local clip = "bash " .. os.getenv("HOME") .. "/.local/share/caelestia-app/etc/xdg/quickshell/caelestia/assets/clip.sh"
     hl.exec_cmd("wl-paste --type text --watch " .. clip .. " store")
