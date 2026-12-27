@@ -95,7 +95,7 @@ An icon only shows up while it matters. All of them are also below the tools but
 
 | | |
 |---|---|
-| **Discord** | how long you are in the call, mute and deafen. A tab of the sound menu. If you press the button there, also who is in it and who talks: Discord then asks you once, under the name StreamKit, its own overlay for streamers. The key for that stays in `~/.local/state/caelestia/discord-token` |
+| **Discord** | how long you are in the call, mute and deafen. A tab of the sound menu. |
 | **Spotify** | the Media tab takes the colours of the cover. Like button and queue in the Media tab, straight from your own Spotify. Press "Turn it on" there once, it uses [Spicetify](https://spicetify.app) |
 | **OBS** | record, go live, switch scenes. Turn on its remote control once in the menu |
 | **Soundboard** | a tab of the sound menu: your Soundux sounds, or files in `~/Music/Soundboard`, with a search box and your most used ones first. Only you hear them until you pick an app, like Discord |

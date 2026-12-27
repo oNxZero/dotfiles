@@ -570,210 +570,6 @@ index 0000000..e9b696a
 +
 +if __name__ == "__main__":
 +    main(sys.argv[1:])
-diff --git a/assets/call.py b/assets/call.py
-new file mode 100644
-index 0000000..601e5c4
---- /dev/null
-+++ b/assets/call.py
-@@ -0,0 +1,198 @@
-+"""Who is in your Discord call and who talks, asked from the Discord on this PC.
-+Discord only tells that to programs you allow. This uses the sign-in of its own overlay for streamers (StreamKit),
-+so the question that Discord shows once has that name. Nothing happens before you press the button."""
-+import json, os, socket, struct, threading, urllib.request
-+import link
-+
-+APP = "207646673902501888"  # StreamKit
-+TOKEN_URL = "https://streamkit.discord.com/overlay/token"
-+if os.environ.get("CAELESTIA_TEST"):  # Only for trying it out
-+    TOKEN_URL = "http://127.0.0.1:47811/token"
-+KEPT = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "caelestia", "discord-token")
-+VOICE = ("VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE", "SPEAKING_START", "SPEAKING_STOP")
-+
-+sock = None
-+state = {"state": "off", "channel": "", "people": []}  # off, ask, waiting, on, no
-+people, talking, channel = {}, set(), None
-+renewing = False
-+
-+
-+def tell(**new):
-+    state.update(new)
-+    state["people"] = [{**p, "talking": i in talking} for i, p in people.items()]
-+    link.say(**state)
-+
-+
-+def connect():
-+    run = os.environ.get("XDG_RUNTIME_DIR", "")
-+    for folder in (run, run + "/app/com.discordapp.Discord", run + "/app/com.discordapp.DiscordCanary", run + "/app/dev.vencord.Vesktop"):
-+        for n in range(4):
-+            s = socket.socket(socket.AF_UNIX)
-+            try:
-+                s.connect(f"{folder}/discord-ipc-{n}")
-+                return s
-+            except OSError:
-+                s.close()
-+
-+
-+def write(op, data):
-+    raw = json.dumps(data).encode()
-+    try:
-+        sock.sendall(struct.pack("<II", op, len(raw)) + raw)
-+    except OSError:
-+        pass  # The reader notices it too
-+
-+
-+def ask(cmd, args=None, evt=None):
-+    write(1, {"cmd": cmd, "args": args or {}, "nonce": evt or cmd, **({"evt": evt} if evt else {})})
-+
-+
-+def read(s):
-+    def exactly(n):
-+        got = b""
-+        while len(got) < n:
-+            part = s.recv(n - len(got))
-+            if not part:
-+                raise OSError
-+            got += part
-+        return got
-+
-+    try:
-+        while True:
-+            op, n = struct.unpack("<II", exactly(8))
-+            data = json.loads(exactly(n))
-+            if op == 3:
-+                write(4, data)
-+            elif op == 2:
-+                break
-+            else:
-+                link.inbox.put(("discord", data))
-+    except (OSError, ValueError):
-+        pass
-+    link.inbox.put(("gone", s))
-+
-+
-+def token():
-+    try:
-+        with open(KEPT) as f:
-+            return f.read().strip()
-+    except OSError:
-+        return ""
-+
-+
-+def keep(text):
-+    os.makedirs(os.path.dirname(KEPT), exist_ok=True)
-+    if os.path.exists(KEPT):
-+        os.unlink(KEPT)
-+    with os.fdopen(os.open(KEPT, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:  # Only you can read it
-+        f.write(text)
-+
-+
-+def exchange(code):
-+    try:
-+        req = urllib.request.Request(TOKEN_URL, json.dumps({"code": code}).encode(), {"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
-+        with urllib.request.urlopen(req, timeout=15) as r:
-+            link.inbox.put(("token", json.load(r)["access_token"]))
-+    except (OSError, ValueError, KeyError):
-+        link.inbox.put(("token", ""))
-+
-+
-+def authorize():
-+    ask("AUTHORIZE", {"client_id": APP, "scopes": ["rpc"], "prompt": "none"})
-+    tell(state="waiting")
-+
-+
-+def person(v):
-+    u, s = v["user"], v.get("voice_state") or {}
-+    return {"id": u["id"], "name": v.get("nick") or u.get("global_name") or u.get("username") or "?",
-+            "picture": f"https://cdn.discordapp.com/avatars/{u['id']}/{u['avatar']}.png?size=80" if u.get("avatar") else "",
-+            "muted": bool(s.get("mute") or s.get("self_mute") or s.get("suppress")), "deaf": bool(s.get("deaf") or s.get("self_deaf"))}
-+
-+
-+def join(data):
-+    global channel
-+    if channel and channel != (data or {}).get("id"):
-+        for e in VOICE:
-+            ask("UNSUBSCRIBE", {"channel_id": channel}, e)
-+    fresh = data and data["id"] != channel
-+    channel = data["id"] if data else None
-+    people.clear()
-+    talking.clear()
-+    for v in (data or {}).get("voice_states") or []:
-+        people[v["user"]["id"]] = person(v)
-+    if fresh:
-+        for e in VOICE:
-+            ask("SUBSCRIBE", {"channel_id": channel}, e)
-+    tell(state="on", channel=(data or {}).get("name") or "")
-+
-+
-+def heard(m):
-+    global renewing
-+    cmd, evt, data = m.get("cmd"), m.get("evt"), m.get("data") or {}
-+    if cmd == "DISPATCH":
-+        if evt == "READY":
-+            kept = token()
-+            if kept:
-+                ask("AUTHENTICATE", {"access_token": kept})
-+            else:
-+                tell(state="ask")
-+        elif evt == "VOICE_CHANNEL_SELECT":
-+            ask("GET_SELECTED_VOICE_CHANNEL")
-+        elif evt in ("VOICE_STATE_CREATE", "VOICE_STATE_UPDATE") and "user" in data:
-+            people[data["user"]["id"]] = person(data)
-+            tell()
-+        elif evt == "VOICE_STATE_DELETE" and "user" in data:
-+            people.pop(data["user"]["id"], None)
-+            tell()
-+        elif evt in ("SPEAKING_START", "SPEAKING_STOP"):
-+            (talking.add if evt == "SPEAKING_START" else talking.discard)(data.get("user_id"))
-+            tell()
-+    elif cmd == "AUTHORIZE":
-+        if data.get("code") and evt != "ERROR":
-+            threading.Thread(target=exchange, args=(data["code"],), daemon=True).start()
-+        else:
-+            tell(state="no")
-+    elif cmd == "AUTHENTICATE":
-+        if evt == "ERROR":  # It only lasts some days. You allowed it before, so Discord does not ask again
-+            if os.path.exists(KEPT):
-+                os.unlink(KEPT)
-+            if renewing:
-+                tell(state="no")
-+            else:
-+                renewing = True
-+                authorize()
-+        else:
-+            renewing = False
-+            ask("SUBSCRIBE", {}, "VOICE_CHANNEL_SELECT")
-+            ask("GET_SELECTED_VOICE_CHANNEL")
-+    elif cmd == "GET_SELECTED_VOICE_CHANNEL" and evt != "ERROR":
-+        join(m.get("data"))
-+
-+
-+link.listen()
-+tell()
-+while True:
-+    if not sock:
-+        sock = connect()
-+        if sock:
-+            threading.Thread(target=read, args=(sock,), daemon=True).start()
-+            write(0, {"v": 1, "client_id": APP})
-+    kind, what = link.wait(None if sock else 5)
-+    if kind == "discord":
-+        heard(what)
-+    elif kind == "gone" and what is sock:
-+        sock.close()
-+        sock, channel = None, None
-+        people.clear()
-+        talking.clear()
-+        tell(state="off", channel="")
-+        link.wait(3)
-+    elif kind == "token":
-+        if what:
-+            keep(what)
-+            ask("AUTHENTICATE", {"access_token": what})
-+        else:
-+            tell(state="no")
-+    elif kind == "command" and what.get("do") == "allow" and sock:
-+        renewing = True
-+        authorize()
 diff --git a/assets/clip.sh b/assets/clip.sh
 new file mode 100644
 index 0000000..480c2d4
@@ -9714,13 +9510,13 @@ index 30176e5..1c43c5e 100644
  }
 diff --git a/modules/bar/popouts/CallMenu.qml b/modules/bar/popouts/CallMenu.qml
 new file mode 100644
-index 0000000..27c8556
+index 0000000..600a945
 --- /dev/null
 +++ b/modules/bar/popouts/CallMenu.qml
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,120 @@
 +pragma ComponentBehavior: Bound
 +
-+// The Discord call you are in: who is there and talks, how long, mute and deafen. The switches are the ones from Discord's own tray menu.
++// The Discord call you are in: how long, mute and deafen. The switches are the ones from Discord's own tray menu.
 +import QtQuick
 +import QtQuick.Layouts
 +import Quickshell
@@ -9734,14 +9530,10 @@ index 0000000..27c8556
 +
 +    required property PopoutState popouts
 +    readonly property string settings: "audio"
-+    readonly property var call: Discord.call
 +    property int now
 +
 +    width: 460
 +    spacing: 12
-+
-+    Component.onCompleted: Discord.users++
-+    Component.onDestruction: Discord.users--
 +
 +    Timer {
 +        running: Discord.inCall
@@ -9780,10 +9572,7 @@ index 0000000..27c8556
 +                Layout.fillWidth: true
 +
 +                StyledText {
-+                    width: parent.width
-+                    text: root.call.channel || "In a call"
-+                    textFormat: Text.PlainText
-+                    elide: Text.ElideRight
++                    text: "In a call"
 +                    font: Tokens.font.body.medium
 +                }
 +
@@ -9823,132 +9612,6 @@ index 0000000..27c8556
 +            text: checked ? "Deafened" : "Deafen"
 +            icon: checked ? "headset_off" : "headphones"
 +        }
-+    }
-+
-+    GridLayout {
-+        Layout.fillWidth: true
-+        visible: root.call.state === "on" && root.call.people.length > 0
-+        columns: 2
-+        rowSpacing: 6
-+        columnSpacing: 6
-+
-+        Repeater {
-+            model: ScriptModel {
-+                values: root.call.people.slice(0, 16).map(p => p.id)
-+            }
-+
-+            StyledRect {
-+                id: person
-+
-+                required property string modelData
-+                readonly property var info: root.call.people.find(p => p.id === modelData) ?? null
-+                readonly property bool talking: info?.talking ?? false
-+
-+                Layout.fillWidth: true
-+                Layout.preferredWidth: 1
-+                Layout.maximumWidth: (root.width - 6) / 2
-+                implicitHeight: 56
-+                radius: Tokens.rounding.large
-+                color: Colours.palette.m3surfaceContainer
-+                raised: true
-+
-+                // Green around the one who talks, like in Discord
-+                Rectangle {
-+                    anchors.centerIn: face
-+                    width: 44
-+                    height: 44
-+                    radius: 22
-+                    color: "transparent"
-+                    border.width: 2
-+                    border.color: "#23a55a"
-+                    opacity: person.talking ? 1 : 0
-+
-+                    Behavior on opacity {
-+                        Anim {
-+                            type: Anim.FastEffects
-+                        }
-+                    }
-+                }
-+
-+                ClipRect {
-+                    id: face
-+
-+                    x: 10
-+                    anchors.verticalCenter: parent.verticalCenter
-+                    width: 36
-+                    height: 36
-+                    radius: 18
-+                    color: Colours.palette.m3secondaryContainer
-+
-+                    StyledText {
-+                        anchors.centerIn: parent
-+                        text: (person.info?.name ?? "").slice(0, 1).toUpperCase()
-+                        color: Colours.palette.m3onSecondaryContainer
-+                    }
-+
-+                    Image {
-+                        anchors.fill: parent
-+                        source: person.info?.picture ?? ""
-+                        sourceSize.width: 80
-+                        asynchronous: true
-+                    }
-+                }
-+
-+                StyledText {
-+                    anchors.left: face.right
-+                    anchors.right: quiet.left
-+                    anchors.margins: 10
-+                    anchors.verticalCenter: parent.verticalCenter
-+                    text: person.info?.name ?? ""
-+                    textFormat: Text.PlainText
-+                    elide: Text.ElideRight
-+                }
-+
-+                MaterialIcon {
-+                    id: quiet
-+
-+                    anchors.right: parent.right
-+                    anchors.rightMargin: 12
-+                    anchors.verticalCenter: parent.verticalCenter
-+                    text: person.info?.deaf ? "headset_off" : person.info?.muted ? "mic_off" : ""
-+                    fill: 1
-+                    color: Colours.palette.m3error
-+                    fontStyle: Tokens.font.icon.small
-+                }
-+            }
-+        }
-+    }
-+
-+    StyledText {
-+        Layout.leftMargin: 6
-+        visible: root.call.state === "on" && root.call.people.length > 16
-+        text: `and ${root.call.people.length - 16} more`
-+        font: Tokens.font.body.small
-+        color: Colours.palette.m3outline
-+    }
-+
-+    IconTextButton {
-+        Layout.fillWidth: true
-+        visible: Discord.inCall && ["ask", "no", "waiting"].includes(root.call.state)
-+        enabled: root.call.state !== "waiting"
-+        text: root.call.state === "waiting" ? "Look at Discord, it asks you there" : "Show who is here and who talks"
-+        icon: "groups"
-+        inactiveColour: Colours.palette.m3surfaceContainerHigh
-+        inactiveOnColour: Colours.palette.m3onSurface
-+        onClicked: {
-+            root.popouts.pinned = true;
-+            Discord.allow();
-+        }
-+    }
-+
-+    StyledText {
-+        Layout.fillWidth: true
-+        Layout.leftMargin: 6
-+        visible: Discord.inCall && ["ask", "no"].includes(root.call.state)
-+        text: root.call.state === "no" ? "Discord said no. Press it again to try once more." : "Discord asks you once if that is okay. It calls it StreamKit, that is its overlay for streamers."
-+        wrapMode: Text.Wrap
-+        font: Tokens.font.body.small
-+        color: root.call.state === "no" ? Colours.palette.m3error : Colours.palette.m3outline
 +    }
 +
 +    TrayActions {
@@ -28464,16 +28127,15 @@ index 0000000..8d5ce73
 +}
 diff --git a/services/Discord.qml b/services/Discord.qml
 new file mode 100644
-index 0000000..56cba77
+index 0000000..6c888b3
 --- /dev/null
 +++ b/services/Discord.qml
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,19 @@
 +// Your Discord call, seen from Discord using the microphone
 +pragma Singleton
 +
 +import QtQuick
 +import Quickshell
-+import qs.components.misc
 +import qs.services
 +import Quickshell.Services.Pipewire
 +
@@ -28485,26 +28147,6 @@ index 0000000..56cba77
 +        return p["media.class"] === "Stream/Input/Audio" && (/discord/i.test(`${p["application.process.binary"]} ${p["application.name"]}`) || /WEBRTC/.test(p["application.name"] ?? ""));
 +    })
 +    property real since
-+    property int users // Menus that show who is there
-+    property var call: ({
-+            state: "off",
-+            channel: "",
-+            people: []
-+        })
-+
-+    function allow(): void {
-+        helper.send({
-+            do: "allow"
-+        });
-+    }
-+
-+    Helper {
-+        id: helper
-+
-+        script: "call.py"
-+        wanted: root.users > 0 && root.inCall
-+        onHeard: news => root.call = news
-+    }
 +
 +    onInCallChanged: since = Date.now()
 +}
