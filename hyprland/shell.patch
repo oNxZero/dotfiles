@@ -2447,19 +2447,34 @@ index 0000000..9c21cde
 +normal()
 diff --git a/assets/shot.sh b/assets/shot.sh
 new file mode 100644
-index 0000000..ba38ca2
+index 0000000..94c6102
 --- /dev/null
 +++ b/assets/shot.sh
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,44 @@
 +#!/bin/bash
-+# What happens with a screenshot: copy, save, edit or text. The picture in /tmp goes away afterwards
++# What happens with a screenshot: copy, save, edit or text. The picture in /tmp goes away afterwards.
++# Copied ones stay in the screenshots menu until you log out, the newest twelve
 +pic="$2"
++told() { # So the menu and its icon in the bar know
++    mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/caelestia"
++    date +%s >"${XDG_STATE_HOME:-$HOME/.local/state}/caelestia/last-shot.txt"
++}
 +case "$1" in
 +copy)
 +    wl-copy --type image/png <"$pic"
-+    notify-send -a Screenshot -i "$pic" "Screenshot copied" "Paste it with Ctrl+V"
-+    sleep 60 # The popup still shows it
-+    rm -f "$pic"
++    dir="$XDG_RUNTIME_DIR/caelestia-shots"
++    to="$dir/$(date '+%Y-%m-%d %H-%M-%S').png"
++    if mkdir -p -m 700 "$dir" && cp "$pic" "$to"; then
++        rm -f "$pic"
++        find "$dir" -name '*.png' -printf '%T@ %p\n' | sort -rn | tail -n +13 | cut -d' ' -f2- | tr '\n' '\0' | xargs -0r rm -f
++        told
++        [ "$(notify-send -a Screenshot -i "$to" -A default="Show it" "Screenshot copied" "Paste it with Ctrl+V")" = default ] && hyprctl dispatch 'hl.dsp.global("caelestia:shots")'
++    else # No room left there
++        rm -f "$to"
++        notify-send -a Screenshot -i "$pic" "Screenshot copied" "Paste it with Ctrl+V"
++        sleep 60 # The popup still shows it
++        rm -f "$pic"
++    fi
 +    ;;
 +save)
 +    dir="$(xdg-user-dir PICTURES)/Screenshots"
@@ -2471,6 +2486,7 @@ index 0000000..ba38ca2
 +    fi
 +    rm -f "$pic"
 +    wl-copy --type image/png <"$to"
++    told
 +    [ "$(notify-send -a Screenshot -i "$to" -A default="Show it" "Screenshot saved" "In Pictures/Screenshots, and copied too")" = default ] && xdg-open "$dir"
 +    ;;
 +edit)
@@ -2479,6 +2495,80 @@ index 0000000..ba38ca2
 +    ;;
 +text) exec bash "${0%/*}/ocr.sh" "$pic" ;;
 +esac
+diff --git a/assets/shots.py b/assets/shots.py
+new file mode 100644
+index 0000000..5b01d02
+--- /dev/null
++++ b/assets/shots.py
+@@ -0,0 +1,68 @@
++"""Your newest screenshots: the saved ones, and the ones you only copied, which are gone after you log out.
++  shots.py list            as JSON
++  shots.py keep PATH       saves a copied one
++  shots.py delete PATH     a saved one goes to the trash, a copied one is gone"""
++import json, os, re, shutil, struct, subprocess, sys
++
++COPIED = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent", "caelestia-shots")
++KINDS = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
++
++
++def saved():
++    if os.environ.get("CAELESTIA_TEST_SHOTS"):  # Only for trying it out
++        return os.environ["CAELESTIA_TEST_SHOTS"]
++    try:
++        pictures = subprocess.run(["xdg-user-dir", "PICTURES"], capture_output=True, text=True, timeout=5).stdout.strip()
++    except (OSError, subprocess.SubprocessError):
++        pictures = ""
++    return os.path.join(pictures or os.path.expanduser("~/Pictures"), "Screenshots")
++
++
++def size(path):
++    try:
++        with open(path, "rb") as f:
++            head = f.read(24)
++        if head[:8] == b"\x89PNG\r\n\x1a\n":
++            return "%d × %d" % struct.unpack(">II", head[16:24])
++    except (OSError, struct.error):
++        pass
++    return ""
++
++
++def newest(count):
++    found = []
++    for folder, copied in ((saved(), False), (COPIED, True)):
++        try:
++            for e in os.scandir(folder):
++                end = os.path.splitext(e.name)[1].lower()
++                if end in KINDS and not e.name.startswith(".") and e.is_file() and e.stat().st_size:
++                    found.append((e.stat().st_mtime, e.path, copied, KINDS[end]))
++        except OSError:
++            continue
++    return [{"path": p, "name": os.path.basename(p), "at": at, "copied": c, "type": t, "size": size(p)} for at, p, c, t in sorted(found, reverse=True)[:count]]
++
++
++def ours(path):
++    if os.path.realpath(os.path.dirname(path)) not in (os.path.realpath(saved()), os.path.realpath(COPIED)):
++        sys.exit("That is not a screenshot")
++    return os.path.realpath(os.path.dirname(path)) == os.path.realpath(COPIED)
++
++
++what = sys.argv[1:]
++if what == ["list"]:
++    print(json.dumps({"folder": saved(), "shots": newest(13)}))
++elif len(what) == 2 and what[0] == "keep":
++    if ours(what[1]):
++        os.makedirs(saved(), exist_ok=True)
++        to = os.path.join(saved(), os.path.basename(what[1]))
++        if os.path.exists(to):
++            sys.exit("It is saved already")
++        shutil.copy2(what[1], to)
++        os.remove(what[1])
++elif len(what) == 2 and what[0] == "delete":
++    if ours(what[1]):
++        os.remove(what[1])
++    else:
++        sys.exit(subprocess.run(["gio", "trash", "--", what[1]]).returncode)
++else:
++    sys.exit(__doc__)
 diff --git a/assets/sounds.py b/assets/sounds.py
 new file mode 100644
 index 0000000..7a871c2
@@ -3310,36 +3400,163 @@ index 0000000..76b0de8
 +    print(json.dumps({"agents": agents, "codexLimit": limit, "claudeLimit": climit, "recording": rec, "games": library}), flush=True)
 +    tick += 1
 +    time.sleep(2)
+diff --git a/assets/store.py b/assets/store.py
+new file mode 100644
+index 0000000..65950f5
+--- /dev/null
++++ b/assets/store.py
+@@ -0,0 +1,98 @@
++"""Finds apps on Flathub that you do not have yet, for the start menu. Reads the list Flatpak already keeps on this PC, nothing is sent anywhere.
++  store.py search WORDS"""
++import json, os, re, subprocess, sys
++import xml.etree.ElementTree as ET
++
++HOME = os.path.expanduser("~")
++ROOTS = [("system", "/var/lib/flatpak"), ("user", (os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share") + "/flatpak")]
++CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or HOME + "/.cache", "caelestia", "flathub.json")
++LANG = "{http://www.w3.org/XML/1998/namespace}lang"
++
++
++def lists():
++    """Where Flatpak keeps the list. The folder gets a new name with every update of it."""
++    for where, root in ROOTS:
++        at = os.path.realpath(f"{root}/appstream/flathub/{os.uname().machine}/active")
++        if os.path.isfile(at + "/appstream.xml"):
++            return where, at
++    return None, None
++
++
++def build(where, at):
++    apps, depth = [], 0
++    for event, e in ET.iterparse(at + "/appstream.xml", events=("start", "end")):
++        if event == "start":
++            depth += 1
++            continue
++        depth -= 1
++        if depth != 1:
++            continue
++        if e.tag == "component" and e.get("type") in ("desktop-application", "desktop"):
++            plain = lambda tag: next((x.text or "" for x in e.findall(tag) if not x.get(LANG)), "").strip()
++            bundle = next((b.text or "" for b in e.findall("bundle") if b.get("type") == "flatpak"), "")
++            app = bundle.split("/")[1] if bundle.count("/") == 3 else re.sub(r"\.desktop$", "", plain("id"))
++            if app and plain("name"):
++                apps.append([app, plain("name"), plain("summary"), " ".join((k.text or "") for k in e.findall("keywords/keyword") if not k.get(LANG)).lower(),
++                             any(v.get("key") == "flathub::verification::verified" and v.text == "true" for v in e.iter("value"))])
++        e.clear()
++    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
++    with open(f"{CACHE}.{os.getpid()}", "w") as f:
++        json.dump({"at": at, "where": where, "apps": apps}, f)
++    os.replace(f"{CACHE}.{os.getpid()}", CACHE)
++    return apps
++
++
++def load():
++    where, at = lists()
++    if not at:
++        return None, None, []
++    try:
++        with open(CACHE) as f:
++            old = json.load(f)
++        if old["at"] != at:  # Good enough for now, the new one is ready the next time
++            subprocess.Popen(["nice", "-n19", sys.executable, "-B", __file__, "build"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
++        return where, at, old["apps"]
++    except (OSError, ValueError, KeyError):
++        return where, at, build(where, at)
++
++
++def rank(q, app, name, summary, words):
++    n = name.lower()
++    if n == q:
++        return 0
++    if n.startswith(q):
++        return 1
++    if any(w.startswith(q) for w in re.split(r"[\s\-_:]+", n)):
++        return 2
++    if app.lower().split(".")[-1].startswith(q):
++        return 3
++    if len(q) > 3 and (f" {q}" in f" {words}" or re.search(r"\b" + re.escape(q), summary.lower())):
++        return 5
++    return 9
++
++
++def search(q):
++    where, at, apps = load()
++    hits = []
++    for app, name, summary, words, checked in apps:
++        r = rank(q, app, name, summary, words)
++        if r < 9:
++            hits.append((r, not checked, len(name), name, app, summary, checked))
++    out = []
++    for _, _, _, name, app, summary, checked in sorted(hits):
++        if any(os.path.exists(f"{root}/app/{app}") for _, root in ROOTS):
++            continue
++        icon = next((p for p in (f"{at}/icons/{s}/{app}.png" for s in ("128x128", "64x64")) if os.path.exists(p)), "")
++        out.append({"id": app, "name": name, "summary": summary, "icon": icon, "checked": checked, "where": where})
++        if len(out) == 4:
++            break
++    return out
++
++
++if len(sys.argv) == 3 and sys.argv[1] == "search":
++    print(json.dumps({"q": sys.argv[2], "apps": search(sys.argv[2].strip().lower())}))
++elif sys.argv[1:] == ["build"]:
++    if lists()[1]:
++        build(*lists())
++else:
++    sys.exit(__doc__)
 diff --git a/assets/streams.py b/assets/streams.py
 new file mode 100644
-index 0000000..8e83b0d
+index 0000000..c883b8d
 --- /dev/null
 +++ b/assets/streams.py
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,48 @@
 +#!/usr/bin/env python3
-+"""What the sound sliders do not show: for every playing app the second, hidden volume and the device it goes to."""
++"""What the sound menus cannot see: for every playing app the second, hidden volume and the device it goes to, for every
++recording app the device it hears, and for a microphone made by a program the real one behind it."""
 +import json
 +import subprocess
 +
-+nodes, links = {}, {}
++nodes, links, back = {}, {}, {}
 +for o in json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True, check=True).stdout):
 +    info = o.get("info") or {}
 +    if o.get("type") == "PipeWire:Interface:Node":
 +        nodes[o["id"]] = info
 +    elif o.get("type") == "PipeWire:Interface:Link":
 +        links.setdefault(info.get("output-node-id"), []).append(info.get("input-node-id"))
++        back.setdefault(info.get("input-node-id"), []).append(info.get("output-node-id"))
 +
 +
 +def kind(i):
-+    return ((nodes.get(i) or {}).get("props") or {}).get("media.class")
++    return ((nodes.get(i) or {}).get("props") or {}).get("media.class") or ""
++
++
++def source(i):
++    return kind(i).startswith("Audio/Source")
++
++
++def behind(start):
++    """Goes back from node to node until something is a microphone itself."""
++    seen, todo = {start}, list(back.get(start, []))
++    while todo:
++        i = todo.pop(0)
++        if i in seen:
++            continue
++        seen.add(i)
++        if source(i):
++            return i
++        todo += back.get(i, [])
++    return 0
 +
 +
 +res = {}
 +for i, info in nodes.items():
-+    if kind(i) != "Stream/Output/Audio":
-+        continue
-+    volumes = [p["volume"] for p in (info.get("params") or {}).get("Props") or [] if "volume" in p]
-+    res[i] = {"hidden": volumes[0] if volumes else 1, "device": next((n for n in links.get(i, []) if kind(n) == "Audio/Sink"), 0)}
++    if kind(i) == "Stream/Output/Audio":
++        volumes = [p["volume"] for p in (info.get("params") or {}).get("Props") or [] if "volume" in p]
++        res[i] = {"hidden": volumes[0] if volumes else 1, "device": next((n for n in links.get(i, []) if kind(n) == "Audio/Sink"), 0)}
++    elif kind(i) == "Stream/Input/Audio":
++        res[i] = {"from": next((n for n in back.get(i, []) if source(n)), 0)}
++    elif source(i) and back.get(i):
++        res[i] = {"behind": behind(i)}
 +print(json.dumps(res))
 diff --git a/assets/theme.py b/assets/theme.py
 new file mode 100644
@@ -6535,7 +6752,7 @@ index e7773b7..e3ea4a6 100644
      }
  }
 diff --git a/modules/background/Background.qml b/modules/background/Background.qml
-index 76a740f..fd0540a 100644
+index 76a740f..8a78c21 100644
 --- a/modules/background/Background.qml
 +++ b/modules/background/Background.qml
 @@ -1,6 +1,7 @@
@@ -6546,7 +6763,7 @@ index 76a740f..fd0540a 100644
  import Quickshell
  import Quickshell.Wayland
  import Caelestia.Config
-@@ -34,6 +35,34 @@ Variants {
+@@ -34,6 +35,41 @@ Variants {
              component: win
          }
  
@@ -6558,8 +6775,15 @@ index 76a740f..fd0540a 100644
 +            property bool dragging
 +
 +            anchors.fill: parent
++            acceptedButtons: Qt.LeftButton | Qt.RightButton
 +
 +            onPressed: event => {
++                if (event.button === Qt.RightButton) {
++                    dragging = false;
++                    event.accepted = false; // Only the click counts, nothing is drawn
++                    Extra.desktopClicked(win.screen, event.x, event.y);
++                    return;
++                }
 +                grip = Qt.point(event.x, event.y);
 +                dragging = false;
 +            }
@@ -6581,7 +6805,7 @@ index 76a740f..fd0540a 100644
          Item {
              id: behindClock
  
-@@ -42,7 +71,30 @@ Variants {
+@@ -42,7 +78,30 @@ Variants {
              Loader {
                  id: wallpaper
  
@@ -6612,7 +6836,7 @@ index 76a740f..fd0540a 100644
  
                  anchors.fill: parent
                  active: Config.background.wallpaperEnabled
-@@ -163,5 +215,24 @@ Variants {
+@@ -163,5 +222,24 @@ Variants {
                  absY: clockLoader.y
              }
          }
@@ -6698,11 +6922,301 @@ index e729427..f33dd35 100644
                      color: root.safeSecondary
                  }
              }
+diff --git a/modules/background/DesktopMenu.qml b/modules/background/DesktopMenu.qml
+new file mode 100644
+index 0000000..2f4aa4b
+--- /dev/null
++++ b/modules/background/DesktopMenu.qml
+@@ -0,0 +1,284 @@
++pragma ComponentBehavior: Bound
++
++// The menu of a right click on the empty desktop. A window of its own above everything, so no other window covers it.
++import QtQuick
++import QtQuick.Effects
++import Quickshell
++import Quickshell.Wayland
++import Caelestia.Config
++import qs.components
++import qs.components.containers
++import qs.modules.bar.popouts
++import qs.modules.dock
++import qs.services
++
++Loader {
++    id: root
++
++    property var at: null // { screen, x, y }
++    property bool open
++    property var pending: null // What was clicked. Waits until the menu is gone, so it is not in the screenshot and takes no focus away
++
++    active: at !== null
++
++    Connections {
++        function onDesktopClicked(screen: var, x: real, y: real): void {
++            root.at = {
++                screen: screen,
++                x: x,
++                y: y
++            };
++            root.pending = null;
++            root.open = true;
++        }
++
++        target: Extra
++    }
++
++    // Gone once it has faded out
++    Timer {
++        running: !root.open && root.at !== null
++        interval: 150
++        onTriggered: {
++            root.at = null;
++            if (root.pending)
++                after.restart();
++        }
++    }
++
++    Timer {
++        id: after
++
++        interval: 50
++        onTriggered: {
++            const what = root.pending;
++            root.pending = null;
++            what?.();
++        }
++    }
++
++    sourceComponent: StyledWindow {
++        id: win
++
++        function act(what: var): void {
++            root.pending = what;
++            root.open = false;
++        }
++
++        screen: root.at.screen
++        name: "desktop-menu"
++        WlrLayershell.layer: WlrLayer.Overlay
++        WlrLayershell.exclusionMode: ExclusionMode.Ignore
++        WlrLayershell.keyboardFocus: root.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
++
++        anchors.top: true
++        anchors.bottom: true
++        anchors.left: true
++        anchors.right: true
++
++        MouseArea {
++            anchors.fill: parent
++            acceptedButtons: Qt.AllButtons
++            focus: true
++            onPressed: root.open = false
++            onWheel: root.open = false
++            Keys.onEscapePressed: root.open = false
++        }
++
++        RectangularShadow {
++            anchors.fill: menu
++            radius: menu.radius
++            opacity: menu.opacity
++            scale: menu.scale
++            color: Qt.alpha(Colours.palette.m3shadow, 0.55)
++            blur: 28
++            offset.y: 6
++        }
++
++        StyledRect {
++            id: menu
++
++            readonly property bool toLeft: root.at.x + width + 12 > win.width
++            readonly property bool upwards: root.at.y + height + 12 > win.height
++
++            x: toLeft ? Math.max(12, root.at.x - width) : root.at.x
++            y: upwards ? Math.max(12, root.at.y - height) : root.at.y
++            width: 356
++            height: col.implicitHeight + 24
++            radius: Tokens.rounding.extraLarge
++            color: Colours.palette.m3surface
++            border.width: 1
++            border.color: Qt.alpha(Colours.palette.m3onSurface, 0.1)
++            transformOrigin: upwards ? (toLeft ? Item.BottomRight : Item.BottomLeft) : (toLeft ? Item.TopRight : Item.TopLeft)
++            opacity: 0
++            scale: 0.92
++
++            states: State {
++                when: root.open && menu.visible
++
++                PropertyChanges {
++                    menu.opacity: 1
++                    menu.scale: 1
++                }
++            }
++
++            transitions: Transition {
++                Anim {
++                    properties: "opacity,scale"
++                    type: Anim.FastEffects
++                }
++            }
++
++            MouseArea {
++                anchors.fill: parent // Clicks between the entries do nothing
++                acceptedButtons: Qt.AllButtons
++            }
++
++            Column {
++                id: col
++
++                x: 12
++                y: 12
++                width: parent.width - 24
++
++                Row {
++                    width: parent.width
++                    bottomPadding: 8
++
++                    Quick {
++                        icon: "screenshot_region"
++                        text: "Screenshot"
++                        onClicked: win.act(() => Extra.openTool("screenshot"))
++                    }
++
++                    Quick {
++                        icon: ScreenRec.running ? "stop_circle" : "videocam"
++                        text: ScreenRec.running ? "Stop" : "Record"
++                        on: ScreenRec.running
++                        onClicked: win.act(() => ScreenRec.running ? ScreenRec.stop() : Extra.openTool("record"))
++                    }
++
++                    Quick {
++                        icon: "document_scanner"
++                        text: "Copy text"
++                        onClicked: win.act(() => Extra.openTool("text"))
++                    }
++
++                    Quick {
++                        icon: "colorize"
++                        text: "Colour"
++                        onClicked: win.act(() => Extra.openTool("colour"))
++                    }
++                }
++
++                Line {}
++
++                MenuRow {
++                    text: "Wallpapers and themes"
++                    icon: "wallpaper"
++                    onClicked: win.act(() => Extra.openTool("wallpapers"))
++                }
++
++                MenuRow {
++                    text: "Displays"
++                    icon: "desktop_windows"
++                    onClicked: win.act(() => Extra.openTool("displays"))
++                }
++
++                MenuRow {
++                    text: "All desktops"
++                    icon: "grid_view"
++                    onClicked: win.act(() => Extra.openTool("desktops"))
++                }
++
++                Line {}
++
++                MenuRow {
++                    text: "Open terminal"
++                    icon: "terminal"
++                    onClicked: win.act(() => Extra.terminal())
++                }
++
++                MenuRow {
++                    text: "Open files"
++                    icon: "folder_open"
++                    onClicked: win.act(() => Extra.run("dolphin", Quickshell.env("HOME")))
++                }
++
++                MenuRow {
++                    text: "Your screenshots"
++                    icon: "photo_library"
++                    onClicked: win.act(() => Extra.openTool("shots"))
++                }
++
++                Line {}
++
++                MenuRow {
++                    text: "PC usage"
++                    icon: "speed"
++                    onClicked: win.act(() => Extra.openTool("usage"))
++                }
++
++                MenuRow {
++                    text: "Settings"
++                    icon: "settings"
++                    onClicked: {
++                        const screen = root.at.screen;
++                        win.act(() => Extra.settingsRequested("appearance", screen));
++                    }
++                }
++            }
++        }
++    }
++
++    component Line: Item {
++        width: parent?.width ?? 0
++        height: 13
++
++        Rectangle {
++            anchors.verticalCenter: parent.verticalCenter
++            x: 8
++            width: parent.width - 16
++            height: 1
++            color: Colours.palette.m3outlineVariant
++            opacity: 0.6
++        }
++    }
++
++    component Quick: Item {
++        id: quick
++
++        property alias icon: badge.icon
++        property alias text: label.text
++        property alias on: badge.on
++
++        signal clicked
++
++        width: (parent?.width ?? 0) / 4
++        height: 76
++
++        StateLayer {
++            radius: Tokens.rounding.large
++            onClicked: quick.clicked()
++        }
++
++        Column {
++            anchors.centerIn: parent
++            spacing: 6
++
++            IconBadge {
++                id: badge
++
++                anchors.horizontalCenter: parent.horizontalCenter
++                size: 40
++            }
++
++            StyledText {
++                id: label
++
++                anchors.horizontalCenter: parent.horizontalCenter
++                font: Tokens.font.label.medium
++            }
++        }
++    }
++}
 diff --git a/modules/bar/Bar.qml b/modules/bar/Bar.qml
-index 060b4e4..1b4ada2 100644
+index 060b4e4..584035b 100644
 --- a/modules/bar/Bar.qml
 +++ b/modules/bar/Bar.qml
-@@ -1,204 +1,401 @@
+@@ -1,204 +1,403 @@
  pragma ComponentBehavior: Bound
  
 +// Workspaces on the left, clock in the middle, tray and status icons on the right.
@@ -6753,7 +7267,7 @@ index 060b4e4..1b4ada2 100644
 +            enabled: true
 +        })
 +    // Apps, each only there while it matters
-+    readonly property var appIcons: ["call", "obs", "clips", "phone", "downloads", "github"].map(id => ({
++    readonly property var appIcons: ["call", "obs", "clips", "shots", "phone", "downloads", "github"].map(id => ({
 +                id: id,
 +                enabled: true
 +            }))
@@ -7165,7 +7679,7 @@ index 060b4e4..1b4ada2 100644
 -        required property int index
 -        default property Item item
 -        readonly property string entryId: modelData.id
-+        readonly property string name: modelData.id === "microphone" ? "audio" : modelData.id.toLowerCase() // Mic opens audio popout
++        readonly property string name: modelData.id === "microphone" ? "mic" : modelData.id.toLowerCase()
  
 -        Layout.topMargin: index === 0 ? root.vPadding : 0
 -        Layout.bottomMargin: index === repeater.count - 1 ? root.vPadding : 0
@@ -7192,6 +7706,8 @@ index 060b4e4..1b4ada2 100644
 +                return !Obs.shown ? "" : Obs.status.live > 0 ? "sensors" : Obs.status.recording > 0 ? "radio_button_checked" : "videocam";
 +            case "clips":
 +                return Clips.fresh || root.popouts.hasCurrent && root.popouts.currentName === "clips" ? "movie" : "";
++            case "shots":
++                return Shots.fresh || root.popouts.hasCurrent && root.popouts.currentName === "shots" ? "photo_library" : "";
 +            case "phone":
 +                return Phone.phone ? "smartphone" : "";
 +            case "downloads":
@@ -7209,7 +7725,7 @@ index 060b4e4..1b4ada2 100644
 +            case "audio":
 +                return Icons.getVolumeIcon(Audio.volume, Audio.muted);
 +            case "microphone":
-+                return Audio.sourceMuted ? "mic_off" : ""; // Only shown while muted, the sound menu has the mic too
++                return Audio.sourceMuted ? "mic_off" : ""; // Only shown while muted, the tools have its menu too
 +            case "network":
 +                return Nmcli.activeEthernet ? "network_wifi" : Nmcli.active ? Icons.getNetworkIcon(Nmcli.active.strength ?? 0) : "wifi_off";
 +            case "bluetooth":
@@ -7448,11 +7964,87 @@ index 0000000..b96cce4
 +        }
 +    }
 +}
+diff --git a/modules/bar/popouts/ActionCard.qml b/modules/bar/popouts/ActionCard.qml
+new file mode 100644
+index 0000000..cf4fb20
+--- /dev/null
++++ b/modules/bar/popouts/ActionCard.qml
+@@ -0,0 +1,70 @@
++// A button with a picture and a word about what it does, for the main things in a menu.
++import QtQuick
++import QtQuick.Layouts
++import Caelestia.Config
++import qs.components
++import qs.services
++
++StyledRect {
++    id: root
++
++    property string icon
++    property string text
++    property string line // A second, smaller line
++    property bool on
++    property bool hot // Something is running that you should not forget
++    property bool disabled
++
++    signal clicked
++
++    Layout.fillWidth: true
++    Layout.preferredWidth: 1
++    implicitHeight: 58
++    radius: Tokens.rounding.large
++    color: hot ? Colours.palette.m3errorContainer : on ? Colours.palette.m3surfaceContainerHighest : Colours.palette.m3surfaceContainer
++    raised: true
++    opacity: disabled ? 0.5 : 1
++
++    StateLayer {
++        radius: root.radius
++        disabled: root.disabled
++        onClicked: root.clicked()
++    }
++
++    RowLayout {
++        anchors.fill: parent
++        anchors.leftMargin: 10
++        anchors.rightMargin: 12
++        spacing: 12
++
++        IconBadge {
++            icon: root.icon
++            on: root.on
++            color: root.hot ? Colours.palette.m3error : root.on ? Colours.palette.m3primary : Colours.palette.m3secondaryContainer
++            symbol.color: root.hot ? Colours.palette.m3onError : root.on ? Colours.palette.m3onPrimary : Colours.palette.m3primary
++        }
++
++        ColumnLayout {
++            Layout.fillWidth: true
++            spacing: 0
++
++            StyledText {
++                Layout.fillWidth: true
++                text: root.text
++                textFormat: Text.PlainText
++                elide: Text.ElideRight
++                color: root.hot ? Colours.palette.m3onErrorContainer : Colours.palette.m3onSurface
++            }
++
++            StyledText {
++                Layout.fillWidth: true
++                visible: text !== ""
++                text: root.line
++                textFormat: Text.PlainText
++                elide: Text.ElideRight
++                font: Tokens.font.body.small
++                color: root.hot ? Colours.palette.m3onErrorContainer : Colours.palette.m3onSurfaceVariant
++            }
++        }
++    }
++}
 diff --git a/modules/bar/popouts/AudioPopout.qml b/modules/bar/popouts/AudioPopout.qml
-index d9a0728..006f845 100644
+index d9a0728..23fdce3 100644
 --- a/modules/bar/popouts/AudioPopout.qml
 +++ b/modules/bar/popouts/AudioPopout.qml
-@@ -1,117 +1,585 @@
+@@ -1,117 +1,496 @@
  pragma ComponentBehavior: Bound
  
 +// How loud everything is and where it plays. Hover the icon, or Super+M to use it with the keyboard.
@@ -7528,7 +8120,11 @@ index d9a0728..006f845 100644
 +            Quickshell.execDetached(["pw-metadata", "-n", "default", `${n.id}`, "target.object", device.properties["object.serial"], "Spa:Id"]);
 +        soon.restart();
 +    }
-+
+ 
+-        anchors.left: parent.left
+-        anchors.right: parent.right
+-        anchors.verticalCenter: parent.verticalCenter
+-        spacing: Tokens.spacing.medium
 +    function unhide(nodes: var): void {
 +        for (const n of nodes)
 +            Quickshell.execDetached(["pw-cli", "s", `${n.id}`, "Props", "{ volume: 1.0 }"]);
@@ -7538,23 +8134,19 @@ index d9a0728..006f845 100644
 +    function grab(): void {
 +        root.forceActiveFocus();
 +    }
- 
--        anchors.left: parent.left
--        anchors.right: parent.right
--        anchors.verticalCenter: parent.verticalCenter
--        spacing: Tokens.spacing.medium
++
 +    width: 460
 +    spacing: 6
 +    focus: true
- 
--        StyledText {
--            text: Tr.trCtx("Output device", "audio output device")
--            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
++
 +    Component.onCompleted: {
 +        if (popouts.pinned)
 +            Qt.callLater(root.grab); // After the menu itself took the focus
 +    }
-+
+ 
+-        StyledText {
+-            text: Tr.trCtx("Output device", "audio output device")
+-            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
 +    Connections {
 +        function onPinnedChanged(): void {
 +            if (root.popouts.pinned)
@@ -7605,7 +8197,11 @@ index d9a0728..006f845 100644
 +
 +    Timer {
 +        id: soon
-+
+ 
+-        StyledText {
+-            Layout.topMargin: Tokens.spacing.medium
+-            text: Tr.trCtx("Input device", "audio input device")
+-            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
 +        interval: 300
 +        onTriggered: look.running = true
 +    }
@@ -7657,16 +8253,26 @@ index d9a0728..006f845 100644
 +    Repeater {
 +        model: ScriptModel {
 +            values: [...root.names]
-+        }
-+
+         }
+ 
+-        Repeater {
+-            model: Audio.sources
 +        Line {
 +            id: appLine
-+
+ 
+-            StyledRadioButton {
+-                required property PwNode modelData
 +            required property string modelData
 +            required property int index
 +            readonly property var nodes: Audio.apps[modelData] ?? []
 +            readonly property var quiet: nodes.filter(n => (root.details[n.id]?.hidden ?? 1) < 0.05)
-+
+ 
+-                Layout.fillWidth: true
+-                ButtonGroup.group: sources
+-                checked: Audio.source?.id === modelData.id
+-                onClicked: Audio.setAudioSource(modelData)
+-                text: modelData.description
+-            }
 +            pos: index + 2
 +            image: Audio.appIcon(modelData, nodes[0] ?? null)
 +            title: modelData
@@ -7693,16 +8299,23 @@ index d9a0728..006f845 100644
 +            icon: checked ? "mic_off" : "mic"
 +            activeColour: Colours.palette.m3error
 +            activeOnColour: Colours.palette.m3onError
-+        }
-+
+         }
+ 
+-        StyledText {
+-            Layout.topMargin: Tokens.spacing.medium
+-            text: Audio.muted ? Tr.tr("Volume (muted)") : Tr.tr("Volume (%1%)").arg(Math.round(Audio.volume * 100))
+-            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
 +        TraySwitch {
 +            entry: discord.entry("Deafen")
 +            text: checked ? "Deafened" : "Deafen"
 +            icon: checked ? "headset_off" : "headphones"
 +            activeColour: Colours.palette.m3error
 +            activeOnColour: Colours.palette.m3onError
-+        }
-+
+         }
+ 
+-        CustomMouseArea {
+-            Layout.fillWidth: true
+-            implicitHeight: Tokens.padding.medium * 3
 +        TraySwitch {
 +            entry: effects.entry("Active")
 +            text: "Effects"
@@ -7719,109 +8332,13 @@ index d9a0728..006f845 100644
 +
 +    TrayActions {
 +        id: effects
-+
+ 
+-            onWheel: event => {
+-                if (event.angleDelta.y > 0)
+-                    Audio.incrementVolume();
+-                else if (event.angleDelta.y < 0)
+-                    Audio.decrementVolume();
 +        app: "easy effects"
-+    }
-+
-+    component Device: StyledRect {
-+        id: device
-+
-+        property PwNode node
-+        property bool used
-+        property bool listen // Shows how loud it is right now
-+        readonly property var words: Audio.about(node)
-+
-+        signal clicked
-+
-+        Layout.fillWidth: true
-+        implicitHeight: 48
-+        radius: Tokens.rounding.large
-+        color: used ? Colours.palette.m3surfaceContainerHighest : "transparent"
-+
-+        StateLayer {
-+            radius: parent.radius
-+            onClicked: device.clicked()
-+        }
- 
--        StyledText {
--            Layout.topMargin: Tokens.spacing.medium
--            text: Tr.trCtx("Input device", "audio input device")
--            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
-+        PwNodePeakMonitor {
-+            id: level
-+
-+            node: device.listen ? device.node : null
-+            enabled: device.listen
-         }
- 
--        Repeater {
--            model: Audio.sources
-+        RowLayout {
-+            anchors.fill: parent
-+            anchors.leftMargin: 14
-+            anchors.rightMargin: 14
-+            spacing: 12
- 
--            StyledRadioButton {
--                required property PwNode modelData
-+            MaterialIcon {
-+                text: device.words[2]
-+                fill: 1
-+                color: device.used ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
-+            }
- 
-+            ColumnLayout {
-                 Layout.fillWidth: true
--                ButtonGroup.group: sources
--                checked: Audio.source?.id === modelData.id
--                onClicked: Audio.setAudioSource(modelData)
--                text: modelData.description
-+                spacing: 0
-+
-+                StyledText {
-+                    Layout.fillWidth: true
-+                    text: device.words[0]
-+                    textFormat: Text.PlainText
-+                    elide: Text.ElideRight
-+                }
-+
-+                StyledText {
-+                    Layout.fillWidth: true
-+                    visible: text !== ""
-+                    text: device.words[1]
-+                    elide: Text.ElideRight
-+                    font: Tokens.font.label.medium
-+                    color: Colours.palette.m3onSurfaceVariant
-+                }
-+            }
-+
-+            StyledRect {
-+                visible: device.listen
-+                implicitWidth: 70
-+                implicitHeight: 6
-+                radius: 3
-+                color: Qt.alpha(Colours.palette.m3onSurface, 0.18)
-+
-+                Rectangle {
-+                    width: parent.width * Math.min(1, Math.cbrt(Math.max(0, level.peak || 0)))
-+                    height: parent.height
-+                    radius: 3
-+                    color: Colours.palette.m3success
-+
-+                    Behavior on width {
-+                        NumberAnimation {
-+                            duration: 80
-+                        }
-+                    }
-+                }
-+            }
-+
-+            MaterialIcon {
-+                visible: text !== ""
-+                text: device.used ? "check" : ""
-+                color: device.used ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
-             }
-         }
 +    }
 +
 +    component Loudness: CustomMouseArea {
@@ -7882,11 +8399,7 @@ index d9a0728..006f845 100644
 +        signal moved(v: real)
 +        signal chosen(d: PwNode)
 +        signal fixed
- 
--        StyledText {
--            Layout.topMargin: Tokens.spacing.medium
--            text: Audio.muted ? Tr.tr("Volume (muted)") : Tr.tr("Volume (%1%)").arg(Math.round(Audio.volume * 100))
--            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
++
 +        Layout.fillWidth: true
 +        implicitHeight: inner.implicitHeight + 24
 +        radius: Tokens.rounding.large
@@ -7897,23 +8410,15 @@ index d9a0728..006f845 100644
 +
 +        HoverHandler {
 +            onPointChanged: root.selected = line.pos
-         }
- 
--        CustomMouseArea {
--            Layout.fillWidth: true
--            implicitHeight: Tokens.padding.medium * 3
++        }
++
 +        PwNodePeakMonitor {
 +            id: peaks
 +
 +            node: line.meter
 +            enabled: !!line.meter
 +        }
- 
--            onWheel: event => {
--                if (event.angleDelta.y > 0)
--                    Audio.incrementVolume();
--                else if (event.angleDelta.y < 0)
--                    Audio.decrementVolume();
++
 +        ColumnLayout {
 +            id: inner
 +
@@ -8061,16 +8566,6 @@ index d9a0728..006f845 100644
 +                    text: "Make it audible"
 +                    onClicked: line.fixed()
 +                }
-+            }
-+
-+            StyledText {
-+                Layout.topMargin: 14
-+                Layout.bottomMargin: -4
-+                Layout.leftMargin: 4
-+                visible: line.open && line.pos === 1
-+                text: "Say something, the bars show which one hears you"
-+                font: Tokens.font.body.small
-+                color: Colours.palette.m3onSurfaceVariant
              }
 -        }
  
@@ -8082,15 +8577,25 @@ index d9a0728..006f845 100644
 -            verticalPadding: Tokens.padding.extraSmall
 -            text: Tr.tr("Open settings")
 -            icon: "settings"
++            StyledText {
++                Layout.topMargin: 14
++                Layout.bottomMargin: -4
++                Layout.leftMargin: 4
++                visible: line.open && line.pos === 1
++                text: "Say something, the bars show which one hears you"
++                font: Tokens.font.body.small
++                color: Colours.palette.m3onSurfaceVariant
++            }
++
 +            Repeater {
 +                model: ScriptModel {
 +                    values: line.open ? root.sorted([...line.devices]) : []
 +                }
++
++                SoundDevice {
++                    required property PwNode modelData
  
 -            onClicked: root.popouts.detachRequested("audio")
-+                Device {
-+                    required property PwNode modelData
-+
 +                    required property int index
 +
 +                    Layout.topMargin: index ? 2 : 10
@@ -8478,23 +8983,31 @@ index c5c6ddb..9df77ed 100644
          }
      }
 diff --git a/modules/bar/popouts/Bluetooth.qml b/modules/bar/popouts/Bluetooth.qml
-index 30176e5..85f37fc 100644
+index 30176e5..1c43c5e 100644
 --- a/modules/bar/popouts/Bluetooth.qml
 +++ b/modules/bar/popouts/Bluetooth.qml
-@@ -16,49 +16,55 @@ ColumnLayout {
+@@ -15,70 +15,73 @@ ColumnLayout {
+     id: root
  
      required property PopoutState popouts
++    readonly property bool on: Bluetooth.defaultAdapter?.enabled ?? false
++    readonly property var shown: [...Bluetooth.devices.values].sort((a, b) => (b.connected - a.connected) || (b.paired - a.paired) || (!a.deviceName - !b.deviceName) || a.name.localeCompare(b.name)).slice(0, 6) // Connected and paired ones first, unnamed ones last
++    property string sure // Forgetting one takes two clicks
  
 -    width: 300
 -    spacing: Tokens.spacing.small
--
++    Timer {
++        id: unsure
+ 
 -    StyledText {
 -        Layout.topMargin: Tokens.padding.medium
 -        Layout.rightMargin: Tokens.padding.extraSmall
 -        text: Tr.tr("Bluetooth")
 -        font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
--    }
--
++        interval: 3000
++        onTriggered: root.sure = ""
+     }
+ 
 -    Toggle {
 -        label: Tr.trCtx("Enabled", "toggle label")
 -        checked: Bluetooth.defaultAdapter?.enabled ?? false
@@ -8514,14 +9027,13 @@ index 30176e5..85f37fc 100644
 -                adapter.discovering = checked;
 -        }
 -    }
--
++    width: 420
++    spacing: 8
+ 
 -    StyledText {
 -        Layout.topMargin: Tokens.spacing.small
 -        Layout.rightMargin: Tokens.padding.extraSmall
 -        text: {
-+    width: 420
-+    spacing: 6
-+
 +    MenuHead {
 +        page: "bluetooth"
 +        icon: "bluetooth"
@@ -8529,9 +9041,9 @@ index 30176e5..85f37fc 100644
 +        info: {
              const devices = Bluetooth.devices.values;
 +            if (!Bluetooth.defaultAdapter)
-+                return "No Bluetooth found on this PC";
++                return "Not found";
 +            if (!Bluetooth.defaultAdapter.enabled)
-+                return "Turn it on to connect headphones or controllers";
++                return "Off";
 +            if (devices.length === 0)
 +                return "No devices yet";
              const connected = devices.reduce((total, d) => total + d.connected, 0);
@@ -8554,27 +9066,18 @@ index 30176e5..85f37fc 100644
 +        }
 +    }
 +
-+    RowCard {
-+        visible: Bluetooth.defaultAdapter?.enabled ?? false
-+
-+        StyledText {
-+            Layout.fillWidth: true
-+            text: "Look for new devices"
-+        }
-+
-+        StyledSwitch {
-+            checked: Bluetooth.defaultAdapter?.discovering ?? false
-+            onToggled: {
-+                const adapter = Bluetooth.defaultAdapter;
-+                if (adapter)
-+                    adapter.discovering = checked;
-+            }
-+        }
++    EmptyNote {
++        visible: !Bluetooth.defaultAdapter || !root.on
++        icon: "bluetooth_disabled"
++        title: Bluetooth.defaultAdapter ? "Bluetooth is off" : "No Bluetooth on this PC"
++        text: Bluetooth.defaultAdapter ? "Turn it on above to use headphones or a controller." : "It may be switched off in the BIOS, or it needs a small USB adapter."
      }
  
      Repeater {
-@@ -67,18 +73,14 @@ ColumnLayout {
-             values: [...Bluetooth.devices.values].sort((a, b) => (b.connected - a.connected) || (b.paired - a.paired) || (!a.deviceName - !b.deviceName) || a.name.localeCompare(b.name)).slice(0, 5)
+         model: ScriptModel {
+-            // Connected/paired devices first, then devices that report their own name, and unnamed ones last
+-            values: [...Bluetooth.devices.values].sort((a, b) => (b.connected - a.connected) || (b.paired - a.paired) || (!a.deviceName - !b.deviceName) || a.name.localeCompare(b.name)).slice(0, 5)
++            values: root.on ? root.shown : []
          }
  
 -        RowLayout {
@@ -8582,42 +9085,148 @@ index 30176e5..85f37fc 100644
              id: device
  
              required property BluetoothDevice modelData
-             readonly property bool loading: modelData.state === BluetoothDeviceState.Connecting || modelData.state === BluetoothDeviceState.Disconnecting
- 
+-            readonly property bool loading: modelData.state === BluetoothDeviceState.Connecting || modelData.state === BluetoothDeviceState.Disconnecting
+-
 -            Layout.fillWidth: true
 -            Layout.rightMargin: Tokens.padding.extraSmall
 -            spacing: Tokens.spacing.small
--
++            readonly property bool connected: modelData.state === BluetoothDeviceState.Connected
++            readonly property bool loading: modelData.state === BluetoothDeviceState.Connecting || modelData.state === BluetoothDeviceState.Disconnecting || modelData.pairing
+ 
++            implicitHeight: 60
++            color: connected ? Colours.palette.m3surfaceContainerHigh : Colours.palette.m3surfaceContainer
              opacity: 0
 -            scale: 0.7
 +            scale: 0.95
  
              Component.onCompleted: {
                  opacity = 1;
-@@ -100,16 +102,14 @@ ColumnLayout {
+@@ -95,112 +98,103 @@ ColumnLayout {
+                 Anim {}
              }
  
-             StyledText {
+-            MaterialIcon {
+-                text: Icons.getBluetoothIcon(device.modelData.icon)
++            IconBadge {
++                Layout.leftMargin: -4
++                icon: Icons.getBluetoothIcon(device.modelData.icon)
++                on: device.connected
+             }
+ 
+-            StyledText {
 -                Layout.leftMargin: Tokens.spacing.extraSmall
 -                Layout.rightMargin: Tokens.spacing.extraSmall
++            ColumnLayout {
                  Layout.fillWidth: true
-                 text: device.modelData.name
-                 elide: Text.ElideRight
-             }
- 
-             MaterialIcon {
+-                text: device.modelData.name
+-                elide: Text.ElideRight
+-            }
+-
+-            MaterialIcon {
 -                visible: device.modelData.state === BluetoothDeviceState.Connected
 -                text: device.modelData.batteryAvailable ? Icons.getBatteryIcon(device.modelData.battery) : "battery_alert"
-+                visible: device.modelData.state === BluetoothDeviceState.Connected && device.modelData.batteryAvailable
-+                text: Icons.getBatteryIcon(device.modelData.battery)
-                 color: device.modelData.batteryAvailable && device.modelData.battery < 0.2 ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
+-                color: device.modelData.batteryAvailable && device.modelData.battery < 0.2 ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
+-            }
+-
+-            StyledRect {
+-                id: connectBtn
+-
+-                implicitWidth: implicitHeight
+-                implicitHeight: connectIcon.implicitHeight + Tokens.padding.extraSmall
+-
+-                radius: Tokens.rounding.full
+-                color: Qt.alpha(Colours.palette.m3primary, device.modelData.state === BluetoothDeviceState.Connected ? 1 : 0)
++                spacing: 0
+ 
+-                CircularIndicator {
+-                    anchors.fill: parent
+-                    running: device.loading
++                StyledText {
++                    Layout.fillWidth: true
++                    text: device.modelData.name
++                    textFormat: Text.PlainText
++                    elide: Text.ElideRight
+                 }
+ 
+-                StateLayer {
+-                    color: device.modelData.state === BluetoothDeviceState.Connected ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
+-                    disabled: device.loading
+-                    onClicked: device.modelData.connected = !device.modelData.connected
+-                }
+-
+-                MaterialIcon {
+-                    id: connectIcon
+-
+-                    anchors.centerIn: parent
+-                    animate: true
+-                    text: device.modelData.connected ? "link_off" : "link"
+-                    color: device.modelData.state === BluetoothDeviceState.Connected ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
++                StyledText {
++                    readonly property int charge: Math.round(device.modelData.battery * 100)
+ 
+-                    opacity: device.loading ? 0 : 1
+-
+-                    Behavior on opacity {
+-                        Anim {
+-                            type: Anim.DefaultEffects
+-                        }
+-                    }
++                    Layout.fillWidth: true
++                    text: device.loading ? "One moment" : device.connected ? (device.modelData.batteryAvailable ? `Connected, ${charge}% battery` : "Connected") : device.modelData.paired ? "Not connected" : "New"
++                    elide: Text.ElideRight
++                    font: Tokens.font.body.small
++                    color: device.connected && device.modelData.batteryAvailable && charge < 20 ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
+                 }
              }
  
-@@ -172,35 +172,4 @@ ColumnLayout {
+-            Loader {
+-                visible: status === Loader.Ready
+-                asynchronous: true
+-                active: device.modelData.paired
+-                sourceComponent: Item {
+-                    implicitWidth: connectBtn.implicitWidth
+-                    implicitHeight: connectBtn.implicitHeight
+-
+-                    StateLayer {
+-                        radius: Tokens.rounding.full
+-                        onClicked: device.modelData.forget()
++            IconButton {
++                readonly property bool asked: root.sure === device.modelData.address
++
++                visible: device.modelData.paired && !device.connected
++                type: asked ? IconButton.Filled : IconButton.Text
++                icon: "delete"
++                inactiveColour: Colours.palette.m3error
++                inactiveOnColour: asked ? Colours.palette.m3onError : Colours.palette.m3onSurfaceVariant
++                onClicked: {
++                    root.popouts.pinned = true;
++                    if (asked) {
++                        device.modelData.forget();
++                        return;
+                     }
++                    root.sure = device.modelData.address;
++                    unsure.restart();
++                }
++            }
+ 
+-                    MaterialIcon {
+-                        anchors.centerIn: parent
+-                        text: "delete"
+-                    }
++            IconTextButton {
++                disabled: device.loading
++                text: device.connected ? "Disconnect" : "Connect"
++                icon: device.connected ? "link_off" : "link"
++                inactiveColour: device.connected ? Colours.palette.m3surfaceContainerHighest : Colours.palette.m3primary
++                inactiveOnColour: device.connected ? Colours.palette.m3onSurface : Colours.palette.m3onPrimary
++                onClicked: {
++                    root.popouts.pinned = true;
++                    device.modelData.connected = !device.modelData.connected;
+                 }
              }
          }
      }
--
+ 
 -    IconTextButton {
 -        Layout.fillWidth: true
 -        Layout.topMargin: Tokens.spacing.medium
@@ -8626,28 +9235,57 @@ index 30176e5..85f37fc 100644
 -        verticalPadding: Tokens.padding.extraSmall
 -        text: Tr.tr("Open settings")
 -        icon: "settings"
--
++    RowCard {
++        visible: root.on
++        implicitHeight: 60
+ 
 -        onClicked: root.popouts.detachRequested("bluetooth")
 -    }
--
++        IconBadge {
++            Layout.leftMargin: -4
++            icon: "bluetooth_searching"
++            on: Bluetooth.defaultAdapter?.discovering ?? false
++        }
+ 
 -    component Toggle: RowLayout {
 -        required property string label
 -        property alias checked: toggle.checked
 -        property alias toggle: toggle
--
++        ColumnLayout {
++            Layout.fillWidth: true
++            spacing: 0
+ 
 -        Layout.fillWidth: true
 -        Layout.rightMargin: Tokens.padding.extraSmall
 -        spacing: Tokens.spacing.medium
--
++            StyledText {
++                Layout.fillWidth: true
++                text: "Look for new devices"
++                elide: Text.ElideRight
++            }
+ 
 -        StyledText {
 -            Layout.fillWidth: true
 -            text: parent.label
--        }
--
--        StyledSwitch {
++            StyledText {
++                Layout.fillWidth: true
++                text: Bluetooth.defaultAdapter?.discovering ? "Put yours into pairing mode" : "To connect something new"
++                elide: Text.ElideRight
++                font: Tokens.font.body.small
++                color: Colours.palette.m3onSurfaceVariant
++            }
+         }
+ 
+         StyledSwitch {
 -            id: toggle
--        }
--    }
++            checked: Bluetooth.defaultAdapter?.discovering ?? false
++            onToggled: {
++                const adapter = Bluetooth.defaultAdapter;
++                if (adapter)
++                    adapter.discovering = checked;
++            }
+         }
+     }
  }
 diff --git a/modules/bar/popouts/CallMenu.qml b/modules/bar/popouts/CallMenu.qml
 new file mode 100644
@@ -9348,7 +9986,7 @@ index 0000000..9b11532
 +    }
 +}
 diff --git a/modules/bar/popouts/Content.qml b/modules/bar/popouts/Content.qml
-index 86ec53f..a548d92 100644
+index 86ec53f..09b3139 100644
 --- a/modules/bar/popouts/Content.qml
 +++ b/modules/bar/popouts/Content.qml
 @@ -15,10 +15,8 @@ Item {
@@ -9364,7 +10002,7 @@ index 86ec53f..a548d92 100644
  
      implicitWidth: currentPopout ? currentPopout.implicitWidth + Tokens.padding.large * 2 : 0
      implicitHeight: currentPopout ? currentPopout.implicitHeight + Tokens.padding.large * 2 : 0
-@@ -114,6 +112,107 @@ Item {
+@@ -114,6 +112,121 @@ Item {
              }
          }
  
@@ -9406,6 +10044,20 @@ index 86ec53f..a548d92 100644
 +        Popout {
 +            name: "clips"
 +            sourceComponent: ClipsMenu {
++                popouts: root.popouts
++            }
++        }
++
++        Popout {
++            name: "shots"
++            sourceComponent: ShotsMenu {
++                popouts: root.popouts
++            }
++        }
++
++        Popout {
++            name: "mic"
++            sourceComponent: MicMenu {
 +                popouts: root.popouts
 +            }
 +        }
@@ -9472,7 +10124,7 @@ index 86ec53f..a548d92 100644
          Popout {
              name: "kblayout"
              sourceComponent: KbLayout {}
-@@ -134,7 +233,7 @@ Item {
+@@ -134,7 +247,7 @@ Item {
  
                  required property SystemTrayItem modelData
  
@@ -9481,7 +10133,7 @@ index 86ec53f..a548d92 100644
                  sourceComponent: trayMenuComp
  
                  Connections {
-@@ -160,6 +259,37 @@ Item {
+@@ -160,6 +273,37 @@ Item {
          }
      }
  
@@ -9519,7 +10171,7 @@ index 86ec53f..a548d92 100644
      component Popout: Loader {
          id: popout
  
-@@ -167,7 +297,9 @@ Item {
+@@ -167,7 +311,9 @@ Item {
          readonly property bool shouldBeActive: root.popouts.currentName === name
          property bool ready: true
  
@@ -9530,7 +10182,7 @@ index 86ec53f..a548d92 100644
  
          opacity: 0
          active: false
-@@ -190,7 +322,7 @@ Item {
+@@ -190,7 +336,7 @@ Item {
                  SequentialAnimation {
                      Anim {
                          property: "opacity"
@@ -9541,10 +10193,10 @@ index 86ec53f..a548d92 100644
                          property: "active"
 diff --git a/modules/bar/popouts/DownloadsMenu.qml b/modules/bar/popouts/DownloadsMenu.qml
 new file mode 100644
-index 0000000..7911ac0
+index 0000000..7e2c1d1
 --- /dev/null
 +++ b/modules/bar/popouts/DownloadsMenu.qml
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,277 @@
 +pragma ComponentBehavior: Bound
 +
 +// Your newest downloads, to open or drag somewhere, and saving a video from its link.
@@ -9586,6 +10238,7 @@ index 0000000..7911ac0
 +    MenuHead {
 +        icon: "download"
 +        title: "Downloads"
++        info: Downloads.files.length ? "Drag one into Discord or a folder" : ""
 +        page: "apps"
 +
 +        IconButton {
@@ -9606,12 +10259,11 @@ index 0000000..7911ac0
 +        File {}
 +    }
 +
-+    StyledText {
-+        Layout.fillWidth: true
-+        Layout.leftMargin: 6
-+        text: Downloads.files.length ? "Drag one into Discord or a folder" : "Nothing in your download folder"
-+        font: Tokens.font.body.small
-+        color: Colours.palette.m3outline
++    EmptyNote {
++        visible: !Downloads.files.length
++        icon: "download"
++        title: "Nothing here"
++        text: "New downloads show up here, to open them or drag them somewhere."
 +    }
 +
 +    StyledRect {
@@ -9631,9 +10283,28 @@ index 0000000..7911ac0
 +            anchors.margins: 14
 +            spacing: 12
 +
-+            StyledText {
-+                text: "Save a video"
-+                font: Tokens.font.title.builders.small.weight(Font.Medium).build()
++            RowLayout {
++                Layout.fillWidth: true
++                spacing: 12
++
++                IconBadge {
++                    icon: "smart_display"
++                }
++
++                ColumnLayout {
++                    Layout.fillWidth: true
++                    spacing: 0
++
++                    StyledText {
++                        text: "Save a video"
++                    }
++
++                    StyledText {
++                        text: "From YouTube, Twitch, TikTok and others"
++                        font: Tokens.font.body.small
++                        color: Colours.palette.m3onSurfaceVariant
++                    }
++                }
 +            }
 +
 +            RowLayout {
@@ -10732,6 +11403,329 @@ index 0000000..d4a238d
 +        page: head.page
 +    }
 +}
+diff --git a/modules/bar/popouts/MicMenu.qml b/modules/bar/popouts/MicMenu.qml
+new file mode 100644
+index 0000000..1d9edb4
+--- /dev/null
++++ b/modules/bar/popouts/MicMenu.qml
+@@ -0,0 +1,317 @@
++pragma ComponentBehavior: Bound
++
++// Which microphone is on, how loud you are, and which apps are listening.
++import QtQuick
++import QtQuick.Layouts
++import Quickshell
++import Quickshell.Io
++import Quickshell.Services.Pipewire
++import Caelestia.Config
++import qs.components
++import qs.components.controls
++import qs.services
++
++ColumnLayout {
++    id: root
++
++    required property PopoutState popouts
++    property var details: ({}) // From streams.py, by node id
++    readonly property PwNode mic: Audio.source
++    readonly property bool off: Audio.sourceMuted
++    readonly property PwNode behind: Audio.sources.find(s => s.id === details[mic?.id]?.behind) ?? null // The real one, when the effects are in between
++    readonly property real loud: off ? 0 : Math.min(1, Math.cbrt(Math.max(0, meter.peak || 0)))
++    property real best // The loudest of the last seconds
++
++    // Apps that record from a microphone, not the ones that record what the PC plays
++    readonly property var listeners: {
++        const by = {};
++        for (const n of Audio.streams) {
++            const p = n.properties ?? {};
++            const from = Audio.sources.find(s => s.id === details[n.id]?.from);
++            const all = `${n.name} ${p["application.name"] ?? ""} ${p["application.process.binary"] ?? ""}`;
++            if (p["media.class"] !== "Stream/Input/Audio" || !from || /quickshell|easyeffects|\bee_|cava/i.test(all))
++                continue;
++            const name = /WEBRTC|discord/i.test(all) ? "Discord" : /gsr|gpu-screen-rec/i.test(all) ? "Screen recorder" : p["application.name"] || n.description || n.name;
++            by[name] = by[name] ?? {
++                name: name,
++                from: from,
++                nodes: []
++            };
++            by[name].nodes.push(n);
++        }
++        return by;
++    }
++
++    function sorted(nodes: var): var {
++        const last = n => /Monitor Input|Line/.test(n.description) ? 1 : 0;
++        return nodes.filter(n => !n.name.startsWith("alsa_input.hw_")).sort((a, b) => last(a) - last(b) || Audio.about(a)[0].localeCompare(Audio.about(b)[0]) || Audio.about(a)[1].localeCompare(Audio.about(b)[1]));
++    }
++
++    function mute(): void {
++        if (mic?.audio)
++            mic.audio.muted = !off;
++    }
++
++    width: 440
++    spacing: 8
++
++    onLoudChanged: {
++        if (loud > best) {
++            best = loud;
++            fade.restart();
++        }
++    }
++
++    Timer {
++        id: fade
++
++        interval: 2500
++        onTriggered: root.best = root.loud
++    }
++
++    PwNodePeakMonitor {
++        id: meter
++
++        node: root.mic
++        enabled: true
++    }
++
++    Process {
++        id: look
++
++        running: true
++        command: ["python3", Quickshell.shellPath("assets/streams.py")]
++        stdout: StdioCollector {
++            onStreamFinished: {
++                try {
++                    root.details = JSON.parse(text);
++                } catch (e) {
++                    root.details = {};
++                }
++            }
++        }
++    }
++
++    Timer {
++        running: true
++        repeat: true
++        interval: 2000
++        onTriggered: look.running = true
++    }
++
++    MenuHead {
++        icon: root.off ? "mic_off" : "mic"
++        title: "Microphone"
++        info: !root.mic ? "Nothing plugged in" : root.off ? "Muted, nobody hears you" : root.best < 0.12 ? "Say something" : root.best < 0.4 ? "A bit quiet" : root.best > 0.97 ? "Too loud, turn it down" : "Sounds good"
++        infoColour: root.off || root.best > 0.97 ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
++        page: "audio"
++    }
++
++    StyledRect {
++        Layout.fillWidth: true
++        visible: !!root.mic
++        implicitHeight: now.implicitHeight + 28
++        radius: Tokens.rounding.large
++        color: Colours.palette.m3surfaceContainer
++        raised: true
++
++        ColumnLayout {
++            id: now
++
++            anchors.left: parent.left
++            anchors.right: parent.right
++            anchors.verticalCenter: parent.verticalCenter
++            anchors.margins: 14
++            spacing: 12
++
++            RowLayout {
++                Layout.fillWidth: true
++                spacing: 12
++
++                ColumnLayout {
++                    Layout.fillWidth: true
++                    spacing: 0
++
++                    StyledText {
++                        Layout.fillWidth: true
++                        text: Audio.about(root.mic)[0]
++                        textFormat: Text.PlainText
++                        elide: Text.ElideRight
++                        font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
++                    }
++
++                    StyledText {
++                        Layout.fillWidth: true
++                        visible: text !== ""
++                        text: root.behind ? `Takes the sound from ${Audio.about(root.behind)[0]}` : Audio.about(root.mic)[1]
++                        textFormat: Text.PlainText
++                        elide: Text.ElideRight
++                        font: Tokens.font.body.small
++                        color: Colours.palette.m3onSurfaceVariant
++                    }
++                }
++
++                IconTextButton {
++                    text: root.off ? "Unmute" : "Mute"
++                    icon: root.off ? "mic" : "mic_off"
++                    inactiveColour: root.off ? Colours.palette.m3error : Colours.palette.m3surfaceContainerHighest
++                    inactiveOnColour: root.off ? Colours.palette.m3onError : Colours.palette.m3onSurface
++                    onClicked: root.mute()
++                }
++            }
++
++            // How loud you are, the last ones light up red
++            Row {
++                id: lights
++
++                readonly property int count: 32
++
++                Layout.fillWidth: true
++                spacing: 4
++
++                Repeater {
++                    model: lights.count
++
++                    Rectangle {
++                        required property int index
++                        readonly property real at: (index + 0.5) / lights.count
++
++                        width: (lights.width - (lights.count - 1) * lights.spacing) / lights.count
++                        height: 22
++                        radius: 3
++                        color: at > root.loud ? Colours.palette.m3surfaceContainerHighest : at > 0.94 ? Colours.palette.m3error : Colours.palette.m3primary
++
++                        Behavior on color {
++                            ColorAnimation {
++                                duration: 90
++                            }
++                        }
++                    }
++                }
++            }
++
++            RowLayout {
++                Layout.fillWidth: true
++                spacing: 12
++
++                StyledSlider {
++                    Layout.fillWidth: true
++                    implicitHeight: 24
++                    value: Audio.sourceVolume
++                    fgColour: root.off ? Colours.palette.m3outline : Colours.palette.m3primary
++                    onInteraction: v => Audio.setSourceVolume(v)
++                }
++
++                StyledText {
++                    Layout.preferredWidth: 42
++                    horizontalAlignment: Text.AlignRight
++                    text: `${Math.round(Audio.sourceVolume * 100)}%`
++                }
++            }
++        }
++    }
++
++    Title {
++        text: "Listening now"
++    }
++
++    StyledText {
++        Layout.fillWidth: true
++        Layout.leftMargin: 6
++        visible: Object.keys(root.listeners).length === 0
++        text: "No app is using a microphone"
++        font: Tokens.font.body.small
++        color: Colours.palette.m3onSurfaceVariant
++    }
++
++    Repeater {
++        model: ScriptModel {
++            values: Object.keys(root.listeners).sort()
++        }
++
++        RowCard {
++            id: app
++
++            required property string modelData
++            readonly property var info: root.listeners[modelData] ?? null
++            readonly property bool quiet: Audio.getStreamMuted(info?.nodes[0] ?? null)
++
++            Image {
++                visible: app.modelData !== "Screen recorder"
++                Layout.preferredWidth: 30
++                Layout.preferredHeight: 30
++                source: visible ? Audio.appIcon(app.modelData, app.info?.nodes[0] ?? null) : ""
++                sourceSize.width: 60
++                sourceSize.height: 60
++                asynchronous: true
++            }
++
++            MaterialIcon {
++                visible: app.modelData === "Screen recorder"
++                Layout.preferredWidth: 30
++                horizontalAlignment: Text.AlignHCenter
++                text: "videocam"
++                fill: 1
++                color: Colours.palette.m3primary
++            }
++
++            ColumnLayout {
++                Layout.fillWidth: true
++                spacing: 0
++
++                StyledText {
++                    Layout.fillWidth: true
++                    text: app.modelData
++                    textFormat: Text.PlainText
++                    elide: Text.ElideRight
++                }
++
++                StyledText {
++                    Layout.fillWidth: true
++                    text: app.quiet ? "Gets silence" : `Hears ${Audio.about(app.info?.from ?? null)[0]}`
++                    textFormat: Text.PlainText
++                    elide: Text.ElideRight
++                    font: Tokens.font.body.small
++                    color: app.quiet ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
++                }
++            }
++
++            IconButton {
++                type: IconButton.Text
++                icon: app.quiet ? "mic_off" : "mic"
++                inactiveOnColour: app.quiet ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
++                onClicked: {
++                    const off = !app.quiet;
++                    app.info.nodes.forEach(n => Audio.setStreamMuted(n, off));
++                }
++            }
++        }
++    }
++
++    Title {
++        visible: Audio.sources.length > 1
++        text: "Use another one"
++    }
++
++    Repeater {
++        model: ScriptModel {
++            values: Audio.sources.length > 1 ? root.sorted([...Audio.sources]) : []
++        }
++
++        SoundDevice {
++            required property PwNode modelData
++
++            Layout.topMargin: -4
++            node: modelData
++            used: root.mic?.id === modelData.id
++            listen: true
++            onClicked: Audio.setAudioSource(modelData)
++        }
++    }
++
++    component Title: StyledText {
++        Layout.leftMargin: 6
++        Layout.topMargin: 6
++        font: Tokens.font.title.builders.small.weight(Font.Medium).build()
++    }
++}
 diff --git a/modules/bar/popouts/NetCard.qml b/modules/bar/popouts/NetCard.qml
 new file mode 100644
 index 0000000..ab90ddf
@@ -11398,10 +12392,10 @@ index e6fd576..57196d5 100644
  }
 diff --git a/modules/bar/popouts/NotesMenu.qml b/modules/bar/popouts/NotesMenu.qml
 new file mode 100644
-index 0000000..aa2a893
+index 0000000..13c8e97
 --- /dev/null
 +++ b/modules/bar/popouts/NotesMenu.qml
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,217 @@
 +pragma ComponentBehavior: Bound
 +
 +// Type something, press Enter, done. Click a note to change it.
@@ -11444,13 +12438,15 @@ index 0000000..aa2a893
 +    MenuHead {
 +        icon: "edit_note"
 +        title: "Notes"
++        info: Notes.notes.length === 1 ? "1 note" : Notes.notes.length ? `${Notes.notes.length} notes` : ""
 +    }
 +
 +    StyledRect {
 +        Layout.fillWidth: true
-+        implicitHeight: Math.max(44, field.implicitHeight + 4)
-+        radius: 22
++        implicitHeight: Math.max(52, field.implicitHeight + 12)
++        radius: Tokens.rounding.large
 +        color: Colours.palette.m3surfaceContainerHigh
++        raised: true
 +        border.width: field.activeFocus ? 1 : 0
 +        border.color: Colours.palette.m3primary
 +
@@ -11480,9 +12476,8 @@ index 0000000..aa2a893
 +            id: send
 +
 +            anchors.right: parent.right
-+            anchors.rightMargin: 6
++            anchors.rightMargin: 8
 +            anchors.verticalCenter: parent.verticalCenter
-+            type: IconButton.Text
 +            icon: "add"
 +            disabled: !field.text.trim()
 +            onClicked: root.add()
@@ -11528,13 +12523,24 @@ index 0000000..aa2a893
 +                    readonly property string text: Notes.lines.find(l => l.id === modelData)?.text ?? ""
 +
 +                    width: list.width
-+                    implicitHeight: Math.max(46, edit.implicitHeight + 22)
++                    implicitHeight: Math.max(50, edit.implicitHeight + 26)
 +                    radius: Tokens.rounding.large
 +                    color: over.hovered || edit.activeFocus ? Colours.palette.m3surfaceContainerHigh : Colours.palette.m3surfaceContainer
 +                    raised: true
 +
 +                    HoverHandler {
 +                        id: over
++                    }
++
++                    // The coloured edge of a sticky note
++                    Rectangle {
++                        x: 12
++                        anchors.verticalCenter: parent.verticalCenter
++                        width: 3
++                        height: parent.height - 24
++                        radius: 1.5
++                        color: Colours.palette.m3primary
++                        opacity: over.hovered || edit.activeFocus ? 1 : 0.45
 +                    }
 +
 +                    TextArea {
@@ -11544,12 +12550,12 @@ index 0000000..aa2a893
 +                        anchors.right: bin.left
 +                        anchors.verticalCenter: parent.verticalCenter
 +                        padding: 0
-+                        leftPadding: 14
++                        leftPadding: 26
 +                        text: note.text
 +                        color: Colours.palette.m3onSurface
 +                        selectionColor: Colours.palette.m3primary
 +                        selectedTextColor: Colours.palette.m3onPrimary
-+                        font: Tokens.font.body.small
++                        font: Tokens.font.body.medium
 +                        textFormat: TextEdit.PlainText
 +                        wrapMode: TextEdit.Wrap
 +                        background: null
@@ -11609,10 +12615,10 @@ index 0000000..aa2a893
 +}
 diff --git a/modules/bar/popouts/ObsMenu.qml b/modules/bar/popouts/ObsMenu.qml
 new file mode 100644
-index 0000000..8ba9862
+index 0000000..fbaf559
 --- /dev/null
 +++ b/modules/bar/popouts/ObsMenu.qml
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,220 @@
 +pragma ComponentBehavior: Bound
 +
 +// Record, go live and switch scenes without looking for the OBS window.
@@ -11663,6 +12669,8 @@ index 0000000..8ba9862
 +    MenuHead {
 +        icon: "videocam"
 +        title: "OBS"
++        info: !root.ready ? "" : root.status.live > 0 ? "You are live" : root.status.recording > 0 ? (root.status.paused ? "Recording is paused" : "Recording") : "Ready"
++        infoColour: root.status.live > 0 || root.status.recording > 0 ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
 +        page: "apps"
 +
 +        IconTextButton {
@@ -11709,51 +12717,40 @@ index 0000000..8ba9862
 +        }
 +    }
 +
-+    IconTextButton {
-+        Layout.fillWidth: true
++    ActionCard {
 +        visible: root.ready && root.status.recording > 0
 +        text: root.status.paused ? "Go on recording" : "Pause recording"
 +        icon: root.status.paused ? "play_arrow" : "pause"
-+        inactiveColour: Colours.palette.m3surfaceContainerHigh
-+        inactiveOnColour: Colours.palette.m3onSurface
 +        onClicked: Obs.send({
 +            do: "ToggleRecordPause"
 +        })
 +    }
 +
 +    StyledText {
-+        Layout.leftMargin: 4
-+        visible: root.ready
++        Layout.leftMargin: 6
++        Layout.bottomMargin: -4
++        visible: root.ready && root.status.scenes.length > 0
 +        text: "Scenes"
-+        color: Colours.palette.m3onSurfaceVariant
++        font: Tokens.font.title.builders.small.weight(Font.Medium).build()
 +    }
 +
 +    GridLayout {
 +        Layout.fillWidth: true
 +        visible: root.ready
 +        columns: 2
-+        rowSpacing: 6
-+        columnSpacing: 6
++        rowSpacing: 8
++        columnSpacing: 8
 +
 +        Repeater {
 +            model: root.status.scenes
 +
-+            TextButton {
-+                id: scene
-+
++            ActionCard {
 +                required property string modelData
 +
-+                Layout.fillWidth: true
-+                Layout.preferredWidth: 1
-+                implicitHeight: 44
++                implicitHeight: 52
 +                text: modelData
-+                label.width: width - 24
-+                label.elide: Text.ElideRight
-+                label.horizontalAlignment: Text.AlignHCenter
-+                label.textFormat: Text.PlainText
-+                checked: root.status.scene === modelData
-+                inactiveColour: Colours.palette.m3surfaceContainer
-+                inactiveOnColour: Colours.palette.m3onSurface
++                icon: on ? "check" : "movie"
++                on: root.status.scene === modelData
 +                onClicked: Obs.send({
 +                    do: "scene",
 +                    name: modelData
@@ -11799,9 +12796,10 @@ index 0000000..8ba9862
 +
 +        Layout.fillWidth: true
 +        Layout.preferredWidth: 1
-+        implicitHeight: 104
++        implicitHeight: 132
 +        radius: Tokens.rounding.large
-+        color: on ? Colours.palette.m3errorContainer : Colours.palette.m3surfaceContainerHigh
++        color: on ? Colours.palette.m3errorContainer : Colours.palette.m3surfaceContainer
++        raised: true
 +
 +        StateLayer {
 +            radius: parent.radius
@@ -11812,12 +12810,17 @@ index 0000000..8ba9862
 +            anchors.centerIn: parent
 +            spacing: 2
 +
-+            MaterialIcon {
++            IconBadge {
 +                anchors.horizontalCenter: parent.horizontalCenter
-+                text: big.icon
-+                fill: 1
-+                fontStyle: Tokens.font.icon.large
-+                color: big.on ? Colours.palette.m3onErrorContainer : Colours.palette.m3primary
++                size: 48
++                icon: big.icon
++                color: big.on ? Colours.palette.m3error : Colours.palette.m3secondaryContainer
++                symbol.color: big.on ? Colours.palette.m3onError : Colours.palette.m3primary
++            }
++
++            Item {
++                width: 1
++                height: 4
 +            }
 +
 +            StyledText {
@@ -11838,10 +12841,10 @@ index 0000000..8ba9862
 +}
 diff --git a/modules/bar/popouts/PhoneMenu.qml b/modules/bar/popouts/PhoneMenu.qml
 new file mode 100644
-index 0000000..a454ba3
+index 0000000..e5a75a5
 --- /dev/null
 +++ b/modules/bar/popouts/PhoneMenu.qml
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,242 @@
 +pragma ComponentBehavior: Bound
 +
 +// Battery, files, clipboard and ringing for the phone you connected with KDE Connect.
@@ -11891,10 +12894,11 @@ index 0000000..a454ba3
 +                Layout.fillWidth: true
 +                spacing: 12
 +
-+                MaterialIcon {
-+                    text: phone.info.type === "tablet" ? "tablet" : /desktop|laptop/.test(phone.info.type) ? "computer" : "smartphone"
-+                    fontStyle: Tokens.font.icon.large
-+                    color: phone.usable ? Colours.palette.m3primary : Colours.palette.m3outline
++                IconBadge {
++                    Layout.leftMargin: 2
++                    size: 44
++                    icon: phone.info.type === "tablet" ? "tablet" : /desktop|laptop/.test(phone.info.type) ? "computer" : "smartphone"
++                    opacity: phone.usable ? 1 : 0.5
 +                }
 +
 +                ColumnLayout {
@@ -11910,7 +12914,7 @@ index 0000000..a454ba3
 +                    }
 +
 +                    StyledText {
-+                        text: !phone.info.paired ? (phone.info.asking ? "Wants to connect" : phone.info.asked ? "Say yes on the phone" : "Not connected yet") : !phone.info.here ? "Not in your network" : phone.info.charge < 0 ? "Connected" : phone.info.charging ? `${phone.info.charge}%, charging` : `${phone.info.charge}%`
++                        text: !phone.info.paired ? (phone.info.asking ? "Wants to connect" : phone.info.asked ? "Say yes on the phone" : "Not connected yet") : !phone.info.here ? "Not in your network" : phone.info.charging ? "Connected, charging" : "Connected"
 +                        font: Tokens.font.body.small
 +                        color: phone.usable && phone.info.charge >= 0 && phone.info.charge <= 15 && !phone.info.charging ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
 +                    }
@@ -11921,20 +12925,52 @@ index 0000000..a454ba3
 +                }
 +            }
 +
-+            StyledProgressBar {
-+                Layout.fillWidth: true
++            // How full it is
++            RowCard {
++                id: battery
++
++                readonly property int charge: phone.info.charge ?? 0
++                readonly property bool low: charge <= 15 && !phone.info.charging
++
 +                visible: phone.usable && phone.info.charge >= 0
-+                value: (phone.info.charge ?? 0) / 100
++
++                MaterialIcon {
++                    text: phone.info.charging ? "battery_charging_full" : battery.low ? "battery_alert" : battery.charge > 90 ? "battery_full" : battery.charge > 50 ? "battery_5_bar" : "battery_3_bar"
++                    fill: 1
++                    color: battery.low ? Colours.palette.m3error : Colours.palette.m3primary
++                }
++
++                StyledRect {
++                    id: track
++
++                    Layout.fillWidth: true
++                    implicitHeight: 10
++                    radius: 5
++                    color: Colours.palette.m3surfaceContainerHighest
++
++                    StyledRect {
++                        width: Math.max(10, track.width * battery.charge / 100)
++                        height: parent.height
++                        radius: 5
++                        color: battery.low ? Colours.palette.m3error : Colours.palette.m3primary
++                    }
++                }
++
++                StyledText {
++                    Layout.rightMargin: 6
++                    text: `${battery.charge}%`
++                    font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
++                }
 +            }
 +
 +            GridLayout {
 +                Layout.fillWidth: true
 +                visible: phone.usable
 +                columns: 2
-+                rowSpacing: 6
-+                columnSpacing: 6
++                rowSpacing: 8
++                columnSpacing: 8
 +
-+                Act {
++                ActionCard {
 +                    text: "Send files"
 +                    icon: "upload_file"
 +                    onClicked: {
@@ -11943,8 +12979,8 @@ index 0000000..a454ba3
 +                    }
 +                }
 +
-+                Act {
-+                    text: "See its files"
++                ActionCard {
++                    text: "Its files"
 +                    icon: "folder_open"
 +                    onClicked: {
 +                        root.popouts.hasCurrent = false;
@@ -11955,8 +12991,9 @@ index 0000000..a454ba3
 +                    }
 +                }
 +
-+                Act {
-+                    text: sent.running ? "Sent" : "Send copied text"
++                ActionCard {
++                    text: sent.running ? "Sent" : "Copied text"
++                    on: sent.running
 +                    icon: sent.running ? "check" : "content_paste_go"
 +                    onClicked: {
 +                        Phone.send({
@@ -11973,8 +13010,8 @@ index 0000000..a454ba3
 +                    }
 +                }
 +
-+                Act {
-+                    text: "Make it ring"
++                ActionCard {
++                    text: "Ring it"
 +                    icon: "notifications_active"
 +                    onClicked: Phone.send({
 +                        do: "ring",
@@ -12048,14 +13085,6 @@ index 0000000..a454ba3
 +        onClicked: Phone.send({
 +            do: "search"
 +        })
-+    }
-+
-+    component Act: IconTextButton {
-+        Layout.fillWidth: true
-+        Layout.preferredWidth: 1
-+        verticalPadding: 12
-+        inactiveColour: Colours.palette.m3surfaceContainerHigh
-+        inactiveOnColour: Colours.palette.m3onSurface
 +    }
 +}
 diff --git a/modules/bar/popouts/PopoutState.qml b/modules/bar/popouts/PopoutState.qml
@@ -12318,6 +13347,385 @@ index 0000000..02f5960
 +        StateLayer {
 +            radius: parent.radius
 +            onClicked: tile.clicked()
++        }
++    }
++}
+diff --git a/modules/bar/popouts/ShotsMenu.qml b/modules/bar/popouts/ShotsMenu.qml
+new file mode 100644
+index 0000000..ceabe6f
+--- /dev/null
++++ b/modules/bar/popouts/ShotsMenu.qml
+@@ -0,0 +1,271 @@
++pragma ComponentBehavior: Bound
++
++// Your newest screenshots: copy, draw on, save, drag into a chat or throw away.
++import QtQuick
++import QtQuick.Layouts
++import Quickshell
++import Caelestia.Config
++import qs.components
++import qs.components.controls
++import qs.services
++
++ColumnLayout {
++    id: root
++
++    required property PopoutState popouts
++    property string chosen
++    readonly property var shot: Shots.shots.find(s => s.path === chosen) ?? Shots.shots[0] ?? null
++    property string copied
++    property bool sure
++
++    function ago(at: real): string {
++        const min = Math.max(0, Math.round((Date.now() / 1000 - at) / 60));
++        return min < 2 ? "Just now" : min < 60 ? `${min} min ago` : min < 1440 ? `${Math.round(min / 60)} h ago` : min < 2880 ? "Yesterday" : `${Math.round(min / 1440)} days ago`;
++    }
++
++    width: 460
++    spacing: 10
++    onShotChanged: sure = false
++    Component.onCompleted: Shots.look()
++    Component.onDestruction: {
++        Shots.fresh = false;
++        Extra.dragging = false;
++    }
++
++    Timer {
++        id: unsure
++
++        interval: 3000
++        onTriggered: root.sure = false
++    }
++
++    Timer {
++        id: copiedTimer
++
++        interval: 2500
++        onTriggered: root.copied = ""
++    }
++
++    MenuHead {
++        icon: "photo_library"
++        title: "Screenshots"
++        info: !root.shot ? "" : [root.ago(root.shot.at), root.shot.size, root.shot.copied ? "only copied" : ""].filter(t => t).join("  ·  ")
++        page: "apps"
++
++        IconButton {
++            type: IconButton.Text
++            icon: "screenshot_region"
++            onClicked: {
++                root.popouts.hasCurrent = false;
++                Extra.openTool("screenshot");
++            }
++        }
++
++        IconButton {
++            type: IconButton.Text
++            icon: "folder_open"
++            onClicked: {
++                root.popouts.hasCurrent = false;
++                if (root.shot && !root.shot.copied)
++                    Extra.run("dolphin", "--select", root.shot.path);
++                else
++                    Extra.run("xdg-open", Shots.folder);
++            }
++        }
++    }
++
++    EmptyNote {
++        visible: Shots.loaded && !root.shot
++        icon: "photo_library"
++        title: "No screenshots yet"
++        text: "Super+Shift+S takes one. It shows up here, also when you only copy it."
++    }
++
++    Picture {
++        Layout.fillWidth: true
++        visible: !!root.shot
++        implicitHeight: 258
++        info: root.shot
++        whole: true
++        onClicked: {
++            root.popouts.hasCurrent = false;
++            Extra.run("xdg-open", root.shot.path);
++        }
++    }
++
++    RowLayout {
++        Layout.fillWidth: true
++        visible: !!root.shot
++        spacing: 6
++
++        Act {
++            readonly property bool done: !!root.shot && root.copied === root.shot.path
++
++            text: done ? "Copied" : "Copy"
++            icon: done ? "check" : "content_copy"
++            inactiveColour: Colours.palette.m3primary
++            inactiveOnColour: Colours.palette.m3onPrimary
++            onClicked: {
++                root.popouts.pinned = true;
++                Shots.copy(root.shot);
++                root.copied = root.shot.path;
++                copiedTimer.restart();
++            }
++        }
++
++        Act {
++            text: "Draw"
++            icon: "draw"
++            onClicked: {
++                root.popouts.hasCurrent = false;
++                Shots.edit(root.shot);
++            }
++        }
++
++        Act {
++            visible: root.shot?.copied ?? false
++            text: "Save"
++            icon: "save"
++            onClicked: {
++                root.popouts.pinned = true;
++                Shots.act("keep", root.shot);
++            }
++        }
++
++        Act {
++            text: root.sure ? "Sure?" : "Delete"
++            icon: "delete"
++            inactiveColour: root.sure ? Colours.palette.m3error : Colours.palette.m3surfaceContainerHigh
++            inactiveOnColour: root.sure ? Colours.palette.m3onError : Colours.palette.m3onSurface
++            onClicked: {
++                root.popouts.pinned = true;
++                if (!root.sure) {
++                    root.sure = true;
++                    unsure.restart();
++                    return;
++                }
++                const list = Shots.shots;
++                const at = list.indexOf(root.shot);
++                const gone = root.shot;
++                root.chosen = (list[at + 1] ?? list[at - 1])?.path ?? "";
++                Shots.act("delete", gone);
++            }
++        }
++    }
++
++    GridLayout {
++        Layout.fillWidth: true
++        visible: Shots.shots.length > 1
++        columns: 4
++        rowSpacing: 8
++        columnSpacing: 8
++
++        Repeater {
++            model: ScriptModel {
++                values: Shots.shots.slice(0, 12).map(s => s.path)
++            }
++
++            Picture {
++                required property string modelData
++
++                Layout.fillWidth: true
++                Layout.preferredWidth: 1
++                Layout.maximumWidth: (root.width - 24) / 4
++                implicitHeight: 64
++                info: Shots.shots.find(s => s.path === modelData) ?? null
++                on: root.shot?.path === modelData
++                onClicked: {
++                    root.popouts.pinned = true;
++                    root.chosen = modelData;
++                }
++            }
++        }
++    }
++
++    StyledText {
++        Layout.fillWidth: true
++        Layout.leftMargin: 6
++        visible: !!root.shot
++        text: root.shot?.copied ? "Not saved: it is gone when you log out" : "Drag one into Discord or a folder"
++        font: Tokens.font.body.small
++        color: Colours.palette.m3outline
++    }
++
++    component Act: IconTextButton {
++        Layout.fillWidth: true
++        Layout.preferredWidth: 1
++        verticalPadding: Tokens.padding.small
++        inactiveColour: Colours.palette.m3surfaceContainerHigh
++        inactiveOnColour: Colours.palette.m3onSurface
++    }
++
++    component Picture: StyledRect {
++        id: pic
++
++        property var info
++        property bool on
++        property bool whole // All of it, instead of filling the space
++
++        signal clicked
++
++        radius: whole ? Tokens.rounding.large : Tokens.rounding.medium
++        color: Colours.palette.m3surfaceContainer
++        raised: true
++        opacity: drag.active ? 0.5 : 1
++
++        // What another program gets when you let go over it
++        Drag.active: drag.active
++        Drag.dragType: Drag.Automatic
++        Drag.supportedActions: Qt.CopyAction
++        Drag.proposedAction: Qt.CopyAction
++        Drag.mimeData: ({
++                "text/uri-list": Downloads.link(info?.path ?? "") + "\r\n"
++            })
++        Drag.onDragFinished: {
++            Extra.dragging = false;
++            root.popouts.hasCurrent = false;
++        }
++
++        ClipRect {
++            anchors.fill: parent
++            anchors.margins: pic.whole ? 8 : 0
++            radius: pic.whole ? Tokens.rounding.medium : pic.radius
++            color: "transparent"
++
++            Image {
++                anchors.fill: parent
++                source: pic.info ? Downloads.link(pic.info.path) : ""
++                sourceSize.width: pic.whole ? 920 : 240
++                fillMode: pic.whole ? Image.PreserveAspectFit : Image.PreserveAspectCrop
++                asynchronous: true
++                retainWhileLoading: true
++            }
++        }
++
++        Rectangle {
++            anchors.fill: parent
++            visible: !pic.whole
++            radius: pic.radius
++            color: "transparent"
++            border.width: pic.on ? 2 : 1
++            border.color: pic.on ? Colours.palette.m3primary : Qt.alpha(Colours.palette.m3onSurface, 0.12)
++        }
++
++        StateLayer {
++            radius: pic.radius
++            onClicked: pic.clicked()
++        }
++
++        DragHandler {
++            id: drag
++
++            target: null
++            onActiveChanged: {
++                if (active) {
++                    root.popouts.pinned = true;
++                    Extra.dragging = true;
++                }
++            }
++        }
++    }
++}
+diff --git a/modules/bar/popouts/SoundDevice.qml b/modules/bar/popouts/SoundDevice.qml
+new file mode 100644
+index 0000000..eadc7c6
+--- /dev/null
++++ b/modules/bar/popouts/SoundDevice.qml
+@@ -0,0 +1,96 @@
++// One speaker or microphone in a list. With "listen" it shows how loud it is right now.
++import QtQuick
++import QtQuick.Layouts
++import Quickshell.Services.Pipewire
++import Caelestia.Config
++import qs.components
++import qs.services
++
++StyledRect {
++    id: device
++
++    property PwNode node
++    property bool used
++    property bool listen // Shows how loud it is right now
++    readonly property var words: Audio.about(node)
++
++    signal clicked
++
++    Layout.fillWidth: true
++    implicitHeight: 48
++    radius: Tokens.rounding.large
++    color: used ? Colours.palette.m3surfaceContainerHighest : "transparent"
++
++    StateLayer {
++        radius: parent.radius
++        onClicked: device.clicked()
++    }
++
++    PwNodePeakMonitor {
++        id: level
++
++        node: device.listen ? device.node : null
++        enabled: device.listen
++    }
++
++    RowLayout {
++        anchors.fill: parent
++        anchors.leftMargin: 14
++        anchors.rightMargin: 14
++        spacing: 12
++
++        MaterialIcon {
++            text: device.words[2]
++            fill: 1
++            color: device.used ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
++        }
++
++        ColumnLayout {
++            Layout.fillWidth: true
++            spacing: 0
++
++            StyledText {
++                Layout.fillWidth: true
++                text: device.words[0]
++                textFormat: Text.PlainText
++                elide: Text.ElideRight
++            }
++
++            StyledText {
++                Layout.fillWidth: true
++                visible: text !== ""
++                text: device.words[1]
++                elide: Text.ElideRight
++                font: Tokens.font.label.medium
++                color: Colours.palette.m3onSurfaceVariant
++            }
++        }
++
++        StyledRect {
++            visible: device.listen
++            implicitWidth: 70
++            implicitHeight: 6
++            radius: 3
++            color: Qt.alpha(Colours.palette.m3onSurface, 0.18)
++
++            Rectangle {
++                width: parent.width * Math.min(1, Math.cbrt(Math.max(0, level.peak || 0)))
++                height: parent.height
++                radius: 3
++                color: Colours.palette.m3success
++
++                Behavior on width {
++                    NumberAnimation {
++                        duration: 80
++                    }
++                }
++            }
++        }
++
++        MaterialIcon {
++            visible: text !== ""
++            text: device.used ? "check" : ""
++            color: device.used ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
 +        }
 +    }
 +}
@@ -12786,10 +14194,10 @@ index 0000000..f28289c
 +}
 diff --git a/modules/bar/popouts/ToolsMenu.qml b/modules/bar/popouts/ToolsMenu.qml
 new file mode 100644
-index 0000000..048c30b
+index 0000000..1ce9fe0
 --- /dev/null
 +++ b/modules/bar/popouts/ToolsMenu.qml
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,95 @@
 +pragma ComponentBehavior: Bound
 +
 +// All the small tools and switches in one place.
@@ -12805,9 +14213,21 @@ index 0000000..048c30b
 +    id: root
 +
 +    required property PopoutState popouts
-+    readonly property var rows: [["screenshot", "text", "colour", "pin", "clipboard", "emoji", "notes"], ["call", "sounds", "downloads", "github", "obs", "phone", "usage"], ["desktops", "wallpapers", "displays", "updates", "keys", "welcome", "fix"]]
++    readonly property var rows: [["screenshot", "shots", "text", "colour", "pin", "clipboard", "emoji", "notes"], ["mixer", "mic", "call", "sounds", "obs", "phone", "downloads", "github"], ["desktops", "wallpapers", "displays", "usage", "updates", "keys", "welcome", "fix"]]
++    readonly property var others: [
++        {
++            id: "updates",
++            name: "Updates",
++            icon: "arrow_circle_up"
++        },
++        {
++            id: "mixer",
++            name: "Sound",
++            icon: "volume_up"
++        }
++    ]
 +
-+    width: 620
++    width: 690
 +    spacing: 6
 +
 +    MenuHead {
@@ -12824,16 +14244,12 @@ index 0000000..048c30b
 +    GridLayout {
 +        Layout.fillWidth: true
 +        Layout.topMargin: 8
-+        columns: 7
++        columns: 8
 +        rowSpacing: 2
 +        columnSpacing: 0
 +
 +        Repeater {
-+            model: [].concat(...root.rows).map(id => id === "updates" ? ({
-+                        id: "updates",
-+                        name: "Updates",
-+                        icon: "arrow_circle_up"
-+                    }) : Extra.tools.find(t => t.id === id)).filter(t => t)
++            model: [].concat(...root.rows).map(id => Extra.tools.find(t => t.id === id) ?? root.others.find(t => t.id === id)).filter(t => t)
 +
 +            Tile {}
 +        }
@@ -12852,7 +14268,7 @@ index 0000000..048c30b
 +        StateLayer {
 +            radius: Tokens.rounding.large
 +            onClicked: {
-+                if (!["notes", "displays", "usage", "welcome", "fix", "updates"].includes(tile.modelData.id) && !tile.modelData.app) // Those replace this one
++                if (!["notes", "displays", "usage", "welcome", "fix", "updates", "shots", "mic", "mixer"].includes(tile.modelData.id) && !tile.modelData.app) // Those replace this one
 +                    root.popouts.hasCurrent = false;
 +                Extra.openTool(tile.modelData.id);
 +            }
@@ -13710,10 +15126,10 @@ index 68f85a1..1c22fc3 100644
              easing: root.animCurve
 diff --git a/modules/clipboard/BarKeys.qml b/modules/clipboard/BarKeys.qml
 new file mode 100644
-index 0000000..bb24e30
+index 0000000..2bead6b
 --- /dev/null
 +++ b/modules/clipboard/BarKeys.qml
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,47 @@
 +// Keys and start menu entries for menus in the bar.
 +import QtQuick
 +import Quickshell
@@ -13735,6 +15151,22 @@ index 0000000..bb24e30
 +        name: "notes"
 +        description: "Quick notes"
 +        onPressed: Extra.popoutRequested("notes")
++    }
++
++    // qmllint disable unresolved-type
++    CustomShortcut {
++        // qmllint enable unresolved-type
++        name: "shots"
++        description: "Screenshots"
++        onPressed: Extra.popoutRequested("shots")
++    }
++
++    // qmllint disable unresolved-type
++    CustomShortcut {
++        // qmllint enable unresolved-type
++        name: "mic"
++        description: "Microphone"
++        onPressed: Extra.popoutRequested("mic")
 +    }
 +
 +    Connections {
@@ -14692,7 +16124,7 @@ index 0000000..c05df6b
 +}
 diff --git a/modules/clipboard/Keys.qml b/modules/clipboard/Keys.qml
 new file mode 100644
-index 0000000..d33a862
+index 0000000..adcc6d4
 --- /dev/null
 +++ b/modules/clipboard/Keys.qml
 @@ -0,0 +1,301 @@
@@ -14750,7 +16182,7 @@ index 0000000..d33a862
 +            {
 +                title: "Screen",
 +                icon: "screenshot_region",
-+                rows: [["Super+Shift+S", "Screenshot of a part"], ["Super+Shift+R", "Record a part, again to stop"], ["Print", "Screenshot of everything"], ["Super+Shift+T", "Copy text from the screen"], ["Super+Shift+C", "Pick a colour"], ["Super+Plus", "Zoom in"], ["Super+Minus", "Zoom out"]]
++                rows: [["Right-click", "On the desktop: menu", "mouse"], ["Super+Shift+S", "Screenshot of a part"], ["Super+Shift+R", "Record a part, again to stop"], ["Print", "Screenshot of everything"], ["Super+Shift+T", "Copy text from the screen"], ["Super+Shift+C", "Pick a colour"], ["Super+Plus", "Zoom in"], ["Super+Minus", "Zoom out"]]
 +            },
 +            {
 +                title: "Sound",
@@ -14781,7 +16213,7 @@ index 0000000..d33a862
 +    }
 +
 +    function works(row: var): bool {
-+        return !bound || bound.includes(code(row));
++        return !bound || row[2] === "mouse" || bound.includes(code(row));
 +    }
 +
 +    function matches(row: var): bool {
@@ -19426,10 +20858,10 @@ index 0000000..86229b0
 +}
 diff --git a/modules/dock/StartMenu.qml b/modules/dock/StartMenu.qml
 new file mode 100644
-index 0000000..3c4d80c
+index 0000000..804c29f
 --- /dev/null
 +++ b/modules/dock/StartMenu.qml
-@@ -0,0 +1,945 @@
+@@ -0,0 +1,1017 @@
 +pragma ComponentBehavior: Bound
 +
 +// Laid out like the KDE start menu: favourites and categories, places, power.
@@ -19612,7 +21044,18 @@ index 0000000..3c4d80c
 +                file: path
 +            });
 +        }
-+        of("Files", done);
++        done = of("Files", done);
++        // Flathub last, so Enter never means an app you do not have while there is something else
++        const have = Extra.apps.map(a => a.name.toLowerCase());
++        for (const a of Store.found.filter(a => Store.jobs[a.id] || !have.includes(a.name.toLowerCase())))
++            out.push({
++                name: a.name,
++                sub: a.summary,
++                icon: a.icon ? Downloads.link(a.icon) : Quickshell.iconPath("application-x-executable"),
++                checked: a.checked,
++                store: a
++            });
++        of("Get it from Flathub", done);
 +        return out;
 +    }
 +
@@ -19633,6 +21076,7 @@ index 0000000..3c4d80c
 +        onTriggered: {
 +            const q = input.text.trim().toLowerCase();
 +            finder.running = false;
++            Store.look(q);
 +            if (q.length < 3 || /["\\/]/.test(q))
 +                return;
 +            finder.q = q;
@@ -19673,6 +21117,13 @@ index 0000000..3c4d80c
 +            return;
 +        if (item.stop) {
 +            Timers.remove(item.stop);
++            return;
++        }
++        if (item.store) {
++            const open = Store.jobs[item.store.id] === "done";
++            Store.press(item.store);
++            if (open)
++                dock.close();
 +            return;
 +        }
 +        if (item.timer)
@@ -19804,6 +21255,8 @@ index 0000000..3c4d80c
 +            onTextChanged: {
 +                found.currentIndex = 0;
 +                root.files = [];
++                Store.found = [];
++                Store.armed = "";
 +                lookSoon.restart();
 +            }
 +            Keys.onUpPressed: root.searching ? found.decrementCurrentIndex() : grid.moveCurrentIndexUp()
@@ -19936,7 +21389,7 @@ index 0000000..3c4d80c
 +            onClicked: e => {
 +                if (e.button === Qt.LeftButton)
 +                    root.start(hit.modelData);
-+                else if (hit.modelData.file)
++                else if (hit.modelData.file || hit.modelData.store)
 +                    root.askFor(hit, e, hit.modelData);
 +                else if (hit.modelData.id)
 +                    root.askFor(hit, e, hit.modelData);
@@ -19976,6 +21429,47 @@ index 0000000..3c4d80c
 +                source: hit.modelData.icon ?? ""
 +            }
 +
++            // Only for apps you do not have yet
++            StyledRect {
++                id: get
++
++                readonly property string word: hit.modelData.store ? Store.word(hit.modelData.store.id) : ""
++
++                visible: word !== ""
++                anchors.right: parent.right
++                anchors.rightMargin: 10
++                anchors.verticalCenter: line.verticalCenter
++                width: getText.implicitWidth + 26
++                height: 30
++                radius: 15
++                raised: true
++                color: word === "Sure?" || word === "Open" ? Colours.palette.m3primary : Colours.palette.m3surfaceContainerHighest
++
++                StyledText {
++                    id: getText
++
++                    anchors.centerIn: parent
++                    text: get.word
++                    font: Tokens.font.label.medium
++                    color: get.word === "Sure?" || get.word === "Open" ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
++                }
++
++                SequentialAnimation on opacity {
++                    running: get.visible && get.word === "Installing"
++                    loops: Animation.Infinite
++                    alwaysRunToEnd: true
++
++                    NumberAnimation {
++                        to: 0.45
++                        duration: 700
++                    }
++                    NumberAnimation {
++                        to: 1
++                        duration: 700
++                    }
++                }
++            }
++
 +            MaterialIcon {
 +                visible: !!hit.modelData.glyph
 +                x: 27 - width / 2
@@ -19988,7 +21482,7 @@ index 0000000..3c4d80c
 +            Column {
 +                anchors.left: parent.left
 +                anchors.leftMargin: 54
-+                anchors.right: parent.right
++                anchors.right: get.visible ? get.left : parent.right
 +                anchors.rightMargin: 12
 +                anchors.verticalCenter: line.verticalCenter
 +
@@ -20321,6 +21815,16 @@ index 0000000..3c4d80c
 +            width: parent.width - 12
 +
 +            MenuRow {
++                visible: !!root.asked?.store
++                text: "Look at it on Flathub"
++                icon: "open_in_new"
++                onClicked: {
++                    Extra.run("xdg-open", `https://flathub.org/apps/${root.asked.store.id}`);
++                    root.dock.close();
++                }
++            }
++
++            MenuRow {
 +                visible: !!root.asked?.file
 +                text: "Show in folder"
 +                icon: "folder_open"
@@ -20341,7 +21845,7 @@ index 0000000..3c4d80c
 +            }
 +
 +            MenuRow {
-+                visible: !root.asked?.file && !root.asked?.drive
++                visible: !root.asked?.file && !root.asked?.drive && !root.asked?.store
 +                text: Extra.favourites.includes(root.asked?.id) ? "Remove from favorites" : "Add to favorites"
 +                icon: "bookmark"
 +                onClicked: {
@@ -20351,7 +21855,7 @@ index 0000000..3c4d80c
 +            }
 +
 +            MenuRow {
-+                visible: !root.asked?.file && !root.asked?.drive
++                visible: !root.asked?.file && !root.asked?.drive && !root.asked?.store
 +                text: Extra.pins.includes(root.asked?.id) ? "Unpin from taskbar" : "Pin to taskbar"
 +                icon: "keep"
 +                onClicked: {
@@ -23429,10 +24933,18 @@ index 0000000..1594740
 +    }
 +}
 diff --git a/modules/session/Content.qml b/modules/session/Content.qml
-index 1b16e2f..f7ed3fe 100644
+index 1b16e2f..4d78295 100644
 --- a/modules/session/Content.qml
 +++ b/modules/session/Content.qml
-@@ -22,6 +22,7 @@ Column {
+@@ -7,6 +7,7 @@ import Caelestia.Config
+ import Caelestia.Services
+ import qs.components
+ import qs.components.controls
++import qs.modules.bar.popouts
+ import qs.services
+ import qs.utils
+ 
+@@ -22,6 +23,7 @@ Column {
      SessionButton {
          id: logout
  
@@ -23440,24 +24952,27 @@ index 1b16e2f..f7ed3fe 100644
          icon: Config.session.icons.logout
          command: Config.session.commands.logout
  
-@@ -42,6 +43,7 @@ Column {
+@@ -42,6 +44,8 @@ Column {
      SessionButton {
          id: shutdown
  
 +        name: "Shut down"
++        hot: true
          icon: Config.session.icons.shutdown
          command: Config.session.commands.shutdown
  
-@@ -53,7 +55,7 @@ Column {
+@@ -53,8 +57,8 @@ Column {
          active: Config.paths.sessionGif.trim() !== ""
  
          sourceComponent: AnimatedImage {
 -            width: Tokens.sizes.session.button
-+            width: Tokens.sizes.session.button + 12
-             height: Tokens.sizes.session.button
+-            height: Tokens.sizes.session.button
++            width: Tokens.sizes.session.button + 24
++            height: Tokens.sizes.session.button + 12
              sourceSize.width: width * ((QsWindow.window as QsWindow)?.devicePixelRatio ?? 1)
  
-@@ -68,6 +70,7 @@ Column {
+             playing: visible
+@@ -68,6 +72,7 @@ Column {
      SessionButton {
          id: hibernate
  
@@ -23465,15 +24980,16 @@ index 1b16e2f..f7ed3fe 100644
          icon: Config.session.icons.hibernate
          command: Config.session.commands.hibernate
  
-@@ -78,6 +81,7 @@ Column {
+@@ -78,6 +83,8 @@ Column {
      SessionButton {
          id: reboot
  
 +        name: "Restart"
++        hot: true
          icon: Config.session.icons.reboot
          command: Config.session.commands.reboot
  
-@@ -88,21 +92,41 @@ Column {
+@@ -88,21 +95,55 @@ Column {
          id: button
  
          required property list<string> command
@@ -23485,16 +25001,20 @@ index 1b16e2f..f7ed3fe 100644
          }
  
 -        implicitWidth: Tokens.sizes.session.button
-+        implicitWidth: Tokens.sizes.session.button + 12
-         implicitHeight: Tokens.sizes.session.button
-+        label.anchors.verticalCenterOffset: -9
+-        implicitHeight: Tokens.sizes.session.button
++        property bool hot // Everything closes, so it turns red
  
 -        inactiveColour: activeFocus ? Colours.palette.m3secondaryContainer : Colours.tPalette.m3surfaceContainer
 -        inactiveOnColour: activeFocus ? Colours.palette.m3onSecondaryContainer : Colours.palette.m3onSurface
+-        radius: pressed ? Tokens.rounding.medium : activeFocus ? Tokens.rounding.extraLarge : Tokens.rounding.largeIncreased
++        implicitWidth: Tokens.sizes.session.button + 24
++        implicitHeight: Tokens.sizes.session.button + 12
++        label.visible: false // Drawn on its badge instead
++
 +        // The one that Enter takes is easy to see, and the mouse picks it too
-+        inactiveColour: activeFocus ? Colours.palette.m3primary : Colours.tPalette.m3surfaceContainer
-+        inactiveOnColour: activeFocus ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
-         radius: pressed ? Tokens.rounding.medium : activeFocus ? Tokens.rounding.extraLarge : Tokens.rounding.largeIncreased
++        inactiveColour: activeFocus ? (hot ? Colours.palette.m3errorContainer : Colours.palette.m3surfaceContainerHighest) : Colours.palette.m3surfaceContainer
++        inactiveOnColour: activeFocus && hot ? Colours.palette.m3onErrorContainer : Colours.palette.m3onSurface
++        radius: pressed ? Tokens.rounding.medium : Tokens.rounding.largeIncreased
          font: Tokens.font.icon.builders.large.scale(1.3).build()
          onClicked: exec()
  
@@ -23505,14 +25025,26 @@ index 1b16e2f..f7ed3fe 100644
 +            }
 +        }
 +
-+        // What it does, or you have to guess from the picture
-+        StyledText {
-+            anchors.horizontalCenter: parent.horizontalCenter
-+            anchors.bottom: parent.bottom
-+            anchors.bottomMargin: 9
-+            text: button.name
-+            font: Tokens.font.body.small
-+            color: button.onColour
++        // The picture, and what it does
++        Column {
++            anchors.centerIn: parent
++            spacing: 7
++
++            IconBadge {
++                anchors.horizontalCenter: parent.horizontalCenter
++                size: 46
++                icon: button.icon
++                on: button.activeFocus
++                color: !on ? Colours.palette.m3secondaryContainer : button.hot ? Colours.palette.m3error : Colours.palette.m3primary
++                symbol.color: !on ? Colours.palette.m3primary : button.hot ? Colours.palette.m3onError : Colours.palette.m3onPrimary
++            }
++
++            StyledText {
++                anchors.horizontalCenter: parent.horizontalCenter
++                text: button.name
++                font: Tokens.font.body.small
++                color: button.onColour
++            }
 +        }
 +
          Keys.onEnterPressed: exec()
@@ -24994,10 +26526,10 @@ index 0000000..ba566f7
 +}
 diff --git a/services/Extra.qml b/services/Extra.qml
 new file mode 100644
-index 0000000..ff3ac6c
+index 0000000..bc7e563
 --- /dev/null
 +++ b/services/Extra.qml
-@@ -0,0 +1,814 @@
+@@ -0,0 +1,828 @@
 +pragma Singleton
 +pragma ComponentBehavior: Bound
 +
@@ -25102,6 +26634,7 @@ index 0000000..ff3ac6c
 +    signal popoutOffered(name: string) // Shows a menu for a moment, without taking the keyboard from a game
 +    signal menuRequested(name: string) // From the start menu
 +    signal settingsRequested(page: string, screen: var) // The gear of a menu
++    signal desktopClicked(screen: var, x: real, y: real) // Right click on the empty desktop
 +    signal popoutRequested(name: string) // Opens or closes a menu that grows out of the bar
 +    property string openPopout // The one that is open now
 +    readonly property var cards: ({}) // Name to MenuCard
@@ -25115,6 +26648,18 @@ index 0000000..ff3ac6c
 +            name: "Screenshot",
 +            icon: "screenshot_region",
 +            words: "picture screen snip capture"
++        },
++        {
++            id: "shots",
++            name: "Gallery",
++            icon: "photo_library",
++            words: "screenshots pictures newest last copied"
++        },
++        {
++            id: "mic",
++            name: "Microphone",
++            icon: "mic",
++            words: "mic voice input level listening who hears webcam"
 +        },
 +        {
 +            id: "text",
@@ -25343,6 +26888,7 @@ index 0000000..ff3ac6c
 +        const keys = {
 +            screenshot: "screenshotFreeze",
 +            text: "screenshotText",
++            record: "record",
 +            clipboard: "clipboard",
 +            emoji: "emoji",
 +            desktops: "overview",
@@ -27425,6 +28971,97 @@ index 0000000..6dba371
 +        target: "share"
 +    }
 +}
+diff --git a/services/Shots.qml b/services/Shots.qml
+new file mode 100644
+index 0000000..7f47efd
+--- /dev/null
++++ b/services/Shots.qml
+@@ -0,0 +1,85 @@
++pragma Singleton
++
++// Your newest screenshots, for their menu. The files are read and moved by assets/shots.py
++import QtQuick
++import Quickshell
++import Quickshell.Io
++import qs.services
++import qs.utils
++
++Singleton {
++    id: root
++
++    property var shots: []
++    property string folder
++    property bool loaded
++    property bool fresh // Just made one: its icon is in the bar for a while
++
++    function look(): void {
++        reader.running = true;
++    }
++
++    function copy(shot: var): void {
++        Extra.run("sh", "-c", 'wl-copy --type "$2" <"$1"', "sh", shot.path, shot.type);
++    }
++
++    function copyFile(shot: var): void {
++        Extra.run("wl-copy", "-t", "text/uri-list", Downloads.link(shot.path));
++    }
++
++    function edit(shot: var): void {
++        Extra.run("swappy", "-f", shot.path);
++    }
++
++    function act(what: string, shot: var): void {
++        worker.running = false;
++        worker.command = ["python3", "-B", Quickshell.shellPath("assets/shots.py"), what, shot.path];
++        worker.running = true;
++    }
++
++    Process {
++        id: worker
++
++        onExited: root.look()
++    }
++
++    Process {
++        id: reader
++
++        command: ["python3", "-B", Quickshell.shellPath("assets/shots.py"), "list"]
++        stdout: StdioCollector {
++            onStreamFinished: {
++                try {
++                    const news = JSON.parse(text);
++                    root.folder = news.folder;
++                    root.shots = news.shots;
++                } catch (e) {
++                    console.warn("Could not look for screenshots");
++                }
++                root.loaded = true;
++            }
++        }
++    }
++
++    Timer {
++        id: old
++
++        interval: 180000
++        onTriggered: root.fresh = false
++    }
++
++    // shot.sh writes the time in here
++    FileView {
++        path: `${Paths.state}/last-shot.txt`
++        printErrors: false
++        watchChanges: true
++        onFileChanged: reload()
++        onLoaded: {
++            if (Math.abs(Date.now() / 1000 - Number(text())) > 10)
++                return; // From before
++            root.fresh = true;
++            old.restart();
++            root.look();
++        }
++    }
++}
 diff --git a/services/Sounds.qml b/services/Sounds.qml
 new file mode 100644
 index 0000000..a8f9290
@@ -27690,6 +29327,146 @@ index 0000000..1774c59
 +        script: "spotify.py"
 +        wanted: root.open || root.users > 0
 +        onHeard: news => root.status = news
++    }
++}
+diff --git a/services/Store.qml b/services/Store.qml
+new file mode 100644
+index 0000000..a55bf7b
+--- /dev/null
++++ b/services/Store.qml
+@@ -0,0 +1,134 @@
++pragma Singleton
++
++// Apps from Flathub that you do not have yet: finding them for the start menu, and installing them.
++import QtQuick
++import Quickshell
++import Quickshell.Io
++import qs.services
++
++Singleton {
++    id: root
++
++    property var found: []
++    property var jobs: ({}) // App id to "wait", "run", "done" or "failed"
++    property var queue: []
++    property string armed // Was clicked once, the second click installs it
++
++    function look(text: string): void {
++        const q = text.trim().toLowerCase();
++        finder.running = false;
++        finder.q = q;
++        if (q.length < 3 || !/^[\w .+-]+$/.test(q) || !/[a-z]/.test(q)) {
++            found = [];
++            return;
++        }
++        finder.running = true;
++    }
++
++    function word(id: string): string {
++        return ({
++                wait: "Waiting",
++                run: "Installing",
++                done: "Open",
++                failed: "Try again"
++            })[jobs[id]] ?? (armed === id ? "Sure?" : "Install");
++    }
++
++    function press(app: var): void {
++        const state = jobs[app.id];
++        if (state === "wait" || state === "run")
++            return;
++        if (state === "done") {
++            Extra.launch(app.id);
++            return;
++        }
++        if (armed !== app.id) {
++            armed = app.id;
++            unsure.restart();
++            return;
++        }
++        armed = "";
++        mark(app.id, "wait");
++        queue = [...queue, app];
++        next();
++    }
++
++    function mark(id: string, state: string): void {
++        jobs = Object.assign({}, jobs, {
++            [id]: state
++        });
++    }
++
++    function next(): void {
++        if (installer.running || !queue.length)
++            return;
++        installer.app = queue[0];
++        queue = queue.slice(1);
++        installer.said = "";
++        mark(installer.app.id, "run");
++        installer.running = true;
++    }
++
++    Timer {
++        id: unsure
++
++        interval: 4000
++        onTriggered: root.armed = ""
++    }
++
++    Process {
++        id: finder
++
++        property string q
++
++        command: ["python3", "-B", Quickshell.shellPath("assets/store.py"), "search", q]
++        stdout: StdioCollector {
++            onStreamFinished: {
++                try {
++                    const news = JSON.parse(text);
++                    if (news.q === finder.q)
++                        root.found = news.apps;
++                } catch (e) {} // Stopped, because you typed on
++            }
++        }
++    }
++
++    Process {
++        id: installer
++
++        property var app
++        property string said
++
++        command: ["flatpak", "install", "-y", "--noninteractive", app?.where === "user" ? "--user" : "--system", "flathub", app?.id ?? ""]
++        stderr: SplitParser {
++            onRead: line => {
++                if (line.trim())
++                    installer.said = line.trim();
++            }
++        }
++        onExited: code => {
++            const app = installer.app;
++            root.mark(app.id, code === 0 ? "done" : "failed");
++            let n = null;
++            n = Notifs.push({
++                summary: code === 0 ? `${Extra.plain(app.name)} is installed` : `${Extra.plain(app.name)} could not be installed`,
++                body: Extra.plain(code === 0 ? "You find it in the start menu" : installer.said || "Is the internet there?"),
++                appName: "Flathub",
++                image: app.icon ? Downloads.link(app.icon) : Quickshell.iconPath("system-software-install", true),
++                startExpanded: true,
++                expireTimeout: 10000,
++                actions: code === 0 ? [
++                    {
++                        identifier: "Open",
++                        text: "Open",
++                        invoke: () => {
++                            Extra.launch(app.id);
++                            n.close();
++                        }
++                    }
++                ] : []
++            });
++            Qt.callLater(root.next);
++        }
 +    }
 +}
 diff --git a/services/Themes.qml b/services/Themes.qml
@@ -28330,7 +30107,7 @@ index 9a8bdac..152d23b 100644
          }
      }
 diff --git a/shell.qml b/shell.qml
-index 7923d41..9f50319 100644
+index 7923d41..bf82a04 100644
 --- a/shell.qml
 +++ b/shell.qml
 @@ -10,8 +10,14 @@ import Caelestia.Config
@@ -28364,8 +30141,11 @@ index 7923d41..9f50319 100644
  
          if (GlobalConfig.utilities.vpn.enabled)
              VPN;
-@@ -44,6 +59,17 @@ ShellRoot {
+@@ -42,8 +57,20 @@ ShellRoot {
+ 
+     // Modules
      Background {}
++    DesktopMenu {}
      Drawers {}
      AreaPicker {}
 +    Switcher {}
@@ -28382,9 +30162,23 @@ index 7923d41..9f50319 100644
  
      Loader {
          active: Config.lock.enabled
-@@ -56,4 +82,5 @@ ShellRoot {
+@@ -56,4 +83,5 @@ ShellRoot {
      GameMode {}
      IdleInhibit {}
      IdleMonitors {}
 +    RestoreApps {}
  }
+diff --git a/utils/Icons.qml b/utils/Icons.qml
+index a86f662..c2d290a 100644
+--- a/utils/Icons.qml
++++ b/utils/Icons.qml
+@@ -93,7 +93,8 @@ Singleton {
+         [["audio"], "speaker"],
+         [["phone"], "smartphone"],
+         [["mouse"], "mouse"],
+-        [["keyboard"], "keyboard"]
++        [["keyboard"], "keyboard"],
++        [["gaming"], "sports_esports"]
+     ]
+ 
+     readonly property var notifIconRules: [
