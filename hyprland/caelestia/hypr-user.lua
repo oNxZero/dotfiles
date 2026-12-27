@@ -56,13 +56,19 @@ end)
 -- Super+S: hides all windows of this desktop on both monitors, again brings them back exactly as they were.
 -- They stay where they are: every monitor only shows an empty desktop that knows which one belongs back
 local function put_away(ws) return ws and tonumber((ws.name or ""):match("^hidden%-(%d+)$")) end
+-- Not like going to another desktop: the windows sink towards the taskbar and fade, like minimizing in KDE, and rise again
+local function sinking(way, switch)
+    hl.animation({ leaf = "workspaces", enabled = true, speed = 3, bezier = "standard", style = "slidefadevert " .. way })
+    switch()
+    hl.timer(function() hl.animation({ leaf = "workspaces", enabled = true, speed = 5, bezier = "standard" }) end, { timeout = 350, type = "oneshot" })
+end
 local function bring_back()
     local found = false
     for _, m in ipairs(hl.get_monitors()) do
         local id = put_away(m.active_workspace)
         if id then
             found = true
-            m:set_workspace(id)
+            sinking("-20%", function() m:set_workspace(id) end)
         end
     end
     return found
@@ -82,7 +88,9 @@ hl.bind("SUPER + S", function()
         end
     end
     if not any then return end
-    for _, d in ipairs(desks) do d[1]:set_workspace("name:hidden-" .. d[2]) end
+    sinking("20%", function()
+        for _, d in ipairs(desks) do d[1]:set_workspace("name:hidden-" .. d[2]) end
+    end)
 end)
 -- A window that opens while everything is hidden, or comes back from being minimized, belongs to the real desktop
 local function not_here(win)
