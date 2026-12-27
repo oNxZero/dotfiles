@@ -202,6 +202,8 @@ hl.bind("SUPER + SHIFT + W", hl.dsp.global("caelestia:wallpaperPicker"))
 -- Super+Shift+D: displays, Super+Shift+N: quick notes
 hl.bind("SUPER + SHIFT + D", hl.dsp.global("caelestia:displays"))
 hl.bind("SUPER + SHIFT + N", hl.dsp.global("caelestia:notes"))
+hl.bind("SUPER + SHIFT + B", hl.dsp.global("caelestia:shots")) -- Newest screenshots
+hl.bind("SUPER + SHIFT + V", hl.dsp.global("caelestia:mic")) -- Microphone
 -- Super+Escape: what uses the PC
 hl.bind("SUPER + Escape", hl.dsp.global("caelestia:usage"))
 -- Super+O: quick toggles, also with the mouse in the bottom right corner

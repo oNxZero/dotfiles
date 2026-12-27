@@ -2447,12 +2447,12 @@ index 0000000..9c21cde
 +normal()
 diff --git a/assets/shot.sh b/assets/shot.sh
 new file mode 100644
-index 0000000..94c6102
+index 0000000..6881962
 --- /dev/null
 +++ b/assets/shot.sh
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,40 @@
 +#!/bin/bash
-+# What happens with a screenshot: copy, save, edit or text. The picture in /tmp goes away afterwards.
++# What happens with a screenshot: copy, save or text. The picture in /tmp goes away afterwards.
 +# Copied ones stay in the screenshots menu until you log out, the newest twelve
 +pic="$2"
 +told() { # So the menu and its icon in the bar know
@@ -2488,10 +2488,6 @@ index 0000000..94c6102
 +    wl-copy --type image/png <"$to"
 +    told
 +    [ "$(notify-send -a Screenshot -i "$to" -A default="Show it" "Screenshot saved" "In Pictures/Screenshots, and copied too")" = default ] && xdg-open "$dir"
-+    ;;
-+edit)
-+    swappy -f "$pic"
-+    rm -f "$pic"
 +    ;;
 +text) exec bash "${0%/*}/ocr.sh" "$pic" ;;
 +esac
@@ -6057,7 +6053,7 @@ index 76cc103..0907c06 100644
          }
      }
 diff --git a/modules/areapicker/Picker.qml b/modules/areapicker/Picker.qml
-index e7773b7..e3ea4a6 100644
+index e7773b7..a3008a8 100644
 --- a/modules/areapicker/Picker.qml
 +++ b/modules/areapicker/Picker.qml
 @@ -1,12 +1,14 @@
@@ -6116,7 +6112,7 @@ index e7773b7..e3ea4a6 100644
  
      property list<var> clients: {
          const mon = Hypr.monitorFor(screen);
-@@ -53,51 +57,105 @@ MouseArea {
+@@ -53,51 +57,108 @@ MouseArea {
          });
      }
  
@@ -6208,7 +6204,10 @@ index e7773b7..e3ea4a6 100644
 +        const l = Math.round(area.x);
 +        const t = Math.round(area.y);
 +        CUtils.saveItem(screencopy, tmpfile, Qt.rect(l, t, Math.round(area.x + area.width) - l, Math.round(area.y + area.height) - t), path => {
-+            Quickshell.execDetached(["bash", Quickshell.shellPath("assets/shot.sh"), root.action, path]);
++            if (root.action === "edit")
++                Extra.drawRequested(path, true, root.screen);
++            else
++                Quickshell.execDetached(["bash", Quickshell.shellPath("assets/shot.sh"), root.action, path]);
              closeAnim.start();
          });
      }
@@ -6249,7 +6248,7 @@ index e7773b7..e3ea4a6 100644
  
      Component.onCompleted: {
          Hypr.extras.refreshOptions();
-@@ -107,59 +165,98 @@ MouseArea {
+@@ -107,59 +168,98 @@ MouseArea {
              clients = clients;
  
          opacity = 1;
@@ -6386,7 +6385,7 @@ index e7773b7..e3ea4a6 100644
  
      SequentialAnimation {
          id: closeAnim
-@@ -169,28 +266,11 @@ MouseArea {
+@@ -169,28 +269,11 @@ MouseArea {
              property: "closing"
              value: true
          }
@@ -6420,7 +6419,7 @@ index e7773b7..e3ea4a6 100644
          }
          PropertyAction {
              target: root.loader
-@@ -205,7 +285,12 @@ MouseArea {
+@@ -205,7 +288,12 @@ MouseArea {
          stdout: StdioCollector {
              onStreamFinished: {
                  const pos = JSON.parse(text);
@@ -6434,7 +6433,7 @@ index e7773b7..e3ea4a6 100644
              }
          }
      }
-@@ -222,91 +307,267 @@ MouseArea {
+@@ -222,91 +310,278 @@ MouseArea {
              captureSource: root.screen
  
              onHasContentChanged: {
@@ -6577,28 +6576,18 @@ index e7773b7..e3ea4a6 100644
 +                    type: Anim.FastEffects
 +                }
 +            }
- 
--        color: "transparent"
--        radius: root.realRounding > 0 ? root.realRounding + root.realBorderWidth : 0
--        border.width: root.realBorderWidth
--        border.color: Colours.palette.m3primary
++
 +            Behavior on scale {
 +                Anim {
 +                    type: Anim.FastSpatial
 +                }
 +            }
- 
--        x: selectionRect.x - root.realBorderWidth
--        y: selectionRect.y - root.realBorderWidth
--        implicitWidth: selectionRect.implicitWidth + root.realBorderWidth * 2
--        implicitHeight: selectionRect.implicitHeight + root.realBorderWidth * 2
++
 +            MouseArea {
 +                anchors.fill: parent // Clicks between the buttons do not start a new selection
 +                hoverEnabled: true
 +            }
- 
--        Behavior on border.color {
--            CAnim {}
++
 +            Row {
 +                id: actions
 +
@@ -6658,13 +6647,28 @@ index e7773b7..e3ea4a6 100644
 +                IconButton {
 +                    anchors.verticalCenter: parent.verticalCenter
 +                    type: IconButton.Text
++                    icon: "photo_library" // The newest screenshots
++                    inactiveOnColour: Colours.palette.m3onSurfaceVariant
++                    onClicked: {
++                        closeAnim.start();
++                        Extra.popoutRequested("shots");
++                    }
++                }
++
++                IconButton {
++                    anchors.verticalCenter: parent.verticalCenter
++                    type: IconButton.Text
 +                    icon: "close"
 +                    inactiveOnColour: Colours.palette.m3onSurfaceVariant
 +                    onClicked: closeAnim.start()
 +                }
 +            }
 +        }
-+
+ 
+-        color: "transparent"
+-        radius: root.realRounding > 0 ? root.realRounding + root.realBorderWidth : 0
+-        border.width: root.realBorderWidth
+-        border.color: Colours.palette.m3primary
 +        StyledRect {
 +            anchors.horizontalCenter: parent.horizontalCenter
 +            anchors.bottom: parent.bottom
@@ -6680,10 +6684,16 @@ index e7773b7..e3ea4a6 100644
 +                    type: Anim.FastEffects
 +                }
 +            }
-+
+ 
+-        x: selectionRect.x - root.realBorderWidth
+-        y: selectionRect.y - root.realBorderWidth
+-        implicitWidth: selectionRect.implicitWidth + root.realBorderWidth * 2
+-        implicitHeight: selectionRect.implicitHeight + root.realBorderWidth * 2
 +            StyledText {
 +                id: help
-+
+ 
+-        Behavior on border.color {
+-            CAnim {}
 +                anchors.centerIn: parent
 +                text: root.loader.textOnly ? "Drag over the text you want to copy" : "Drag over a part, or click a window"
 +                font: Tokens.font.body.small
@@ -6924,10 +6934,10 @@ index e729427..f33dd35 100644
              }
 diff --git a/modules/background/DesktopMenu.qml b/modules/background/DesktopMenu.qml
 new file mode 100644
-index 0000000..2f4aa4b
+index 0000000..cd3cee3
 --- /dev/null
 +++ b/modules/background/DesktopMenu.qml
-@@ -0,0 +1,284 @@
+@@ -0,0 +1,294 @@
 +pragma ComponentBehavior: Bound
 +
 +// The menu of a right click on the empty desktop. A window of its own above everything, so no other window covers it.
@@ -7019,7 +7029,13 @@ index 0000000..2f4aa4b
 +            anchors.fill: menu
 +            radius: menu.radius
 +            opacity: menu.opacity
-+            scale: menu.scale
++            // From the same corner as the menu
++            transform: Scale {
++                origin.x: menu.toLeft ? menu.width : 0
++                origin.y: menu.upwards ? menu.height : 0
++                xScale: menu.scale
++                yScale: menu.scale
++            }
 +            color: Qt.alpha(Colours.palette.m3shadow, 0.55)
 +            blur: 28
 +            offset.y: 6
@@ -7041,7 +7057,7 @@ index 0000000..2f4aa4b
 +            border.color: Qt.alpha(Colours.palette.m3onSurface, 0.1)
 +            transformOrigin: upwards ? (toLeft ? Item.BottomRight : Item.BottomLeft) : (toLeft ? Item.TopRight : Item.TopLeft)
 +            opacity: 0
-+            scale: 0.92
++            scale: 0.6
 +
 +            states: State {
 +                when: root.open && menu.visible
@@ -7054,8 +7070,12 @@ index 0000000..2f4aa4b
 +
 +            transitions: Transition {
 +                Anim {
-+                    properties: "opacity,scale"
++                    property: "opacity"
 +                    type: Anim.FastEffects
++                }
++                Anim {
++                    property: "scale"
++                    type: root.open ? Anim.FastSpatial : Anim.FastEffects
 +                }
 +            }
 +
@@ -16124,7 +16144,7 @@ index 0000000..c05df6b
 +}
 diff --git a/modules/clipboard/Keys.qml b/modules/clipboard/Keys.qml
 new file mode 100644
-index 0000000..adcc6d4
+index 0000000..fa4cb77
 --- /dev/null
 +++ b/modules/clipboard/Keys.qml
 @@ -0,0 +1,301 @@
@@ -16163,7 +16183,7 @@ index 0000000..adcc6d4
 +            {
 +                title: "Menus",
 +                icon: "widgets",
-+                rows: [["Super+F1", "This list"], ["Super+V", "Clipboard"], ["Super+.", "Emojis", "64 period"], ["Super+O", "Quick toggles"], ["Super+M", "Sound"], ["Super+Shift+D", "Displays"], ["Super+Esc", "What uses the PC", "64 escape"], ["Super+Shift+N", "Quick notes"], ["Super+Shift+W", "Wallpapers"], ["Super+N", "Notifications"], ["Super+Shift+G", "All panels at once"], ["Super+L", "Lock"], ["Ctrl+Alt+Del", "Power menu", "12 delete"]]
++                rows: [["Super+F1", "This list"], ["Super+V", "Clipboard"], ["Super+.", "Emojis", "64 period"], ["Super+O", "Quick toggles"], ["Super+M", "Sound"], ["Super+Shift+D", "Displays"], ["Super+Esc", "What uses the PC", "64 escape"], ["Super+Shift+N", "Quick notes"], ["Super+Shift+V", "Microphone"], ["Super+Shift+W", "Wallpapers"], ["Super+N", "Notifications"], ["Super+Shift+G", "All panels at once"], ["Super+L", "Lock"], ["Ctrl+Alt+Del", "Power menu", "12 delete"]]
 +            }
 +        ],
 +        [
@@ -16182,7 +16202,7 @@ index 0000000..adcc6d4
 +            {
 +                title: "Screen",
 +                icon: "screenshot_region",
-+                rows: [["Right-click", "On the desktop: menu", "mouse"], ["Super+Shift+S", "Screenshot of a part"], ["Super+Shift+R", "Record a part, again to stop"], ["Print", "Screenshot of everything"], ["Super+Shift+T", "Copy text from the screen"], ["Super+Shift+C", "Pick a colour"], ["Super+Plus", "Zoom in"], ["Super+Minus", "Zoom out"]]
++                rows: [["Right-click", "On the desktop: menu", "mouse"], ["Super+Shift+S", "Screenshot of a part"], ["Super+Shift+B", "Newest screenshots"], ["Super+Shift+R", "Record a part, again to stop"], ["Print", "Screenshot of everything"], ["Super+Shift+T", "Copy text from the screen"], ["Super+Shift+C", "Pick a colour"], ["Super+Plus", "Zoom in"], ["Super+Minus", "Zoom out"]]
 +            },
 +            {
 +                title: "Sound",
@@ -21986,6 +22006,895 @@ index 0000000..fe555ec
 +        }
 +    }
 +}
+diff --git a/modules/draw/Draw.qml b/modules/draw/Draw.qml
+new file mode 100644
+index 0000000..64df8d6
+--- /dev/null
++++ b/modules/draw/Draw.qml
+@@ -0,0 +1,737 @@
++pragma ComponentBehavior: Bound
++
++// Draw on a screenshot: pen, marker, arrows, shapes, words, numbers, hide a part, cut it smaller. Then copy or save it.
++import QtQuick
++import QtQuick.Effects
++import QtQuick.Window
++import Quickshell
++import Quickshell.Io
++import Quickshell.Wayland
++import Caelestia
++import Caelestia.Config
++import qs.components
++import qs.components.containers
++import qs.components.controls
++import qs.services
++
++Scope {
++    id: root
++
++    property string path
++    property bool temp // Only made for this, goes away afterwards
++    property var screen
++
++    // Stays like you left it for the next one
++    property string tool: "pen"
++    property string last: "pen" // Cutting is done once, then this one is back
++    property string colour: "#ff3b30"
++    property int size: 1
++
++    readonly property var tools: [
++        ["pen", "Pen", "P", "edit"],
++        ["marker", "Marker", "M", "ink_highlighter"],
++        ["arrow", "Arrow", "A", "arrow_outward"],
++        ["line", "Line", "L", "horizontal_rule"],
++        ["box", "Box", "B", "rectangle"],
++        ["circle", "Circle", "O", "circle"],
++        ["text", "Text", "T", "title"],
++        ["number", "Numbers, one more with every click", "N", "counter_1"],
++        ["hide", "Hide a part", "H", "blur_on"],
++        ["crop", "Cut it smaller", "C", "crop"]
++    ]
++    readonly property var colours: ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#0a84ff", "#ffffff", "#111111"]
++
++    function start(path: string, temp: bool, screen: var): void {
++        if (root.path) {
++            if (temp)
++                Extra.run("rm", "-f", path);
++            return; // Still busy with another one
++        }
++        root.temp = temp;
++        if (tool === "crop")
++            tool = last;
++        root.screen = screen ?? Quickshell.screens.find(s => Hypr.monitorFor(s) === Hypr.focusedMonitor) ?? Quickshell.screens[0];
++        root.path = path;
++    }
++
++    function end(): void {
++        if (temp && path)
++            Extra.run("rm", "-f", path);
++        path = "";
++    }
++
++    Connections {
++        function onDrawRequested(path: string, temp: bool, screen: var): void {
++            root.start(path, temp, screen);
++        }
++
++        target: Extra
++    }
++
++    IpcHandler {
++        function open(path: string): void {
++            root.start(path, false, null);
++        }
++
++        target: "draw"
++    }
++
++    LazyLoader {
++        active: root.path !== ""
++
++        StyledWindow {
++            id: win
++
++            property bool shown
++            property bool saving
++            property bool sure // Closing would lose what you drew
++
++            // Every step, so undo also brings back what the bin took
++            property var steps: [[]]
++            property int step
++            readonly property var marks: steps[step]
++            property var live: null // The one you are drawing now
++            property int nextId
++
++            readonly property rect whole: Qt.rect(0, 0, board.width, board.height)
++            readonly property rect crop: marks.filter(m => m.type === "crop").pop()?.area ?? whole
++            readonly property real fit: Math.min((width - 80) / Math.max(1, crop.width), (height - 190) / Math.max(1, crop.height), 2)
++
++            function add(mark: var): void {
++                mark.id = nextId++;
++                put([...marks, mark]);
++            }
++
++            function put(next: var): void {
++                steps = [...steps.slice(0, step + 1), next];
++                step = steps.length - 1;
++            }
++
++            function undo(): void {
++                if (words.visible)
++                    words.drop();
++                else if (step > 0)
++                    step--;
++            }
++
++            function redo(): void {
++                if (step < steps.length - 1)
++                    step++;
++            }
++
++            function pick(tool: string): void {
++                words.done();
++                if (root.tool !== "crop")
++                    root.last = root.tool;
++                root.tool = tool;
++            }
++
++            function leave(): void {
++                if (step > 0 && !sure) {
++                    sure = true;
++                    unsure.restart();
++                    return;
++                }
++                shown = false;
++            }
++
++            function finish(what: string): void {
++                if (saving || picture.status !== Image.Ready)
++                    return;
++                words.done();
++                live = null;
++                saving = true;
++                // One frame later, so the last word is in it
++                Qt.callLater(() => CUtils.saveItem(board, Qt.resolvedUrl(`/tmp/caelestia-draw-${Quickshell.processId}-${Date.now()}.png`), Qt.rect(Math.round(crop.x), Math.round(crop.y), Math.round(crop.width), Math.round(crop.height)), file => {
++                    Extra.run("bash", Quickshell.shellPath("assets/shot.sh"), what, file);
++                    shown = false;
++                }, () => {
++                    saving = false;
++                }));
++            }
++
++            screen: root.screen
++            name: "draw"
++            WlrLayershell.layer: WlrLayer.Overlay
++            WlrLayershell.exclusionMode: ExclusionMode.Ignore
++            WlrLayershell.keyboardFocus: shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
++
++            anchors.top: true
++            anchors.bottom: true
++            anchors.left: true
++            anchors.right: true
++
++            Component.onCompleted: shown = picture.status !== Image.Error
++
++            Timer {
++                running: !win.shown
++                interval: 220
++                onTriggered: root.end()
++            }
++
++            Timer {
++                id: unsure
++
++                interval: 3000
++                onTriggered: win.sure = false
++            }
++
++            FocusScope {
++                id: keys
++
++                anchors.fill: parent
++                focus: true
++                opacity: win.shown ? 1 : 0
++
++                Keys.onPressed: event => {
++                    const ctrl = event.modifiers & Qt.ControlModifier;
++                    const letter = event.text.toUpperCase();
++                    const tool = root.tools.find(t => t[2] === letter);
++                    if (event.key === Qt.Key_Escape)
++                        win.leave();
++                    else if (ctrl && event.key === Qt.Key_Z)
++                        event.modifiers & Qt.ShiftModifier ? win.redo() : win.undo();
++                    else if (ctrl && event.key === Qt.Key_Y)
++                        win.redo();
++                    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || (ctrl && event.key === Qt.Key_C))
++                        win.finish("copy");
++                    else if (ctrl && event.key === Qt.Key_S)
++                        win.finish("save");
++                    else if (!ctrl && tool)
++                        win.pick(tool[0]);
++                    else if (!ctrl && event.key >= Qt.Key_1 && event.key <= Qt.Key_7)
++                        root.colour = root.colours[event.key - Qt.Key_1];
++                    else
++                        return;
++                    event.accepted = true;
++                }
++
++                Behavior on opacity {
++                    Anim {
++                        type: Anim.FastEffects
++                    }
++                }
++
++                Rectangle {
++                    anchors.fill: parent
++                    color: "black"
++                    opacity: 0.72
++                }
++
++                MouseArea {
++                    anchors.fill: parent // Next to the picture: only ends the word you are writing
++                    onClicked: words.done()
++                }
++
++                RectangularShadow {
++                    anchors.fill: stage
++                    scale: stage.scale
++                    color: Qt.alpha("black", 0.7)
++                    blur: 40
++                    offset.y: 8
++                }
++
++                Item {
++                    id: stage
++
++                    x: (parent.width - width) / 2
++                    y: 40 + (parent.height - 190 - height) / 2
++                    width: win.crop.width * win.fit
++                    height: win.crop.height * win.fit
++                    scale: win.shown ? 1 : 0.96
++                    clip: true
++
++                    Behavior on scale {
++                        Anim {
++                            type: Anim.FastSpatial
++                        }
++                    }
++
++                    // As big as the picture itself and only shown smaller, so nothing gets blurry in the result
++                    Item {
++                        id: board
++
++                        x: -win.crop.x * win.fit
++                        y: -win.crop.y * win.fit
++                        width: picture.implicitWidth / win.devicePixelRatio
++                        height: picture.implicitHeight / win.devicePixelRatio
++                        scale: win.fit
++                        transformOrigin: Item.TopLeft
++
++                        Image {
++                            id: picture
++
++                            anchors.fill: parent
++                            source: Downloads.link(root.path)
++                            cache: false
++                            mipmap: true
++                            onStatusChanged: {
++                                if (status === Image.Error)
++                                    win.shown = false;
++                            }
++                        }
++
++                        Repeater {
++                            model: ScriptModel {
++                                objectProp: "id"
++                                values: win.marks.filter(m => m.type !== "crop")
++                            }
++
++                            Mark {
++                                required property var modelData
++
++                                info: modelData
++                                picture: picture
++                            }
++                        }
++
++                        Mark {
++                            info: win.live?.type === "crop" ? null : win.live
++                            picture: picture
++                        }
++
++                        // The word you are writing
++                        TextEdit {
++                            id: words
++
++                            function begin(x: real, y: real): void {
++                                font.pixelSize = pen.letters;
++                                text = "";
++                                words.x = x;
++                                words.y = y - font.pixelSize * 0.7;
++                                visible = true;
++                                forceActiveFocus();
++                            }
++
++                            function done(): void {
++                                if (!visible)
++                                    return;
++                                if (text.trim())
++                                    win.add({
++                                        type: "text",
++                                        colour: root.colour,
++                                        text: text,
++                                        size: font.pixelSize,
++                                        x1: x,
++                                        y1: y
++                                    });
++                                drop();
++                            }
++
++                            function drop(): void {
++                                visible = false;
++                                keys.forceActiveFocus();
++                                pen.forceActiveFocus();
++                            }
++
++                            visible: false
++                            textFormat: TextEdit.PlainText
++                            color: root.colour
++                            selectionColor: Qt.alpha(root.colour, 0.4)
++                            font.family: "Noto Sans"
++                            font.weight: Font.Bold
++                            font.pixelSize: 30
++                            Keys.onEscapePressed: drop()
++                            Keys.onReturnPressed: event => {
++                                if (event.modifiers & Qt.ShiftModifier)
++                                    event.accepted = false;
++                                else
++                                    done();
++                            }
++
++                            Rectangle {
++                                anchors.fill: parent
++                                anchors.margins: -6 / win.fit
++                                z: -1
++                                color: "transparent"
++                                radius: 4 / win.fit
++                                border.width: 1 / win.fit
++                                border.color: Qt.alpha(root.colour, 0.6)
++                            }
++                        }
++
++                        MouseArea {
++                            id: pen
++
++                            // The same thickness on the screen, no matter how big the picture is
++                            readonly property real thick: [3, 6, 12][root.size] / win.fit
++                            readonly property real letters: [22, 34, 56][root.size] / win.fit
++
++                            anchors.fill: parent
++                            preventStealing: true
++                            cursorShape: root.tool === "text" ? Qt.IBeamCursor : Qt.CrossCursor
++
++                            onPressed: event => {
++                                const x = event.x;
++                                const y = event.y;
++                                win.sure = false;
++                                if (words.visible) {
++                                    words.done();
++                                    return;
++                                }
++                                if (root.tool === "text") {
++                                    words.begin(x, y);
++                                    return;
++                                }
++                                if (root.tool === "number") {
++                                    win.add({
++                                        type: "number",
++                                        colour: root.colour,
++                                        size: letters,
++                                        number: win.marks.filter(m => m.type === "number").length + 1,
++                                        x1: x,
++                                        y1: y
++                                    });
++                                    return;
++                                }
++                                win.live = {
++                                    type: root.tool,
++                                    colour: root.colour,
++                                    thick: thick,
++                                    points: [[x, y]],
++                                    x1: x,
++                                    y1: y,
++                                    x2: x,
++                                    y2: y
++                                };
++                            }
++
++                            onPositionChanged: event => {
++                                const m = win.live;
++                                if (!m)
++                                    return;
++                                let x = event.x;
++                                let y = event.y;
++                                if (m.type === "pen" || m.type === "marker") {
++                                    const last = m.points[m.points.length - 1];
++                                    if (Math.hypot(x - last[0], y - last[1]) * win.fit < 2)
++                                        return;
++                                    // With Shift it stays straight
++                                    win.live = Object.assign({}, m, {
++                                        points: event.modifiers & Qt.ShiftModifier ? [m.points[0], [x, y]] : [...m.points, [x, y]]
++                                    });
++                                    return;
++                                }
++                                if (event.modifiers & Qt.ShiftModifier && m.type !== "crop" && m.type !== "hide") {
++                                    const dx = x - m.x1;
++                                    const dy = y - m.y1;
++                                    if (m.type === "line" || m.type === "arrow") {
++                                        const turn = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4;
++                                        const long = Math.hypot(dx, dy);
++                                        x = m.x1 + long * Math.cos(turn);
++                                        y = m.y1 + long * Math.sin(turn);
++                                    } else {
++                                        const side = Math.max(Math.abs(dx), Math.abs(dy));
++                                        x = m.x1 + side * (dx < 0 ? -1 : 1);
++                                        y = m.y1 + side * (dy < 0 ? -1 : 1);
++                                    }
++                                }
++                                win.live = Object.assign({}, m, {
++                                    x2: x,
++                                    y2: y
++                                });
++                            }
++
++                            onReleased: {
++                                const m = win.live;
++                                win.live = null;
++                                if (!m)
++                                    return;
++                                if (m.type === "pen" || m.type === "marker") {
++                                    win.add(m);
++                                    return;
++                                }
++                                if (Math.hypot(m.x2 - m.x1, m.y2 - m.y1) * win.fit < 6)
++                                    return; // Only a click
++                                if (m.type === "crop") {
++                                    const l = Math.max(win.crop.x, Math.min(m.x1, m.x2));
++                                    const t = Math.max(win.crop.y, Math.min(m.y1, m.y2));
++                                    const r = Math.min(win.crop.x + win.crop.width, Math.max(m.x1, m.x2));
++                                    const b = Math.min(win.crop.y + win.crop.height, Math.max(m.y1, m.y2));
++                                    if (r - l < 8 || b - t < 8)
++                                        return;
++                                    m.area = Qt.rect(Math.round(l), Math.round(t), Math.round(r - l), Math.round(b - t));
++                                    root.tool = root.last;
++                                }
++                                win.add(m);
++                            }
++
++                            onWheel: event => {
++                                root.size = Math.max(0, Math.min(2, root.size + (event.angleDelta.y > 0 ? 1 : -1)));
++                            }
++                        }
++                    }
++
++                    // What cutting would leave
++                    Rectangle {
++                        readonly property var m: win.live?.type === "crop" ? win.live : null
++                        readonly property real edge: 4000
++
++                        visible: !!m
++                        x: m ? (Math.min(m.x1, m.x2) - win.crop.x) * win.fit - edge : 0
++                        y: m ? (Math.min(m.y1, m.y2) - win.crop.y) * win.fit - edge : 0
++                        width: m ? Math.abs(m.x2 - m.x1) * win.fit + edge * 2 : 0
++                        height: m ? Math.abs(m.y2 - m.y1) * win.fit + edge * 2 : 0
++                        color: "transparent"
++                        border.width: edge
++                        border.color: Qt.alpha("black", 0.6)
++                    }
++                }
++
++                // What the thing below the mouse is
++                StyledRect {
++                    anchors.horizontalCenter: parent.horizontalCenter
++                    anchors.bottom: bar.top
++                    anchors.bottomMargin: 10
++                    implicitWidth: hint.implicitWidth + 28
++                    implicitHeight: 32
++                    radius: 16
++                    color: win.sure ? Colours.palette.m3errorContainer : Colours.palette.m3surface
++                    opacity: hint.text ? 1 : 0
++
++                    Behavior on opacity {
++                        Anim {
++                            type: Anim.FastEffects
++                        }
++                    }
++
++                    StyledText {
++                        id: hint
++
++                        anchors.centerIn: parent
++                        text: win.sure ? "Once more throws your drawing away" : bar.hint
++                        font: Tokens.font.body.small
++                        color: win.sure ? Colours.palette.m3onErrorContainer : Colours.palette.m3onSurface
++                    }
++                }
++
++                StyledRect {
++                    id: bar
++
++                    property string hint
++
++                    anchors.horizontalCenter: parent.horizontalCenter
++                    anchors.bottom: parent.bottom
++                    anchors.bottomMargin: win.shown ? 36 : 12
++                    implicitWidth: row.implicitWidth + 20
++                    implicitHeight: 60
++                    radius: 22
++                    color: Colours.palette.m3surface
++                    border.width: 1
++                    border.color: Qt.alpha(Colours.palette.m3onSurface, 0.1)
++                    scale: Math.min(1, (parent.width - 24) / Math.max(1, implicitWidth))
++
++                    Behavior on anchors.bottomMargin {
++                        Anim {
++                            type: Anim.FastSpatial
++                        }
++                    }
++
++                    MouseArea {
++                        anchors.fill: parent
++                    }
++
++                    Row {
++                        id: row
++
++                        anchors.centerIn: parent
++                        spacing: 4
++
++                        Repeater {
++                            model: root.tools
++
++                            Tool {
++                                required property var modelData
++
++                                icon: modelData[3]
++                                hint: `${modelData[1]}  ·  ${modelData[2]}`
++                                on: root.tool === modelData[0]
++                                onClicked: win.pick(modelData[0])
++                            }
++                        }
++
++                        Gap {}
++
++                        Repeater {
++                            model: root.colours
++
++                            Item {
++                                id: dot
++
++                                required property string modelData
++                                readonly property bool on: root.colour === modelData
++
++                                width: 32
++                                height: 40
++
++                                Rectangle {
++                                    anchors.centerIn: parent
++                                    width: 30
++                                    height: 30
++                                    radius: 15
++                                    color: "transparent"
++                                    border.width: 2
++                                    border.color: Colours.palette.m3onSurface
++                                    opacity: dot.on ? 1 : 0
++                                    scale: dot.on ? 1 : 0.7
++
++                                    Behavior on opacity {
++                                        Anim {
++                                            type: Anim.FastEffects
++                                        }
++                                    }
++
++                                    Behavior on scale {
++                                        Anim {
++                                            type: Anim.FastSpatial
++                                        }
++                                    }
++                                }
++
++                                Rectangle {
++                                    anchors.centerIn: parent
++                                    width: 20
++                                    height: 20
++                                    radius: 10
++                                    color: dot.modelData
++                                    border.width: 1
++                                    border.color: Qt.alpha(Colours.palette.m3onSurface, 0.3)
++                                }
++
++                                MouseArea {
++                                    anchors.fill: parent
++                                    cursorShape: Qt.PointingHandCursor
++                                    onClicked: root.colour = dot.modelData
++                                }
++                            }
++                        }
++
++                        Gap {}
++
++                        Repeater {
++                            model: 3
++
++                            Tool {
++                                id: size
++
++                                required property int index
++
++                                hint: `${["Thin", "Medium", "Thick"][index]}  ·  mouse wheel`
++                                soft: true
++                                on: root.size === index
++                                onClicked: root.size = index
++
++                                Rectangle {
++                                    anchors.centerIn: parent
++                                    width: 6 + size.index * 5
++                                    height: width
++                                    radius: width / 2
++                                    color: Colours.palette.m3onSurface
++                                }
++                            }
++                        }
++
++                        Gap {}
++
++                        Tool {
++                            icon: "undo"
++                            hint: "Undo  ·  Ctrl+Z"
++                            off: win.step === 0
++                            onClicked: win.undo()
++                        }
++
++                        Tool {
++                            icon: "redo"
++                            hint: "Redo  ·  Ctrl+Y"
++                            off: win.step >= win.steps.length - 1
++                            onClicked: win.redo()
++                        }
++
++                        Tool {
++                            icon: "delete"
++                            hint: "Start over"
++                            off: win.marks.length === 0
++                            onClicked: win.put([])
++                        }
++
++                        Gap {}
++
++                        IconTextButton {
++                            anchors.verticalCenter: parent.verticalCenter
++                            text: "Copy"
++                            icon: "content_copy"
++                            inactiveColour: Colours.palette.m3primary
++                            inactiveOnColour: Colours.palette.m3onPrimary
++                            onClicked: win.finish("copy")
++                        }
++
++                        IconTextButton {
++                            anchors.verticalCenter: parent.verticalCenter
++                            text: "Save"
++                            icon: "download"
++                            inactiveColour: Colours.palette.m3surfaceContainerHigh
++                            inactiveOnColour: Colours.palette.m3onSurface
++                            onClicked: win.finish("save")
++                        }
++
++                        Tool {
++                            icon: "close"
++                            hint: "Close  ·  Esc"
++                            onClicked: win.leave()
++                        }
++                    }
++                }
++            }
++
++            component Gap: Item {
++                width: 17
++                height: 40
++
++                Rectangle {
++                    anchors.centerIn: parent
++                    width: 1
++                    height: 24
++                    color: Colours.palette.m3outlineVariant
++                }
++            }
++
++            component Tool: StyledRect {
++                id: button
++
++                property alias icon: symbol.text
++                property string hint
++                property bool on
++                property bool off
++                property bool soft // Marked without the strong colour
++
++                signal clicked
++
++                width: 40
++                height: 40
++                radius: 13
++                color: !on ? "transparent" : soft ? Colours.palette.m3surfaceContainerHighest : Colours.palette.m3primary
++                opacity: off ? 0.35 : 1
++
++                MaterialIcon {
++                    id: symbol
++
++                    anchors.centerIn: parent
++                    color: button.on && !button.soft ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
++                    fontStyle: Tokens.font.icon.medium
++                }
++
++                StateLayer {
++                    radius: button.radius
++                    disabled: button.off
++                    onClicked: button.clicked()
++                    onContainsMouseChanged: {
++                        if (containsMouse)
++                            bar.hint = button.hint;
++                        else if (bar.hint === button.hint)
++                            bar.hint = "";
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/modules/draw/Mark.qml b/modules/draw/Mark.qml
+new file mode 100644
+index 0000000..acf8696
+--- /dev/null
++++ b/modules/draw/Mark.qml
+@@ -0,0 +1,140 @@
++// One thing that was drawn on a screenshot: a stroke, an arrow, a box, a word, a number or a hidden part.
++import QtQuick
++import QtQuick.Shapes
++import qs.components
++
++Item {
++    id: root
++
++    property var info: null
++    property Item picture // For hiding a part of it
++    readonly property string type: info?.type ?? ""
++    readonly property real thick: info?.thick ?? 1
++    readonly property color colour: info?.colour ?? "red"
++    readonly property rect area: info && info.x2 !== undefined ? Qt.rect(Math.min(info.x1, info.x2), Math.min(info.y1, info.y2), Math.abs(info.x2 - info.x1), Math.abs(info.y2 - info.y1)) : Qt.rect(0, 0, 0, 0)
++
++    // The line, as an SVG path
++    function outline(): string {
++        const m = info;
++        if (!m)
++            return "";
++        const a = area;
++        if (type === "pen" || type === "marker") {
++            const p = m.points;
++            let d = `M ${p[0][0]} ${p[0][1]}`;
++            if (p.length < 3)
++                return `${d} L ${p[p.length - 1][0] + 0.1} ${p[p.length - 1][1]}`;
++            // Rounded through the middle between two points, so it does not look like corners
++            for (let i = 1; i < p.length - 1; i++)
++                d += ` Q ${p[i][0]} ${p[i][1]} ${(p[i][0] + p[i + 1][0]) / 2} ${(p[i][1] + p[i + 1][1]) / 2}`;
++            return `${d} L ${p[p.length - 1][0]} ${p[p.length - 1][1]}`;
++        }
++        if (type === "line")
++            return `M ${m.x1} ${m.y1} L ${m.x2} ${m.y2}`;
++        if (type === "arrow") {
++            const long = Math.hypot(m.x2 - m.x1, m.y2 - m.y1);
++            const rest = Math.max(0, long - head() * 0.8) / (long || 1);
++            return `M ${m.x1} ${m.y1} L ${m.x1 + (m.x2 - m.x1) * rest} ${m.y1 + (m.y2 - m.y1) * rest}`;
++        }
++        if (type === "box")
++            return `M ${a.x} ${a.y} h ${a.width} v ${a.height} h ${-a.width} Z`;
++        if (type === "circle" && a.width > 1 && a.height > 1)
++            return `M ${a.x} ${a.y + a.height / 2} a ${a.width / 2} ${a.height / 2} 0 1 1 ${a.width} 0 a ${a.width / 2} ${a.height / 2} 0 1 1 ${-a.width} 0 Z`;
++        return "";
++    }
++
++    function head(): real {
++        return Math.min(thick * 3 + 10, Math.hypot(info.x2 - info.x1, info.y2 - info.y1));
++    }
++
++    function tip(): string {
++        if (type !== "arrow")
++            return "";
++        const turn = Math.atan2(info.y2 - info.y1, info.x2 - info.x1);
++        const at = side => `${info.x2 - head() * Math.cos(turn + side)} ${info.y2 - head() * Math.sin(turn + side)}`;
++        return `M ${info.x2} ${info.y2} L ${at(0.45)} L ${at(-0.45)} Z`;
++    }
++
++    anchors.fill: parent
++
++    Loader {
++        anchors.fill: parent
++        active: ["pen", "marker", "line", "arrow", "box", "circle"].includes(root.type)
++        // Put together first, or a marker gets darker where it crosses itself
++        opacity: root.type === "marker" ? 0.42 : 1
++        layer.enabled: root.type === "marker"
++
++        sourceComponent: Shape {
++            preferredRendererType: Shape.CurveRenderer
++
++            ShapePath {
++                strokeColor: root.colour
++                strokeWidth: root.type === "marker" ? root.thick * 4 : root.thick
++                fillColor: "transparent"
++                capStyle: ShapePath.RoundCap
++                joinStyle: ShapePath.RoundJoin
++
++                PathSvg {
++                    path: root.outline()
++                }
++            }
++
++            ShapePath {
++                strokeColor: root.type === "arrow" ? root.colour : "transparent"
++                strokeWidth: root.type === "arrow" ? root.thick * 0.5 : -1
++                fillColor: root.type === "arrow" ? root.colour : "transparent"
++                joinStyle: ShapePath.RoundJoin
++
++                PathSvg {
++                    path: root.tip()
++                }
++            }
++        }
++    }
++
++    // Big blocks instead of what was there
++    ShaderEffectSource {
++        readonly property real block: Math.max(8, Math.min(28, Math.min(root.area.width, root.area.height) / 4))
++
++        visible: root.type === "hide" && root.area.width > 2 && root.area.height > 2
++        x: root.area.x
++        y: root.area.y
++        width: root.area.width
++        height: root.area.height
++        sourceItem: visible ? root.picture : null
++        sourceRect: root.area
++        textureSize: Qt.size(Math.max(1, Math.round(width / block)), Math.max(1, Math.round(height / block)))
++        smooth: false
++    }
++
++    Text {
++        visible: root.type === "text"
++        x: root.info?.x1 ?? 0
++        y: root.info?.y1 ?? 0
++        text: visible ? root.info.text : ""
++        textFormat: Text.PlainText
++        color: root.colour
++        font.family: "Noto Sans"
++        font.weight: Font.Bold
++        font.pixelSize: visible ? root.info.size : 10
++    }
++
++    Rectangle {
++        visible: root.type === "number"
++        x: (root.info?.x1 ?? 0) - width / 2
++        y: (root.info?.y1 ?? 0) - height / 2
++        width: visible ? root.info.size * 1.5 : 0
++        height: width
++        radius: width / 2
++        color: root.colour
++
++        Text {
++            anchors.centerIn: parent
++            text: root.info?.number ?? ""
++            color: root.colour.hslLightness > 0.6 ? "black" : "white"
++            font.family: "Noto Sans"
++            font.weight: Font.Bold
++            font.pixelSize: Math.max(1, parent.width * 0.55)
++        }
++    }
++}
 diff --git a/modules/drawers/ContentWindow.qml b/modules/drawers/ContentWindow.qml
 index 3ca0014..0d5b571 100644
 --- a/modules/drawers/ContentWindow.qml
@@ -26526,10 +27435,10 @@ index 0000000..ba566f7
 +}
 diff --git a/services/Extra.qml b/services/Extra.qml
 new file mode 100644
-index 0000000..bc7e563
+index 0000000..23057cb
 --- /dev/null
 +++ b/services/Extra.qml
-@@ -0,0 +1,828 @@
+@@ -0,0 +1,829 @@
 +pragma Singleton
 +pragma ComponentBehavior: Bound
 +
@@ -26634,6 +27543,7 @@ index 0000000..bc7e563
 +    signal popoutOffered(name: string) // Shows a menu for a moment, without taking the keyboard from a game
 +    signal menuRequested(name: string) // From the start menu
 +    signal settingsRequested(page: string, screen: var) // The gear of a menu
++    signal drawRequested(path: string, temp: bool, screen: var) // Draw on a screenshot
 +    signal desktopClicked(screen: var, x: real, y: real) // Right click on the empty desktop
 +    signal popoutRequested(name: string) // Opens or closes a menu that grows out of the bar
 +    property string openPopout // The one that is open now
@@ -28973,7 +29883,7 @@ index 0000000..6dba371
 +}
 diff --git a/services/Shots.qml b/services/Shots.qml
 new file mode 100644
-index 0000000..7f47efd
+index 0000000..26bc26b
 --- /dev/null
 +++ b/services/Shots.qml
 @@ -0,0 +1,85 @@
@@ -29007,7 +29917,7 @@ index 0000000..7f47efd
 +    }
 +
 +    function edit(shot: var): void {
-+        Extra.run("swappy", "-f", shot.path);
++        Extra.drawRequested(shot.path, false, null);
 +    }
 +
 +    function act(what: string, shot: var): void {
@@ -30107,14 +31017,15 @@ index 9a8bdac..152d23b 100644
          }
      }
 diff --git a/shell.qml b/shell.qml
-index 7923d41..bf82a04 100644
+index 7923d41..b0c7f58 100644
 --- a/shell.qml
 +++ b/shell.qml
-@@ -10,8 +10,14 @@ import Caelestia.Config
+@@ -10,8 +10,15 @@ import Caelestia.Config
  import qs.services
  import qs.modules.areapicker
  import qs.modules.background
 +import qs.modules.clipboard
++import qs.modules.draw
  import qs.modules.drawers
 +import qs.modules.ink as InkModule
 +import qs.modules.dropspot
@@ -30125,7 +31036,7 @@ index 7923d41..bf82a04 100644
  import qs.daemons
  
  ShellRoot {
-@@ -25,6 +31,15 @@ ShellRoot {
+@@ -25,6 +32,15 @@ ShellRoot {
          Players;
          Brightness;
          Weather.reload();
@@ -30141,11 +31052,12 @@ index 7923d41..bf82a04 100644
  
          if (GlobalConfig.utilities.vpn.enabled)
              VPN;
-@@ -42,8 +57,20 @@ ShellRoot {
+@@ -42,8 +58,21 @@ ShellRoot {
  
      // Modules
      Background {}
 +    DesktopMenu {}
++    Draw {}
      Drawers {}
      AreaPicker {}
 +    Switcher {}
@@ -30162,7 +31074,7 @@ index 7923d41..bf82a04 100644
  
      Loader {
          active: Config.lock.enabled
-@@ -56,4 +83,5 @@ ShellRoot {
+@@ -56,4 +85,5 @@ ShellRoot {
      GameMode {}
      IdleInhibit {}
      IdleMonitors {}

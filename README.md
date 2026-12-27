@@ -68,13 +68,15 @@ You do not need most of them: the tools button in the bar has every small menu a
 | Super + M | sound: volume and device for every app |
 | Super + Shift + D | displays: brightness, refresh rate, switch a monitor off |
 | Super + Shift + N | quick notes in the bar: type, Enter, done |
+| Super + Shift + V | microphone: how loud you are, who is listening |
 | Super + O | quick toggles, or the mouse in the bottom right corner |
 | Super + Escape | what uses the memory, processor and graphics card, with a close button |
 | Super, then type `20 min pizza` | timer or reminder, also `18:30 call mom` |
 | Super + Shift + W | wallpapers and colours |
 | Super + V | clipboard history |
 | Super + . | emojis |
-| Super + Shift + S | screenshot: copy, save, draw on it or copy the text. The newest ones are in a menu of their own, to copy again, draw on, drag into Discord or delete. Ones you only copied stay there until you log out |
+| Super + Shift + S | screenshot: copy, save, draw on it or copy the text. Drawing has a pen, marker, arrows, shapes, text, numbers, pixels over private things and cutting |
+| Super + Shift + B | the newest screenshots, to copy again, draw on, drag into Discord or delete. Ones you only copied stay there until you log out |
 | Super + Shift + R | record a part of the screen, with the sound of the PC, your voice or neither. Again stops it. Then the clip menu opens: name it, copy it, cut it, make it fit into Discord or turn it into a GIF |
 | your own | sounds from the soundboard. Right-click one in its menu, then press the keys you want. Its icon changes there too |
 | Super + Shift + T | copy text out of the screen |
