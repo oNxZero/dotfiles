@@ -1887,6 +1887,34 @@ index 0000000..c676c81
 +    end(signal.SIGTERM if sys.argv[1] == "stop" else signal.SIGKILL, sys.argv[2:])
 +else:
 +    sys.exit("Use: procs.py watch | stop pid:start | kill pid:start")
+diff --git a/assets/recent.py b/assets/recent.py
+new file mode 100644
+index 0000000..7e10aff
+--- /dev/null
++++ b/assets/recent.py
+@@ -0,0 +1,22 @@
++#!/usr/bin/env python3
++"""The files you opened last, for the start menu: one JSON list of paths, newest first."""
++import json
++import os
++import re
++from urllib.parse import unquote
++
++home = os.path.expanduser("~")
++out = []
++try:
++    with open(os.path.join(os.environ.get("XDG_DATA_HOME") or home + "/.local/share", "recently-used.xbel"), encoding="utf-8", errors="replace") as f:
++        found = re.findall(r'<bookmark href="file://([^"]+)"[^>]*? modified="([^"]+)"', f.read())
++    for path, _ in sorted(found, key=lambda x: x[1], reverse=True):
++        path = unquote(path.replace("&amp;", "&").replace("&apos;", "'"))
++        # Only real files of yours, nothing hidden and nothing twice
++        if path.startswith(home + "/") and "/." not in path and path not in out and os.path.isfile(path):
++            out.append(path)
++            if len(out) == 8:
++                break
++except OSError:
++    pass
++print(json.dumps(out))
 diff --git a/assets/record.sh b/assets/record.sh
 new file mode 100644
 index 0000000..3be2549
@@ -17242,10 +17270,10 @@ index 0000000..86229b0
 +}
 diff --git a/modules/dock/StartMenu.qml b/modules/dock/StartMenu.qml
 new file mode 100644
-index 0000000..c4869e1
+index 0000000..3c4d80c
 --- /dev/null
 +++ b/modules/dock/StartMenu.qml
-@@ -0,0 +1,758 @@
+@@ -0,0 +1,945 @@
 +pragma ComponentBehavior: Bound
 +
 +// Laid out like the KDE start menu: favourites and categories, places, power.
@@ -17336,11 +17364,29 @@ index 0000000..c4869e1
 +
 +    // Typing searches apps, sums, settings pages and files, like the KDE menu
 +    readonly property bool searching: input.text.trim() !== ""
-+    property var files: []
++    property var files: [] // Folders end with a slash
++    property var recent: []
++    readonly property bool showRecent: section === "Favorites" && !places && !searching && recent.length > 0
++
++    // A picture that says what kind of file it is
++    function fileIcon(path: string): string {
++        const end = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
++        const kinds = [["folder", /\/$/], ["video-x-generic", /\.(mp4|mkv|webm|mov|avi|flv)$/i], ["image-x-generic", /\.(png|jpe?g|webp|gif|svg|bmp|avif|kra|xcf|psd)$/i], ["audio-x-generic", /\.(mp3|wav|ogg|flac|m4a|opus)$/i], ["application-pdf", /\.pdf$/i], ["package-x-generic", /\.(zip|rar|7z|tar|gz|xz|zst|rpm|deb|jar)$/i], ["x-office-document", /\.(docx?|odt|rtf)$/i], ["x-office-spreadsheet", /\.(xlsx?|ods|csv)$/i], ["text-x-script", /\.(m?[jt]sx?|py|sh|qml|lua|java|kt|c|cpp|h|rs|go|css|html?|json|ya?ml|toml|xml)$/i]];
++        for (const [name, re] of kinds)
++            if (re.test(path) && Quickshell.iconPath(name, true))
++                return Quickshell.iconPath(name, true);
++        return Quickshell.iconPath("text-x-generic", true);
++    }
 +    readonly property var results: {
 +        if (!searching)
 +            return [];
 +        const out = [];
++        const of = (kind, from) => {
++            for (const r of out.slice(from))
++                r.kind = kind;
++            return out.length;
++        };
++        let done = 0;
 +        const timer = Timers.parse(input.text);
 +        if (timer)
 +            out.push({
@@ -17376,13 +17422,15 @@ index 0000000..c4869e1
 +                    copy: value
 +                });
 +        }
-+        for (const a of Extra.search(input.text).slice(0, 8))
++        done = of("Answer", done);
++        for (const a of Extra.search(input.text).slice(0, files.length ? 5 : 8))
 +            out.push({
 +                id: a.id,
 +                name: a.name,
 +                sub: a.genericName || a.comment || "App",
 +                icon: Extra.iconFor(a.id)
 +            });
++        done = of("Apps", done);
 +        const q = input.text.trim().toLowerCase();
 +        for (const m of q.length > 2 ? menus.filter(m => ` ${m[1]} ${m[3]}`.toLowerCase().includes(` ${q}`)) : [])
 +            out.push({
@@ -17398,14 +17446,17 @@ index 0000000..c4869e1
 +                glyph: "settings",
 +                page: p.id
 +            });
-+        for (const f of files)
++        done = of("Menus and settings", done);
++        for (const f of files) {
++            const path = f.replace(/\/$/, "");
 +            out.push({
-+                name: f.slice(f.lastIndexOf("/") + 1),
-+                sub: f.slice(0, f.lastIndexOf("/")).replace(Paths.home, "~"),
-+                icon: "",
-+                glyph: "draft",
-+                file: f
++                name: path.slice(path.lastIndexOf("/") + 1),
++                sub: path.slice(0, path.lastIndexOf("/")).replace(Paths.home, "~"),
++                icon: fileIcon(f),
++                file: path
 +            });
++        }
++        of("Files", done);
 +        return out;
 +    }
 +
@@ -17413,8 +17464,8 @@ index 0000000..c4869e1
 +
 +    // The files KDE already keeps an index of, plus your own folders, which that index can leave out. Names that start with your text and are not buried deep come first
 +    function ranked(text: string, q: string): var {
-+        const deep = p => p.split("/").length;
-+        const name = p => p.slice(p.lastIndexOf("/") + 1).toLowerCase();
++        const deep = p => p.replace(/\/$/, "").split("/").length;
++        const name = p => p.replace(/\/$/, "").split("/").pop().toLowerCase();
 +        const score = p => (name(p).startsWith(q) ? 0 : 10) + deep(p) + (/\/(\.|node_modules|build)/.test(p) ? 30 : 0);
 +        return [...new Set(text.split("\n"))].filter(p => p.startsWith("/") && name(p).includes(q)).sort((a, b) => score(a) - score(b)).slice(0, 8);
 +    }
@@ -17438,7 +17489,7 @@ index 0000000..c4869e1
 +
 +        property string q
 +
-+        command: ["sh", "-c", 'cd ~ && find Desktop Documents Downloads Music Pictures Videos -maxdepth 4 -name ".?*" -prune -o -name node_modules -prune -o -iname "*$1*" -printf "$HOME/%p\\n" 2>/dev/null | head -300; baloosearch6 -l 300 "filename:\\"$1\\""', "sh", q.replace(/[*?[]/g, "?")]
++        command: ["sh", "-c", '{ cd ~ && find Desktop Documents Downloads Music Pictures Videos -maxdepth 4 -name ".?*" -prune -o -name node_modules -prune -o -iname "*$1*" -printf "$HOME/%p\\n" 2>/dev/null | head -300; baloosearch6 -l 300 "filename:\\"$1\\""; } | while IFS= read -r p; do if [ -d "$p" ]; then echo "$p/"; else echo "$p"; fi; done', "sh", q.replace(/[*?[]/g, "?")]
 +        stdout: StdioCollector {
 +            onStreamFinished: {
 +                if (finder.q === input.text.trim().toLowerCase())
@@ -17502,6 +17553,20 @@ index 0000000..c4869e1
 +        places = false;
 +        asked = null;
 +        input.forceActiveFocus();
++        lately.running = true;
++    }
++
++    Process {
++        id: lately
++
++        command: ["python3", Quickshell.shellPath("assets/recent.py")]
++        stdout: StdioCollector {
++            onStreamFinished: {
++                try {
++                    root.recent = JSON.parse(text);
++                } catch (e) {}
++            }
++        }
 +    }
 +
 +    FileView {
@@ -17652,6 +17717,7 @@ index 0000000..c4869e1
 +            height: 35
 +            radius: Tokens.rounding.medium
 +            color: on ? Colours.palette.m3surfaceContainerHighest : "transparent"
++            raised: on
 +
 +            StateLayer {
 +                onClicked: {
@@ -17698,19 +17764,15 @@ index 0000000..c4869e1
 +        highlightMoveDuration: 80
 +        model: root.results
 +
-+        highlight: StyledRect {
-+            radius: Tokens.rounding.large
-+            color: Colours.tPalette.m3surfaceContainerHigh
-+        }
-+
 +        delegate: MouseArea {
 +            id: hit
 +
 +            required property var modelData
 +            required property int index
++            readonly property bool first: index === 0 || root.results[index - 1]?.kind !== modelData.kind
 +
 +            width: found.width
-+            height: 48
++            height: first ? 78 : 50
 +            hoverEnabled: true
 +            cursorShape: Qt.PointingHandCursor
 +            acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -17724,10 +17786,35 @@ index 0000000..c4869e1
 +                    root.askFor(hit, e, hit.modelData);
 +            }
 +
++            StyledText {
++                visible: hit.first
++                x: 12
++                y: 7
++                text: hit.modelData.kind ?? ""
++                font: Tokens.font.label.medium
++                color: Colours.palette.m3onSurfaceVariant
++            }
++
++            Item {
++                id: line
++
++                anchors.bottom: parent.bottom
++                width: parent.width
++                height: 50
++            }
++
++            StyledRect {
++                anchors.fill: line
++                anchors.margins: 1
++                radius: Tokens.rounding.large
++                raised: found.currentIndex === hit.index
++                color: raised ? Colours.palette.m3surfaceContainerHigh : "transparent"
++            }
++
 +            IconImage {
 +                visible: !hit.modelData.glyph
 +                x: 12
-+                anchors.verticalCenter: parent.verticalCenter
++                anchors.verticalCenter: line.verticalCenter
 +                implicitSize: 30
 +                asynchronous: true
 +                source: hit.modelData.icon ?? ""
@@ -17736,7 +17823,7 @@ index 0000000..c4869e1
 +            MaterialIcon {
 +                visible: !!hit.modelData.glyph
 +                x: 27 - width / 2
-+                anchors.verticalCenter: parent.verticalCenter
++                anchors.verticalCenter: line.verticalCenter
 +                text: hit.modelData.glyph ?? ""
 +                fontStyle: Tokens.font.icon.large
 +                color: Colours.palette.m3primary
@@ -17747,7 +17834,7 @@ index 0000000..c4869e1
 +                anchors.leftMargin: 54
 +                anchors.right: parent.right
 +                anchors.rightMargin: 12
-+                anchors.verticalCenter: parent.verticalCenter
++                anchors.verticalCenter: line.verticalCenter
 +
 +                StyledText {
 +                    width: parent.width
@@ -17777,7 +17864,7 @@ index 0000000..c4869e1
 +        x: 246
 +        y: 72
 +        width: 460
-+        height: root.height - y - 62
++        height: root.showRecent ? Math.min(2, Math.ceil(count / 4)) * cellHeight : root.height - y - 62
 +        clip: true
 +        boundsBehavior: Flickable.StopAtBounds
 +        cellWidth: 115
@@ -17790,7 +17877,8 @@ index 0000000..c4869e1
 +                anchors.fill: parent
 +                anchors.margins: 3
 +                radius: Tokens.rounding.large
-+                color: Colours.tPalette.m3surfaceContainerHigh
++                color: Colours.palette.m3surfaceContainerHigh
++                raised: true
 +            }
 +        }
 +
@@ -17846,6 +17934,133 @@ index 0000000..c4869e1
 +                        root.askFor(app, e, app.modelData);
 +                    }
 +                }
++            }
++        }
++    }
++
++    // Files you had open last, below the favourites
++    StyledText {
++        id: recentTitle
++
++        visible: root.showRecent
++        x: 258
++        y: grid.y + grid.height + 12
++        text: "Recent files"
++        font: Tokens.font.label.medium
++        color: Colours.palette.m3onSurfaceVariant
++    }
++
++    Grid {
++        visible: root.showRecent
++        x: 246
++        y: recentTitle.y + 24
++        columns: 1
++
++        Repeater {
++            model: root.recent.slice(0, Math.max(0, Math.floor((root.height - 66 - recentTitle.y - 24) / 50)))
++
++            MouseArea {
++                id: file
++
++                required property string modelData
++                readonly property bool picture: /\.(png|jpe?g|webp)$/i.test(modelData)
++
++                width: 460
++                height: 50
++                hoverEnabled: true
++                cursorShape: Qt.PointingHandCursor
++                acceptedButtons: Qt.LeftButton | Qt.RightButton
++                onClicked: e => {
++                    const item = {
++                        file: modelData
++                    };
++                    if (e.button === Qt.LeftButton)
++                        root.start(item);
++                    else
++                        root.askFor(file, e, item);
++                }
++
++                StyledRect {
++                    anchors.fill: parent
++                    anchors.margins: 1
++                    radius: Tokens.rounding.large
++                    raised: file.containsMouse
++                    color: raised ? Colours.palette.m3surfaceContainerHigh : "transparent"
++                }
++
++                IconImage {
++                    visible: !thumb.visible
++                    x: 12
++                    anchors.verticalCenter: parent.verticalCenter
++                    implicitSize: 30
++                    asynchronous: true
++                    source: root.fileIcon(file.modelData)
++                }
++
++                ClippingRectangle {
++                    id: thumb
++
++                    visible: file.picture && shot.status === Image.Ready
++                    x: 12
++                    anchors.verticalCenter: parent.verticalCenter
++                    width: 30
++                    height: 30
++                    radius: 7
++                    color: "transparent"
++
++                    Image {
++                        id: shot
++
++                        anchors.fill: parent
++                        asynchronous: true
++                        fillMode: Image.PreserveAspectCrop
++                        sourceSize.height: 60
++                        source: file.picture ? `file://${file.modelData.split("/").map(encodeURIComponent).join("/")}` : ""
++                    }
++                }
++
++                Column {
++                    x: 54
++                    width: parent.width - 64
++                    anchors.verticalCenter: parent.verticalCenter
++
++                    StyledText {
++                        width: parent.width
++                        text: file.modelData.slice(file.modelData.lastIndexOf("/") + 1)
++                        textFormat: Text.PlainText
++                        elide: Text.ElideMiddle
++                    }
++
++                    StyledText {
++                        width: parent.width
++                        text: file.modelData.slice(0, file.modelData.lastIndexOf("/")).replace(Paths.home, "~")
++                        textFormat: Text.PlainText
++                        elide: Text.ElideMiddle
++                        font: Tokens.font.label.medium
++                        color: Colours.palette.m3onSurfaceVariant
++                    }
++                }
++            }
++        }
++    }
++
++    // Shows that a list goes on
++    Rectangle {
++        readonly property Flickable list: root.searching ? found : grid
++
++        visible: !root.showRecent && list.contentHeight > list.height && !list.atYEnd
++        x: 246
++        y: root.height - 62 - height
++        width: 460
++        height: 34
++        gradient: Gradient {
++            GradientStop {
++                position: 0
++                color: Qt.alpha(Colours.palette.m3surface, 0)
++            }
++            GradientStop {
++                position: 1
++                color: Colours.palette.m3surface
 +            }
 +        }
 +    }
@@ -19087,24 +19302,31 @@ index 1b8740e..c47f466 100644
                  command: [...GlobalConfig.general.apps.terminal, `${Quickshell.shellDir}/assets/wrap_term_launch.sh`, ...entry.command],
                  workingDirectory: entry.workingDirectory
 diff --git a/modules/lock/Content.qml b/modules/lock/Content.qml
-index 0d47502..0dfd67e 100644
+index 0d47502..13628b2 100644
 --- a/modules/lock/Content.qml
 +++ b/modules/lock/Content.qml
-@@ -51,6 +51,7 @@ RowLayout {
-             bottomRightRadius: Tokens.rounding.extraLarge
-             radius: Tokens.rounding.medium
+@@ -48,9 +48,9 @@ RowLayout {
+             Layout.fillWidth: true
+             Layout.fillHeight: true
+ 
+-            bottomRightRadius: Tokens.rounding.extraLarge
+-            radius: Tokens.rounding.medium
++            radius: Tokens.rounding.extraLarge
              color: Colours.tPalette.m3surfaceContainer
 +            raised: true
  
              NotifDock {
                  lock: root.lock
 diff --git a/modules/lock/Fetch.qml b/modules/lock/Fetch.qml
-index e817527..6256a32 100644
+index e817527..d9157e2 100644
 --- a/modules/lock/Fetch.qml
 +++ b/modules/lock/Fetch.qml
-@@ -20,6 +20,7 @@ StyledRect {
+@@ -18,8 +18,9 @@ StyledRect {
+     readonly property int cBoxSize: Tokens.font.body.medium.pointSize * 2
+ 
      implicitHeight: layout.implicitHeight + layout.anchors.topMargin + layout.anchors.margins
-     radius: Tokens.rounding.medium
+-    radius: Tokens.rounding.medium
++    radius: Tokens.rounding.extraLarge
      color: Colours.tPalette.m3surfaceContainer
 +    raised: true
  
@@ -19128,6 +19350,24 @@ index e817527..6256a32 100644
  
                          if (hasBatt) {
                              const charging = [UPowerDeviceState.Charging, UPowerDeviceState.FullyCharged, UPowerDeviceState.PendingCharge].includes(UPower.displayDevice.state);
+diff --git a/modules/lock/Media.qml b/modules/lock/Media.qml
+index 1769d20..7d5b54b 100644
+--- a/modules/lock/Media.qml
++++ b/modules/lock/Media.qml
+@@ -18,6 +18,13 @@ ClipRect {
+     radius: Tokens.rounding.extraLarge
+     color: Colours.tPalette.m3surfaceContainer
+ 
++    StyledRect {
++        anchors.fill: parent
++        radius: root.radius
++        color: Colours.tPalette.m3surfaceContainer
++        raised: true
++    }
++
+     FadeImage {
+         anchors.fill: parent
+         source: Players.getArtUrl(Players.active)
 diff --git a/modules/lock/NotifDock.qml b/modules/lock/NotifDock.qml
 index a97f437..d239c4a 100644
 --- a/modules/lock/NotifDock.qml
@@ -19153,10 +19393,48 @@ index a97f437..d239c4a 100644
              }
  
 diff --git a/modules/lock/NotifGroup.qml b/modules/lock/NotifGroup.qml
-index 5e047a9..d4d78ab 100644
+index 5e047a9..98f4368 100644
 --- a/modules/lock/NotifGroup.qml
 +++ b/modules/lock/NotifGroup.qml
-@@ -98,7 +98,7 @@ StyledRect {
+@@ -22,7 +22,7 @@ StyledRect {
+         let hasCritical = false;
+         let hasNormal = false;
+         for (const n of notifs) {
+-            if (!img && n.image.length > 0)
++            if (!img && n.image.length > 0 && !gone.includes(n.image))
+                 img = n.image;
+             if (!icon && n.appIcon.length > 0)
+                 icon = n.appIcon;
+@@ -38,7 +38,8 @@ StyledRect {
+         };
+     }
+     readonly property string image: props.img
+-    readonly property string appIcon: props.icon
++    property var gone: [] // Pictures that no longer exist
++    readonly property string appIcon: props.icon || (image ? "" : Extra.noticeIcon(modelData))
+     readonly property string urgency: props.urgency
+ 
+     property bool expanded
+@@ -48,6 +49,7 @@ StyledRect {
+     implicitHeight: content.implicitHeight + Tokens.padding.medium * 2
+ 
+     clip: true
++    raised: true
+     radius: Tokens.rounding.large
+     color: root.urgency === "critical" ? Colours.palette.m3secondaryContainer : Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
+ 
+@@ -70,6 +72,10 @@ StyledRect {
+                 id: imageComp
+ 
+                 Image {
++                    onStatusChanged: {
++                        if (status === Image.Error)
++                            root.gone = [...root.gone, root.image];
++                    }
+                     source: Qt.resolvedUrl(root.image)
+                     fillMode: Image.PreserveAspectCrop
+                     sourceSize: {
+@@ -98,7 +104,7 @@ StyledRect {
                  id: materialIconComp
  
                  MaterialIcon {
@@ -19165,8 +19443,26 @@ index 5e047a9..d4d78ab 100644
                      color: root.urgency === "critical" ? Colours.palette.m3onError : root.urgency === "low" ? Colours.palette.m3onSurface : Colours.palette.m3onSecondaryContainer
                      fontStyle: Tokens.font.icon.large
                  }
+@@ -162,7 +168,7 @@ StyledRect {
+                 StyledText {
+                     animate: true
+                     text: root.notifs[0]?.timeStr ?? ""
+-                    color: Colours.palette.m3outline
++                    color: Colours.palette.m3onSurfaceVariant
+                     font: Tokens.font.body.small
+                 }
+ 
+@@ -314,7 +320,7 @@ StyledRect {
+         text: {
+             const summary = modelData.summary.replace(/\n/g, " ");
+             const body = modelData.body.replace(/\n/g, " ");
+-            const colour = root.urgency === "critical" ? Colours.palette.m3secondary : Colours.palette.m3outline;
++            const colour = root.urgency === "critical" ? Colours.palette.m3secondary : Colours.palette.m3onSurfaceVariant;
+ 
+             if (metrics.text === metrics.elidedText)
+                 return `${summary} <span style='color:${colour}'>${body}</span>`;
 diff --git a/modules/lock/Resources.qml b/modules/lock/Resources.qml
-index 8f1435b..3dc83a7 100644
+index 8f1435b..1c9d7a1 100644
 --- a/modules/lock/Resources.qml
 +++ b/modules/lock/Resources.qml
 @@ -26,6 +26,7 @@ StyledRect {
@@ -19177,13 +19473,124 @@ index 8f1435b..3dc83a7 100644
  
      ServiceRef {
          service: Cpu
+@@ -93,57 +94,31 @@ StyledRect {
+                     icon: "memory"
+                     value: Strings.percentOne(Cpu.percentage)
+                     fillValue: Cpu.percentage
+-                    colour: Colours.palette.m3primary
+-                    shapeColour: Colours.palette.m3primaryContainer
++                    colour: Colours.palette.m3onSurface
++                    shapeColour: Colours.palette.m3surfaceContainerHighest
+                     fillColour: Qt.alpha(Colours.palette.m3secondary, 0.3)
+-                    shape: MaterialShape.Pentagon
+-
+-                    MaterialShape {
+-                        x: cpu.mShape.pointAtAngle(45).x - implicitSize / 2 + Tokens.padding.medium
+-                        y: Math.max(cpu.mShape.pointAtAngle(45).y - implicitSize / 2, 1 - Tokens.padding.large)
+-
+-                        shape: Cpu.temperature > 90 ? MaterialShape.SoftBurst : MaterialShape.Circle
+-                        color: Cpu.temperature > 90 ? Colours.palette.m3errorContainer : Colours.palette.m3secondaryContainer
+-                        implicitSize: {
+-                            const size = Math.round(tempLabel.implicitHeight * 2);
+-                            return size % 2 === 0 ? size : size + 1; // Ensure even size so center works properly
+-                        }
+-
+-                        Behavior on color {
+-                            CAnim {}
+-                        }
+-
+-                        StyledText {
+-                            id: tempLabel
+-
+-                            anchors.centerIn: parent
+-                            anchors.verticalCenterOffset: Math.round(fontInfo.pointSize * 0.04)
+-
+-                            text: Units.formatSensorTemp(Cpu.temperature)
+-                            color: Cpu.temperature > 90 ? Colours.palette.m3onErrorContainer : Colours.palette.m3secondary
+-                            font: Tokens.font.title.builders.medium.scale(cpu.width / 112).width(50).build()
+-                        }
+-                    }
++                    name: `CPU  ${Units.formatSensorTemp(Cpu.temperature)}`
++                    hot: Cpu.temperature > 90
+                 }
+ 
+                 Resource {
+                     icon: "memory_alt"
+                     value: Strings.percentOne(Memory.percentage)
+                     fillValue: Memory.percentage
+-                    colour: Colours.palette.m3tertiary
+-                    shapeColour: Colours.palette.m3onTertiary
+-                    fillColour: Qt.alpha(Colours.palette.m3tertiary, 0.3)
+-                    shape: MaterialShape.Slanted
++                    colour: Colours.palette.m3onSurface
++                    shapeColour: Colours.palette.m3surfaceContainerHighest
++                    fillColour: Qt.alpha(Colours.palette.m3secondary, 0.3)
++                    name: "Memory"
+                 }
+ 
+                 Resource {
+                     icon: "hard_disk"
+                     value: Strings.percentOne(Storage.percentage)
+                     fillValue: Storage.percentage
+-                    colour: Colours.palette.m3secondary
+-                    shapeColour: Colours.palette.m3secondaryContainer
+-                    fillColour: Qt.alpha(Colours.palette.m3secondary, 0.4)
+-                    shape: MaterialShape.Gem
++                    colour: Colours.palette.m3onSurface
++                    shapeColour: Colours.palette.m3surfaceContainerHighest
++                    fillColour: Qt.alpha(Colours.palette.m3secondary, 0.3)
++                    name: "Disk"
+                 }
+             }
+ 
+@@ -208,12 +183,12 @@ StyledRect {
+ 
+         required property string icon
+         required property string value
++        required property string name
++        property bool hot
+         required property color colour
+         required property color shapeColour
+         property color fillColour
+         property real fillValue: -1
+-        property alias shape: shape.shape
+-        readonly property alias mShape: shape
+ 
+         Layout.fillWidth: true
+         implicitHeight: width
+@@ -225,6 +200,7 @@ StyledRect {
+         MaterialShape {
+             id: shape
+ 
++            shape: MaterialShape.Square
+             implicitSize: res.width
+             color: Qt.alpha(res.shapeColour, 1)
+             opacity: res.shapeColour.a
+@@ -272,6 +248,14 @@ StyledRect {
+                 color: res.colour
+                 font: Tokens.font.headline.builders.large.scale(root.fontScale).width(50).build()
+             }
++
++            StyledText {
++                Layout.alignment: Qt.AlignHCenter
++                Layout.topMargin: Tokens.spacing.extraSmall
++                text: res.name
++                color: res.hot ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
++                font: Tokens.font.label.medium
++            }
+         }
+ 
+         Behavior on fillValue {
 diff --git a/modules/lock/WeatherInfo.qml b/modules/lock/WeatherInfo.qml
-index d373bdf..0d846d4 100644
+index d373bdf..e7c39df 100644
 --- a/modules/lock/WeatherInfo.qml
 +++ b/modules/lock/WeatherInfo.qml
-@@ -18,6 +18,7 @@ StyledRect {
+@@ -16,8 +16,9 @@ StyledRect {
+             return base + Tokens.spacing.largeIncreased + forecast.implicitHeight + forecast.anchors.margins;
+         return base + brief.anchors.topMargin;
      }
-     radius: Tokens.rounding.extraExtraLarge
+-    radius: Tokens.rounding.extraExtraLarge
++    radius: Tokens.rounding.extraLarge
      color: Colours.tPalette.m3surfaceContainer
 +    raised: true
  
@@ -19268,7 +19675,7 @@ index e4cdf23..b313b7f 100644
                      enabled: root.enabled
                      onInteraction: v => root.moved(v)
 diff --git a/modules/notifications/Notification.qml b/modules/notifications/Notification.qml
-index 118cdbe..2b95484 100644
+index 118cdbe..227319c 100644
 --- a/modules/notifications/Notification.qml
 +++ b/modules/notifications/Notification.qml
 @@ -4,6 +4,7 @@ import QtQuick
@@ -19279,9 +19686,14 @@ index 118cdbe..2b95484 100644
  import Caelestia.Components
  import Caelestia.Config
  import qs.components
-@@ -19,8 +20,8 @@ StyledRect {
+@@ -16,14 +17,16 @@ StyledRect {
+     id: root
+ 
+     required property NotifData modelData
++    readonly property string noticeIcon: modelData.appIcon || (modelData.image || modelData.glyph ? "" : Extra.noticeIcon(modelData.appName))
      readonly property bool hasImage: modelData.image.length > 0
-     readonly property bool hasAppIcon: modelData.appIcon.length > 0
+-    readonly property bool hasAppIcon: modelData.appIcon.length > 0
++    readonly property bool hasAppIcon: noticeIcon.length > 0
      readonly property int bodyTextFormat: /[<*_`#\[\]]/.test(modelData.body) ? Text.MarkdownText : Text.PlainText
 -    readonly property int nonAnimHeight: summary.implicitHeight + (root.expanded ? Tokens.spacing.extraSmall * 2 + appName.height + body.height + actions.height + actions.anchors.topMargin : bodyPreview.height) + inner.anchors.margins * 2
 -    property bool expanded: Config.notifs.openExpanded
@@ -19290,7 +19702,23 @@ index 118cdbe..2b95484 100644
  
      color: root.modelData.urgency === NotificationUrgency.Critical ? Colours.palette.m3secondaryContainer : Colours.tPalette.m3surfaceContainer
      radius: Tokens.rounding.large
-@@ -178,7 +179,7 @@ StyledRect {
++    raised: true
+ 
+     implicitHeight: inner.implicitHeight
+ 
+@@ -165,9 +168,9 @@ StyledRect {
+ 
+                         sourceComponent: ColouredIcon {
+                             anchors.fill: parent
+-                            source: Quickshell.iconPath(root.modelData.appIcon)
++                            source: Quickshell.iconPath(root.noticeIcon)
+                             colour: root.modelData.urgency === NotificationUrgency.Critical ? Colours.palette.m3onError : root.modelData.urgency === NotificationUrgency.Low ? Colours.palette.m3onSurface : Colours.palette.m3onSecondaryContainer
+-                            layer.enabled: root.modelData.appIcon.endsWith("symbolic")
++                            layer.enabled: root.noticeIcon.endsWith("symbolic")
+                         }
+                     }
+ 
+@@ -178,7 +181,7 @@ StyledRect {
                          anchors.verticalCenterOffset: 1
  
                          sourceComponent: MaterialIcon {
@@ -19299,7 +19727,7 @@ index 118cdbe..2b95484 100644
                              color: root.modelData.urgency === NotificationUrgency.Critical ? Colours.palette.m3onError : root.modelData.urgency === NotificationUrgency.Low ? Colours.palette.m3onSurface : Colours.palette.m3onSecondaryContainer
                              fontStyle: Tokens.font.icon.medium
                          }
-@@ -447,12 +448,35 @@ StyledRect {
+@@ -447,12 +450,35 @@ StyledRect {
                  }
              }
  
@@ -19338,7 +19766,7 @@ index 118cdbe..2b95484 100644
                  anchors.topMargin: Tokens.spacing.small
  
                  spacing: Tokens.spacing.extraSmall
-@@ -494,12 +518,14 @@ StyledRect {
+@@ -494,12 +520,14 @@ StyledRect {
                          label.anchors.right: right
                          label.anchors.verticalCenter: verticalCenter
                          label.anchors.centerIn: undefined
@@ -19850,7 +20278,7 @@ index 0000000..6182cd7
 +    }
 +}
 diff --git a/modules/session/Content.qml b/modules/session/Content.qml
-index 1b16e2f..5382575 100644
+index 1b16e2f..f7ed3fe 100644
 --- a/modules/session/Content.qml
 +++ b/modules/session/Content.qml
 @@ -22,6 +22,7 @@ Column {
@@ -19894,7 +20322,7 @@ index 1b16e2f..5382575 100644
          icon: Config.session.icons.reboot
          command: Config.session.commands.reboot
  
-@@ -88,14 +92,16 @@ Column {
+@@ -88,21 +92,41 @@ Column {
          id: button
  
          required property list<string> command
@@ -19910,12 +20338,22 @@ index 1b16e2f..5382575 100644
          implicitHeight: Tokens.sizes.session.button
 +        label.anchors.verticalCenterOffset: -9
  
-         inactiveColour: activeFocus ? Colours.palette.m3secondaryContainer : Colours.tPalette.m3surfaceContainer
-         inactiveOnColour: activeFocus ? Colours.palette.m3onSecondaryContainer : Colours.palette.m3onSurface
-@@ -103,6 +109,16 @@ Column {
+-        inactiveColour: activeFocus ? Colours.palette.m3secondaryContainer : Colours.tPalette.m3surfaceContainer
+-        inactiveOnColour: activeFocus ? Colours.palette.m3onSecondaryContainer : Colours.palette.m3onSurface
++        // The one that Enter takes is easy to see, and the mouse picks it too
++        inactiveColour: activeFocus ? Colours.palette.m3primary : Colours.tPalette.m3surfaceContainer
++        inactiveOnColour: activeFocus ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
+         radius: pressed ? Tokens.rounding.medium : activeFocus ? Tokens.rounding.extraLarge : Tokens.rounding.largeIncreased
          font: Tokens.font.icon.builders.large.scale(1.3).build()
          onClicked: exec()
  
++        HoverHandler {
++            onHoveredChanged: {
++                if (hovered)
++                    button.forceActiveFocus();
++            }
++        }
++
 +        // What it does, or you have to guess from the picture
 +        StyledText {
 +            anchors.horizontalCenter: parent.horizontalCenter
@@ -19929,11 +20367,213 @@ index 1b16e2f..5382575 100644
          Keys.onEnterPressed: exec()
          Keys.onReturnPressed: exec()
          Keys.onEscapePressed: root.screenState.session = false
+diff --git a/modules/sidebar/Content.qml b/modules/sidebar/Content.qml
+index 5afe64a..10dc225 100644
+--- a/modules/sidebar/Content.qml
++++ b/modules/sidebar/Content.qml
+@@ -21,7 +21,7 @@ Item {
+             Layout.fillHeight: true
+ 
+             radius: Tokens.rounding.large
+-            color: Colours.tPalette.m3surfaceContainerLow
++            color: "transparent"
+ 
+             NotifDock {
+                 objectName: "sidebarNotifications"
+diff --git a/modules/sidebar/Notif.qml b/modules/sidebar/Notif.qml
+index 0f94f24..4d241f9 100644
+--- a/modules/sidebar/Notif.qml
++++ b/modules/sidebar/Notif.qml
+@@ -90,7 +90,7 @@ StyledRect {
+ 
+         sourceComponent: StyledText {
+             text: String(root.modelData?.body ?? "").replace(/\n/g, " ")
+-            color: root.modelData?.urgency === "critical" ? Colours.palette.m3secondary : Colours.palette.m3outline
++            color: root.modelData?.urgency === "critical" ? Colours.palette.m3secondary : Colours.palette.m3onSurfaceVariant
+             elide: Text.ElideRight
+         }
+     }
+@@ -105,7 +105,7 @@ StyledRect {
+         sourceComponent: StyledText {
+             animate: true
+             text: root.modelData?.timeStr ?? ""
+-            color: Colours.palette.m3outline
++            color: Colours.palette.m3onSurfaceVariant
+             font: Tokens.font.body.small
+         }
+     }
+@@ -137,7 +137,7 @@ StyledRect {
+             Layout.fillWidth: true
+             textFormat: Text.MarkdownText
+             text: String(root.modelData?.body ?? "").replace(/(.)\n(?!\n)/g, "$1\n\n") || Tr.tr("No body here! :/")
+-            color: root.modelData?.urgency === "critical" ? Colours.palette.m3secondary : Colours.palette.m3outline
++            color: root.modelData?.urgency === "critical" ? Colours.palette.m3secondary : Colours.palette.m3onSurfaceVariant
+             wrapMode: Text.WordWrap
+ 
+             onLinkActivated: link => {
+diff --git a/modules/sidebar/NotifDock.qml b/modules/sidebar/NotifDock.qml
+index 8f013f8..e600756 100644
+--- a/modules/sidebar/NotifDock.qml
++++ b/modules/sidebar/NotifDock.qml
+@@ -9,6 +9,7 @@ import qs.components
+ import qs.components.containers
+ import qs.components.controls
+ import qs.components.effects
++import qs.modules.bar.popouts
+ import qs.services
+ import qs.utils
+ 
+@@ -20,56 +21,29 @@ Item {
+     readonly property int notifCount: Notifs.list.reduce((acc, n) => n.closed ? acc : acc + 1, 0)
+ 
+     anchors.fill: parent
+-    anchors.margins: Tokens.padding.medium
++    anchors.topMargin: Tokens.padding.small
+ 
+     Component.onCompleted: Notifs.list.forEach(n => n.popup = false)
+ 
+-    Item {
++    MenuHead {
+         id: title
+ 
++        readonly property int apps: new Set(Notifs.notClosed.map(n => n.appName)).size
++
+         anchors.top: parent.top
+         anchors.left: parent.left
+         anchors.right: parent.right
+-        anchors.margins: Tokens.padding.extraSmall
+-
+-        implicitHeight: Math.max(count.implicitHeight, titleText.implicitHeight)
+-
+-        StyledText {
+-            id: count
+ 
+-            anchors.verticalCenter: parent.verticalCenter
+-            anchors.left: parent.left
+-            anchors.leftMargin: root.notifCount > 0 ? 0 : -width - titleText.anchors.leftMargin
+-            opacity: root.notifCount > 0 ? 1 : 0
++        icon: "notifications"
++        title: "Notifications"
++        info: root.notifCount > 0 ? `${root.notifCount} from ${apps} ${apps === 1 ? "app" : "apps"}` : "Nothing new"
+ 
+-            text: root.notifCount
+-            color: Colours.palette.m3outline
+-            font: Tokens.font.label.large
+-
+-            Behavior on anchors.leftMargin {
+-                Anim {}
+-            }
+-
+-            Behavior on opacity {
+-                Anim {
+-                    type: Anim.DefaultEffects
+-                }
+-            }
+-        }
+-
+-        StyledText {
+-            id: titleText
+-
+-            anchors.verticalCenter: parent.verticalCenter
+-            anchors.left: count.right
+-            anchors.right: parent.right
+-            anchors.leftMargin: Tokens.spacing.extraSmall
+-
+-            // TRANSLATORS: the count itself is rendered separately, immediately to the left
+-            text: root.notifCount > 0 ? Tr.trCtxN("notification", "notifications", root.notifCount, "notification count label, number shown separately") : Tr.tr("Notifications")
+-            color: Colours.palette.m3outline
+-            font: Tokens.font.label.large
+-            elide: Text.ElideRight
++        IconTextButton {
++            visible: root.notifCount > 0
++            type: IconTextButton.Tonal
++            icon: "clear_all"
++            text: "Clear all"
++            onClicked: clearTimer.start()
+         }
+     }
+ 
+@@ -170,42 +144,4 @@ Item {
+             }
+         }
+     }
+-
+-    Loader {
+-        asynchronous: true
+-        anchors.right: parent.right
+-        anchors.bottom: parent.bottom
+-        anchors.margins: Tokens.padding.medium
+-
+-        scale: root.notifCount > 0 ? 1 : 0.5
+-        opacity: root.notifCount > 0 ? 1 : 0
+-        active: opacity > 0
+-
+-        sourceComponent: IconButton {
+-            id: clearBtn
+-
+-            icon: "clear_all"
+-            font: Tokens.font.icon.large
+-            onClicked: clearTimer.start()
+-
+-            Elevation {
+-                anchors.fill: parent
+-                radius: parent.radius
+-                z: -1
+-                level: clearBtn.stateLayer.containsMouse ? 4 : 3
+-            }
+-        }
+-
+-        Behavior on scale {
+-            Anim {
+-                type: Anim.FastSpatial
+-            }
+-        }
+-
+-        Behavior on opacity {
+-            Anim {
+-                type: Anim.DefaultEffects
+-            }
+-        }
+-    }
+ }
 diff --git a/modules/sidebar/NotifGroup.qml b/modules/sidebar/NotifGroup.qml
-index b2ac4ab..025a196 100644
+index b2ac4ab..198623d 100644
 --- a/modules/sidebar/NotifGroup.qml
 +++ b/modules/sidebar/NotifGroup.qml
-@@ -111,7 +111,7 @@ StyledRect {
+@@ -21,8 +21,9 @@ StyledRect {
+     readonly property list<var> notifs: Notifs.list.filter(n => n.appName === modelData)
+     readonly property list<var> activeNotifs: notifs.filter(n => !n.closed)
+     readonly property int notifCount: activeNotifs.length
+-    readonly property string image: activeNotifs.find(n => n.image.length > 0)?.image ?? ""
+-    readonly property string appIcon: activeNotifs.find(n => n.appIcon.length > 0)?.appIcon ?? ""
++    property var gone: [] // Pictures that no longer exist
++    readonly property string image: activeNotifs.find(n => n.image.length > 0 && !gone.includes(n.image))?.image ?? ""
++    readonly property string appIcon: activeNotifs.find(n => n.appIcon.length > 0)?.appIcon ?? (image ? "" : Extra.noticeIcon(modelData))
+     readonly property int urgency: {
+         if (activeNotifs.find(n => n.urgency === NotificationUrgency.Critical))
+             return NotificationUrgency.Critical;
+@@ -58,7 +59,8 @@ StyledRect {
+ 
+     clip: true
+     radius: Tokens.rounding.large
+-    color: Colours.layer(Colours.palette.m3surfaceContainer, 2)
++    color: Colours.tPalette.m3surfaceContainer
++    raised: true
+ 
+     Behavior on implicitHeight {
+         Anim {}
+@@ -83,6 +85,10 @@ StyledRect {
+                 id: imageComp
+ 
+                 Image {
++                    onStatusChanged: {
++                        if (status === Image.Error)
++                            root.gone = [...root.gone, root.image];
++                    }
+                     source: Qt.resolvedUrl(root.image)
+                     fillMode: Image.PreserveAspectCrop
+                     sourceSize: {
+@@ -111,7 +117,7 @@ StyledRect {
                  id: materialIconComp
  
                  MaterialIcon {
@@ -19942,6 +20582,34 @@ index b2ac4ab..025a196 100644
                      color: root.urgency === NotificationUrgency.Critical ? Colours.palette.m3onError : root.urgency === NotificationUrgency.Low ? Colours.palette.m3onSurface : Colours.palette.m3onSecondaryContainer
                      fontStyle: Tokens.font.icon.medium
                  }
+@@ -174,15 +180,15 @@ StyledRect {
+                 StyledText {
+                     Layout.fillWidth: true
+                     text: root.modelData
+-                    color: Colours.palette.m3onSurfaceVariant
+-                    font: Tokens.font.body.small
++                    color: Colours.palette.m3primary
++                    font: Tokens.font.body.builders.small.weight(Font.Medium).build()
+                     elide: Text.ElideRight
+                 }
+ 
+                 StyledText {
+                     animate: true
+                     text: root.activeNotifs[0]?.timeStr ?? ""
+-                    color: Colours.palette.m3outline
++                    color: Colours.palette.m3onSurfaceVariant
+                     font: Tokens.font.body.small
+                 }
+ 
+@@ -190,7 +196,7 @@ StyledRect {
+                     implicitWidth: expandBtn.implicitWidth + Tokens.padding.large
+                     implicitHeight: groupCount.implicitHeight + Tokens.padding.extraSmall
+ 
+-                    color: root.urgency === NotificationUrgency.Critical ? Colours.palette.m3error : Colours.layer(Colours.palette.m3surfaceContainerHigh, 3)
++                    color: root.urgency === NotificationUrgency.Critical ? Colours.palette.m3error : Colours.palette.m3surfaceContainerHighest
+                     radius: Tokens.rounding.full
+ 
+                     StateLayer {
 diff --git a/modules/switcher/Switcher.qml b/modules/switcher/Switcher.qml
 new file mode 100644
 index 0000000..ccbb8ed
@@ -21060,10 +21728,10 @@ index 0000000..ba566f7
 +}
 diff --git a/services/Extra.qml b/services/Extra.qml
 new file mode 100644
-index 0000000..00861b9
+index 0000000..d4eded8
 --- /dev/null
 +++ b/services/Extra.qml
-@@ -0,0 +1,779 @@
+@@ -0,0 +1,785 @@
 +pragma Singleton
 +pragma ComponentBehavior: Bound
 +
@@ -21442,6 +22110,12 @@ index 0000000..00861b9
 +        if (icon.startsWith("/"))
 +            return `file://${icon}`;
 +        return Quickshell.iconPath(icon, true) || (iconFiles[icon] ? `file://${iconFiles[icon]}` : Quickshell.iconPath("application-x-executable"));
++    }
++
++    // For messages that come without a picture: the icon of the app with that name, or nothing
++    function noticeIcon(app: string): string {
++        const icon = app ? entryFor(app)?.icon ?? "" : "";
++        return !icon || icon.startsWith("/") || Quickshell.iconPath(icon, true) ? icon : iconFiles[icon] ?? "";
 +    }
 +
 +    function launch(id: string): void {
@@ -22585,7 +23259,7 @@ index 0000000..803a948
 +    }
 +}
 diff --git a/services/NotifData.qml b/services/NotifData.qml
-index 6f5a860..34cf4f1 100644
+index 6f5a860..2dc7d72 100644
 --- a/services/NotifData.qml
 +++ b/services/NotifData.qml
 @@ -52,6 +52,9 @@ QtObject {
@@ -22616,7 +23290,7 @@ index 6f5a860..34cf4f1 100644
              notif.maybeTriggerDummyImageLoader();
          }
  
-@@ -198,6 +201,25 @@ QtObject {
+@@ -198,6 +201,27 @@ QtObject {
          }
      }
  
@@ -22627,7 +23301,9 @@ index 6f5a860..34cf4f1 100644
 +        const name = source.slice(13).split("?")[0];
 +        if (name.startsWith("file:"))
 +            return name;
-+        if (name.startsWith("/") || Quickshell.iconPath(name, true))
++        if (name.startsWith("/")) // As a file it gets kept, also when the app deletes it later
++            return `file://${name.split("/").map(encodeURIComponent).join("/")}`;
++        if (Quickshell.iconPath(name, true))
 +            return source;
 +        return Extra.iconFiles[name] ? `file://${Extra.iconFiles[name]}` : "";
 +    }
@@ -22642,7 +23318,7 @@ index 6f5a860..34cf4f1 100644
      function maybeTriggerDummyImageLoader(): void {
          if (image && !image.startsWith("image://icon/") && !image.startsWith(Paths.notifimagecache))
              dummyImageLoader.active = true;
-@@ -218,20 +240,23 @@ QtObject {
+@@ -218,20 +242,23 @@ QtObject {
          if (locks.size === 0 && Notifs.list.includes(this)) {
              Notifs.list = Notifs.list.filter(n => n !== this);
              notification?.dismiss();
@@ -22671,7 +23347,7 @@ index 6f5a860..34cf4f1 100644
          expireTimeout = notification.expireTimeout;
          hints = notification.hints;
 diff --git a/services/Notifs.qml b/services/Notifs.qml
-index cc17da2..01df04d 100644
+index cc17da2..7affdae 100644
 --- a/services/Notifs.qml
 +++ b/services/Notifs.qml
 @@ -31,13 +31,24 @@ Singleton {
@@ -22700,7 +23376,15 @@ index cc17da2..01df04d 100644
      onListChanged: {
          if (loaded)
              saveTimer.restart();
-@@ -89,6 +100,8 @@ Singleton {
+@@ -69,6 +80,7 @@ Singleton {
+                     appIcon: n.appIcon,
+                     appName: n.appName,
+                     image: n.image,
++                    glyph: n.glyph,
+                     expireTimeout: n.expireTimeout,
+                     urgency: n.urgency,
+                     resident: n.resident,
+@@ -89,6 +101,8 @@ Singleton {
          persistenceSupported: true
  
          onNotification: notif => {
@@ -22709,7 +23393,7 @@ index cc17da2..01df04d 100644
              notif.tracked = true;
  
              const comp = notifComp.createObject(root, {
-@@ -105,7 +118,12 @@ Singleton {
+@@ -105,7 +119,12 @@ Singleton {
          printErrors: false
          path: `${Paths.state}/notifs.json`
          onLoaded: {
@@ -22723,7 +23407,7 @@ index cc17da2..01df04d 100644
              for (const notif of data) {
                  const properties = Object.assign({}, notif);
  
-@@ -114,6 +132,7 @@ Singleton {
+@@ -114,6 +133,7 @@ Singleton {
                      properties.notificationId = properties.id;
  
                  delete properties.id;
