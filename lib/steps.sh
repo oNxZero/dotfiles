@@ -204,7 +204,7 @@ config_wallpaper() {
     if [ "$WALLPAPER" = default ]; then
         [ -e "$dir/macchiato.png" ] || cp "$REPO/look/wallpaper.png" "$dir/macchiato.png"
     fi
-    cp --update=none "$REPO"/look/wallpapers/*.jpg "$dir/" # one or two for every colour theme
+    cp --update=none "$REPO"/look/wallpapers/* "$dir/" # some for every colour theme
     if has hyprland; then
         guard "$HOME/.local/state/caelestia/scheme.json"
         guard "$HOME/.local/state/caelestia/wallpaper"
