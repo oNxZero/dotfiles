@@ -6262,10 +6262,18 @@ index e7773b7..e3ea4a6 100644
      }
  }
 diff --git a/modules/background/Background.qml b/modules/background/Background.qml
-index 76a740f..c4330b0 100644
+index 76a740f..575be38 100644
 --- a/modules/background/Background.qml
 +++ b/modules/background/Background.qml
-@@ -34,6 +34,34 @@ Variants {
+@@ -1,6 +1,7 @@
+ pragma ComponentBehavior: Bound
+ 
+ import QtQuick
++import QtQuick.Effects
+ import Quickshell
+ import Quickshell.Wayland
+ import Caelestia.Config
+@@ -34,6 +35,34 @@ Variants {
              component: win
          }
  
@@ -6300,7 +6308,38 @@ index 76a740f..c4330b0 100644
          Item {
              id: behindClock
  
-@@ -163,5 +191,24 @@ Variants {
+@@ -42,7 +71,30 @@ Variants {
+             Loader {
+                 id: wallpaper
+ 
++                // Blurred while there are windows on this screen, sharp on an empty desktop
++                readonly property bool covered: {
++                    const mon = Hypr.monitorFor(win.screen);
++                    const on = [mon?.activeWorkspace?.id, Hypr.specialWorkspaceFor(mon)?.id].filter(id => id !== undefined);
++                    return Hypr.toplevels.values.some(t => on.includes(t.workspace?.id));
++                }
++                property real blurred: covered ? 1 : 0
++
++                Behavior on blurred {
++                    Anim {
++                        type: Anim.DefaultEffects
++                        duration: 450 * Tokens.anim.durations.scale
++                    }
++                }
++
+                 asynchronous: true
++                scale: 1 + blurred * 0.05 // The blur gets dark at its edges, they are outside then
++                layer.enabled: blurred > 0
++                layer.effect: MultiEffect {
++                    autoPaddingEnabled: false
++                    blurEnabled: true
++                    blurMax: 40
++                    blur: wallpaper.blurred
++                }
+ 
+                 anchors.fill: parent
+                 active: Config.background.wallpaperEnabled
+@@ -163,5 +215,24 @@ Variants {
                  absY: clockLoader.y
              }
          }
