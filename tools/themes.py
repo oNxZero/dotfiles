@@ -187,6 +187,21 @@ def wallpapers(folder):
             img = below(img, trees(seed, line(seed, base, h, .45, 2), tall, gap), c, f, 520, .85)
         return img
 
+    def moon_night():
+        img = stars(down("0a1424", "2b4a70", 0, .85), 8, 620, "dce6f2", 1500)
+        for i in range(7):  # From new to full and back
+            t = (i - 3) / 3
+            x, y, r = W / 2 + t * 1380, 560 + 210 * t * t, 150 - 46 * abs(t)
+            img = disc(img, x, y, r, "1b2c47", .1 * (1 - abs(t)), 260)
+            u, v = (xx - x) / r, (yy - y) / r
+            edge = np.sqrt(np.clip(1 - v * v, 0, None))
+            lit = (u - edge * (1 if t < 0 else -1) * (1 - 2 * (1 - abs(t)))) * (1 if t < 0 else -1)
+            k = (np.clip(lit * r / 1.5 + .5, 0, 1) * np.clip(r - np.hypot(xx - x, yy - y) + .5, 0, 1))[..., None]
+            img = img * (1 - k) + col("f3ead8" if t else "ff8a85") * k
+        for seed, base, h, c, f in ((81, 1330, 260, "2a466b", "38597f"), (82, 1560, 230, "1f3553", "2b4668"), (83, 1800, 190, "162740", "1f3553")):
+            img = below(img, line(seed, base, h, .5, 3), c, f, 480)
+        return below(img, trees(84, line(84, 2080, 80, .45, 2), 300, 84), "0a1424")
+
     def black_lines():
         r, f = np.random.default_rng(71), np.zeros((H, W), np.float32)
         for _ in range(16):
@@ -199,7 +214,7 @@ def wallpapers(folder):
         return col("0b0b0c") * (1 - k) + col("e8e8ea") * k
 
     folder.mkdir(parents=True, exist_ok=True)
-    for f in (nord_mountains, nord_aurora, paper_hills, paper_folds, kanagawa_waves, crimson_moon, forest_mist, black_lines):
+    for f in (nord_mountains, nord_aurora, paper_hills, paper_folds, kanagawa_waves, crimson_moon, forest_mist, moon_night, black_lines):
         img = f() + np.random.default_rng(1).normal(0, .7, (H, W, 1))  # a little noise, or the sky gets stripes
         Image.fromarray(np.clip(img + .5, 0, 255).astype(np.uint8)).save(folder / (f.__name__.replace("_", "-") + ".jpg"), quality=93, subsampling=0)
 

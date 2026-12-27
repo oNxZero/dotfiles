@@ -1,14 +1,14 @@
 # My Fedora setup
 
-Hyprland with the [Caelestia](https://github.com/caelestia-dots/shell) shell, changed a lot to feel like the KDE desktop I was used to. My KDE layout is in here too. Catppuccin Macchiato with a white accent, and six more themes that switch with the wallpaper.
+Hyprland with the [Caelestia](https://github.com/caelestia-dots/shell) shell, changed a lot to feel like the KDE desktop I was used to. My KDE layout is in here too. Catppuccin Macchiato with a white accent, and seven more themes that switch with the wallpaper.
 
 ![The desktop](pictures/desktop.png)
 
 | | |
 |---|---|
-| ![Start menu](pictures/start.png) | ![All desktops](pictures/overview.png) |
-| ![Sound](pictures/mixer.png) | ![All keys](pictures/keys.png) |
-| ![Emojis](pictures/emoji.png) | ![The KDE layout](pictures/kde.png) |
+| ![A new wallpaper runs over the screen like ink](pictures/ink.webp) | ![All desktops](pictures/overview.png) |
+| ![GitHub in the bar](pictures/github.png) | ![Settings](pictures/settings.png) |
+| ![All keys](pictures/keys.png) | ![The KDE layout](pictures/kde.png) |
 
 ## Install
 
@@ -96,7 +96,7 @@ An icon only shows up while it matters. All of them are also below the tools but
 | **Soundboard** | your Soundux sounds, or files in `~/Music/Soundboard`, with a search box and your most used ones first. Only you hear them until you pick an app, like Discord |
 | **Phone** | battery, files, clipboard and ringing over KDE Connect. The menu installs it |
 | **Downloads** | tells you when one is finished. Open it, or drag it from the menu into Discord. Copy a video link and Parabolic can save it |
-| **GitHub** | new issues, pull requests and failed builds of your repos. Uses the `gh` program and the account you signed in there |
+| **GitHub** | your contributions, your latest repos, and new issues, pull requests and failed builds, with an X for the ones you do not care about. Uses the `gh` program and the account you signed in there |
 | **Agents** | your Claude Code and Codex chats with their pictures, to read and answer, and how much of the limits is used |
 | **Games** | the last games from Steam and Heroic in one row, with buttons for the launchers. Add others in `~/.config/caelestia/games.json`. Each can have its own volume, sound device and input lag setting, they come with the game and go when you close it. The covers show how long you played, with the mouse on them also today and this week, counted on your PC in `~/.local/state/caelestia/playtime.json` |
 
@@ -106,7 +106,7 @@ Your apps open again on the desktops they were on, next to each other like befor
 
 ## Wallpapers and colours
 
-Every wallpaper brings its own colours for the menus, window borders, terminal, Discord, Spotify, Firefox and KDE apps like Dolphin: Macchiato (Catppuccin), White, Nord, Kanagawa, Forest, Crimson, Moon and Black. One click on a wallpaper sets both, and the new look runs over the windows of all monitors like ink, starting at the mouse (not over a game in fullscreen). For your own pictures the closest one is taken, and the Colours button below the row of wallpapers picks another. GTK programs from Flathub that have a `gtk-4.0` folder, like Pinta, get the colours too, the next time they open. The pictures and themes are made by `tools/themes.py`.
+Every wallpaper brings its own colours for the menus, window borders, terminal, Discord, Spotify, Firefox and KDE apps like Dolphin: Macchiato (Catppuccin), White, Nord, Kanagawa, Forest, Crimson, Moon and Black. One click on a wallpaper sets both, and the new look runs over the windows of all monitors like ink, starting at the mouse (not over a game in fullscreen). While windows are open the wallpaper behind them is blurred, on every monitor by itself. Both can be changed or switched off in the settings under "Wallpaper & style". For your own pictures the closest one is taken, and the Colours button below the row of wallpapers picks another. GTK programs from Flathub that have a `gtk-4.0` folder, like Pinta, get the colours too, the next time they open. The pictures and themes are made by `tools/themes.py`.
 
 Discord needs [Vencord](https://vencord.dev) or Vesktop with QuickCSS on. Spotify needs [Spicetify](https://spicetify.app) and "Turn it on" in the Media tab. Firefox needs the [Pywalfox](https://addons.mozilla.org/firefox/addon/pywalfox/) add-on, nothing else to set up. KDE apps need nothing, open ones change too. In KDE all of them keep their own look. The Discord colours are based on [Catppuccin for Discord](https://github.com/catppuccin/discord) (MIT).
 

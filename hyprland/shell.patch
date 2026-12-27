@@ -1289,10 +1289,10 @@ index 0000000..54c2452
 +print(json.dumps({"id": game, "title": title, "names": sorted(n.lower() for n in names if n and not re.match(r"(bash|sh|python3?|steam|bwrap|wine(64)?(-preloader)?)$", n)), "pids": pids}))
 diff --git a/assets/github.py b/assets/github.py
 new file mode 100644
-index 0000000..b121d8c
+index 0000000..65410bf
 --- /dev/null
 +++ b/assets/github.py
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,92 @@
 +"""What waits for you on GitHub: open issues and pull requests in your own repos, failed builds, and where others ask for you.
 +
 +Uses the "gh" program and the account you signed in there. Only reads. Prints one JSON line.
@@ -1300,8 +1300,8 @@ index 0000000..b121d8c
 +import json, os, subprocess, sys
 +
 +FAKE = os.environ.get("CAELESTIA_TEST_GITHUB")  # Only for trying it out
-+QUERY = """{ viewer { login repositories(first: 40, ownerAffiliations: OWNER, isArchived: false, orderBy: {field: PUSHED_AT, direction: DESC}) { nodes {
-+  name isFork url
++QUERY = """{ viewer { login avatarUrl(size: 96) contributionsCollection { contributionCalendar { totalContributions weeks { contributionDays { contributionCount contributionLevel } } } } repositories(first: 40, ownerAffiliations: OWNER, isArchived: false, orderBy: {field: PUSHED_AT, direction: DESC}) { nodes {
++  name isFork url isPrivate pushedAt stargazerCount primaryLanguage { name color }
 +  issues(first: 10, states: OPEN, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { id title url createdAt author { login } } }
 +  pullRequests(first: 20, states: OPEN, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { id title url createdAt author { login __typename } } }
 +  defaultBranchRef { name target { ... on Commit { oid committedDate messageHeadline statusCheckRollup { state } } } }
@@ -1345,7 +1345,7 @@ index 0000000..b121d8c
 +        bots = [i for i in repo["pullRequests"]["nodes"] if (i.get("author") or {}).get("__typename") == "Bot"]
 +        repo["pullRequests"]["nodes"] = [i for i in repo["pullRequests"]["nodes"] if i not in bots]
 +        if bots:  # Dependabot and friends: one line for all of them, and no popups
-+            items.append({"id": "bots-" + repo["name"], "kind": "bots", "title": f"{len(bots)} from a bot" if len(bots) > 1 else bots[0]["title"], "repo": repo["name"], "url": repo["url"] + "/pulls", "at": bots[0]["createdAt"], "who": "", "mine": True})
++            items.append({"id": f"bots-{repo['name']}-{len(bots)}", "kind": "bots", "title": f"{len(bots)} from a bot" if len(bots) > 1 else bots[0]["title"], "repo": repo["name"], "url": repo["url"] + "/pulls", "at": bots[0]["createdAt"], "who": "", "mine": True})
 +        for kind, key in (("pr", "pullRequests"), ("issue", "issues")):
 +            for i in repo[key]["nodes"]:
 +                who = (i.get("author") or {}).get("login") or "somebody"
@@ -1369,7 +1369,22 @@ index 0000000..b121d8c
 +order = {"build": 0, "mention": 1, "pr": 2, "issue": 3, "bots": 4}
 +items.sort(key=lambda i: i["at"], reverse=True)
 +items.sort(key=lambda i: order[i["kind"]])
-+done("ready", me=me, items=items)
++
++LEVEL = {"NONE": 0, "FIRST_QUARTILE": 1, "SECOND_QUARTILE": 2, "THIRD_QUARTILE": 3, "FOURTH_QUARTILE": 4}
++more = {"picture": "", "year": 0, "today": 0, "weeks": [], "repos": []}
++try:
++    calendar = viewer["contributionsCollection"]["contributionCalendar"]
++    more["picture"], more["year"] = viewer["avatarUrl"], calendar["totalContributions"]
++    more["weeks"] = [[LEVEL.get(d["contributionLevel"], 0) for d in w["contributionDays"]] for w in calendar["weeks"][-28:]]
++    more["today"] = calendar["weeks"][-1]["contributionDays"][-1]["contributionCount"]
++    for repo in viewer["repositories"]["nodes"][:4]:
++        tip = (repo.get("defaultBranchRef") or {}).get("target") or {}
++        language = repo.get("primaryLanguage") or {}
++        more["repos"].append({"name": repo["name"], "url": repo["url"], "private": repo["isPrivate"], "at": repo["pushedAt"], "stars": repo["stargazerCount"], "last": tip.get("messageHeadline") or "",
++                              "language": language.get("name") or "", "colour": language.get("color") or "", "build": (tip.get("statusCheckRollup") or {}).get("state") or ""})
++except (KeyError, IndexError, TypeError):
++    pass  # Only nice to have
++done("ready", me=me, items=items, **more)
 diff --git a/assets/icons.py b/assets/icons.py
 new file mode 100644
 index 0000000..e3e55d3
@@ -6262,7 +6277,7 @@ index e7773b7..e3ea4a6 100644
      }
  }
 diff --git a/modules/background/Background.qml b/modules/background/Background.qml
-index 76a740f..575be38 100644
+index 76a740f..fd0540a 100644
 --- a/modules/background/Background.qml
 +++ b/modules/background/Background.qml
 @@ -1,6 +1,7 @@
@@ -6316,7 +6331,7 @@ index 76a740f..575be38 100644
 +                readonly property bool covered: {
 +                    const mon = Hypr.monitorFor(win.screen);
 +                    const on = [mon?.activeWorkspace?.id, Hypr.specialWorkspaceFor(mon)?.id].filter(id => id !== undefined);
-+                    return Hypr.toplevels.values.some(t => on.includes(t.workspace?.id));
++                    return Look.blur && Hypr.toplevels.values.some(t => on.includes(t.workspace?.id));
 +                }
 +                property real blurred: covered ? 1 : 0
 +
@@ -6333,7 +6348,7 @@ index 76a740f..575be38 100644
 +                layer.effect: MultiEffect {
 +                    autoPaddingEnabled: false
 +                    blurEnabled: true
-+                    blurMax: 40
++                    blurMax: Math.max(8, Math.round(Look.blurAmount * 8) * 8) // Full strength of a smaller blur looks cleaner than half of a big one
 +                    blur: wallpaper.blurred
 +                }
  
@@ -8383,10 +8398,10 @@ index 30176e5..9876b92 100644
  }
 diff --git a/modules/bar/popouts/CallMenu.qml b/modules/bar/popouts/CallMenu.qml
 new file mode 100644
-index 0000000..29e8557
+index 0000000..6ca33b6
 --- /dev/null
 +++ b/modules/bar/popouts/CallMenu.qml
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,99 @@
 +pragma ComponentBehavior: Bound
 +
 +// The Discord call you are in: how long, mute and deafen. The switches are the ones from Discord's own tray menu.
@@ -8417,7 +8432,7 @@ index 0000000..29e8557
 +
 +    MenuHead {
 +        icon: "call"
-+        title: Discord.inCall ? "In a call" : "Not in a call"
++        title: Discord.inCall ? "In a call" : "Call"
 +        info: Discord.inCall ? `${Math.floor(root.now / 60)}:${String(root.now % 60).padStart(2, "0")}` : ""
 +
 +        IconTextButton {
@@ -8430,6 +8445,13 @@ index 0000000..29e8557
 +                Extra.open("com.discordapp.Discord");
 +            }
 +        }
++    }
++
++    EmptyNote {
++        visible: !Discord.inCall
++        icon: "headset_mic"
++        title: "You are not in a call"
++        text: "Once you join one in Discord, its time shows up here."
 +    }
 +
 +    RowLayout {
@@ -9524,6 +9546,68 @@ index 0000000..6343463
 +        }
 +    }
 +}
+diff --git a/modules/bar/popouts/EmptyNote.qml b/modules/bar/popouts/EmptyNote.qml
+new file mode 100644
+index 0000000..93a43a9
+--- /dev/null
++++ b/modules/bar/popouts/EmptyNote.qml
+@@ -0,0 +1,56 @@
++// What a menu shows when there is nothing in it yet.
++import QtQuick
++import QtQuick.Layouts
++import Caelestia.Config
++import qs.components
++import qs.services
++
++ColumnLayout {
++    id: root
++
++    property string icon
++    property string title
++    property string text
++
++    Layout.fillWidth: true
++    Layout.topMargin: 10
++    Layout.bottomMargin: 10
++    spacing: 4
++
++    StyledRect {
++        Layout.alignment: Qt.AlignHCenter
++        Layout.bottomMargin: 8
++        implicitWidth: 72
++        implicitHeight: 72
++        radius: 24
++        color: Colours.palette.m3secondaryContainer
++        raised: true
++
++        MaterialIcon {
++            anchors.centerIn: parent
++            text: root.icon
++            fill: 1
++            color: Colours.palette.m3primary
++            fontStyle: Tokens.font.icon.extraLarge
++        }
++    }
++
++    StyledText {
++        Layout.fillWidth: true
++        horizontalAlignment: Text.AlignHCenter
++        text: root.title
++        font: Tokens.font.body.builders.large.weight(Font.Medium).build()
++    }
++
++    StyledText {
++        Layout.fillWidth: true
++        Layout.leftMargin: 24
++        Layout.rightMargin: 24
++        visible: text !== ""
++        horizontalAlignment: Text.AlignHCenter
++        text: root.text
++        wrapMode: Text.Wrap
++        font: Tokens.font.body.small
++        color: Colours.palette.m3onSurfaceVariant
++    }
++}
 diff --git a/modules/bar/popouts/FixMenu.qml b/modules/bar/popouts/FixMenu.qml
 new file mode 100644
 index 0000000..2140b6c
@@ -9698,16 +9782,17 @@ index 0000000..2140b6c
 +}
 diff --git a/modules/bar/popouts/GithubMenu.qml b/modules/bar/popouts/GithubMenu.qml
 new file mode 100644
-index 0000000..9fca295
+index 0000000..0b6380e
 --- /dev/null
 +++ b/modules/bar/popouts/GithubMenu.qml
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,405 @@
 +pragma ComponentBehavior: Bound
 +
 +// What waits for you on GitHub, newest things first.
 +import QtQuick
 +import QtQuick.Layouts
 +import Quickshell
++import Quickshell.Widgets
 +import Caelestia.Config
 +import qs.components
 +import qs.components.containers
@@ -9725,6 +9810,11 @@ index 0000000..9fca295
 +        return min < 60 ? `${Math.max(1, min)} min` : min < 1440 ? `${Math.round(min / 60)} h` : min < 86400 ? `${Math.round(min / 1440)} d` : `${Math.round(min / 43200)} mo`;
 +    }
 +
++    function open(url: string): void {
++        root.popouts.hasCurrent = false;
++        Qt.openUrlExternally(url);
++    }
++
 +    width: 420
 +    spacing: 8
 +
@@ -9734,10 +9824,64 @@ index 0000000..9fca295
 +    }
 +    Component.onDestruction: Github.lookedAt()
 +
-+    MenuHead {
-+        icon: "code"
-+        title: "GitHub"
-+        info: Github.checking && Github.state === "wait" ? "Looking" : Github.state === "offline" ? "Can not reach GitHub right now" : Github.me
++    RowLayout {
++        Layout.fillWidth: true
++        Layout.leftMargin: 2
++        spacing: 12
++
++        StyledRect {
++            implicitWidth: 44
++            implicitHeight: 44
++            radius: 22
++            color: Colours.palette.m3secondaryContainer
++            raised: true
++
++            MaterialIcon {
++                anchors.centerIn: parent
++                visible: face.status !== Image.Ready
++                text: "code"
++                color: Colours.palette.m3primary
++            }
++
++            ClippingRectangle {
++                anchors.fill: parent
++                anchors.margins: 2
++                radius: width / 2
++                color: "transparent"
++
++                Image {
++                    id: face
++
++                    anchors.fill: parent
++                    source: Github.picture
++                    sourceSize: Qt.size(96, 96)
++                    asynchronous: true
++                    fillMode: Image.PreserveAspectCrop
++                }
++            }
++        }
++
++        ColumnLayout {
++            Layout.fillWidth: true
++            spacing: 0
++
++            StyledText {
++                Layout.fillWidth: true
++                text: Github.me || "GitHub"
++                textFormat: Text.PlainText
++                elide: Text.ElideRight
++                font: Tokens.font.title.builders.medium.weight(Font.Medium).build()
++            }
++
++            StyledText {
++                Layout.fillWidth: true
++                text: Github.checking && Github.state === "wait" ? "Looking" : Github.state === "offline" ? "Can not reach GitHub right now" : Github.year ? `${Github.year.toLocaleString(Qt.locale("en_US"), "f", 0)} contributions this year` : ""
++                visible: text !== ""
++                elide: Text.ElideRight
++                font: Tokens.font.body.small
++                color: Colours.palette.m3onSurfaceVariant
++            }
++        }
 +
 +        IconButton {
 +            type: IconButton.Text
@@ -9750,17 +9894,63 @@ index 0000000..9fca295
 +            type: IconButton.Text
 +            icon: "open_in_new"
 +            visible: Github.me !== ""
-+            onClicked: {
-+                root.popouts.hasCurrent = false;
-+                Qt.openUrlExternally(`https://github.com/${Github.me}?tab=repositories`);
++            onClicked: root.open(`https://github.com/${Github.me}`)
++        }
++    }
++
++    // The last half year, a column is a week
++    StyledRect {
++        Layout.fillWidth: true
++        visible: Github.weeks.length > 0
++        implicitHeight: days.implicitHeight + 24
++        radius: Tokens.rounding.large
++        color: Colours.palette.m3surfaceContainer
++        raised: true
++
++        Row {
++            id: days
++
++            anchors.centerIn: parent
++            spacing: 3
++
++            Repeater {
++                model: Github.weeks
++
++                Column {
++                    id: week
++
++                    required property var modelData
++
++                    spacing: 3
++
++                    Repeater {
++                        model: week.modelData
++
++                        Rectangle {
++                            required property int modelData
++
++                            width: 11
++                            height: 11
++                            radius: 3
++                            color: modelData ? Colours.palette.m3primary : Colours.palette.m3surfaceContainerHighest
++                            opacity: [0.7, 0.3, 0.5, 0.75, 1][modelData] ?? 1
++                        }
++                    }
++                }
 +            }
 +        }
 +    }
 +
++    Label {
++        visible: Github.state === "ready"
++        text: Github.waiting.length ? "Waiting for you" : "Nothing is waiting for you"
++        extra: Github.today ? `${Github.today} today` : ""
++    }
++
 +    StyledFlickable {
 +        Layout.fillWidth: true
-+        implicitHeight: Math.min(rows.implicitHeight, 58 * 6 + 6 * 5)
-+        visible: Github.items.length > 0
++        implicitHeight: Math.min(rows.implicitHeight, 56 * 4 + 6 * 3)
++        visible: Github.waiting.length > 0
 +        contentHeight: rows.implicitHeight
 +        clip: true
 +
@@ -9772,82 +9962,96 @@ index 0000000..9fca295
 +
 +            Repeater {
 +                model: ScriptModel {
-+                    values: Github.items.map(i => i.id)
++                    values: Github.waiting.map(i => i.id)
 +                }
 +
-+                StyledRect {
++                Line {
 +                    id: row
 +
 +                    required property string modelData
-+                    readonly property var info: Github.items.find(i => i.id === modelData) ?? ({})
++                    readonly property var info: Github.waiting.find(i => i.id === modelData) ?? ({})
 +                    readonly property bool bad: info.kind === "build"
 +
 +                    width: rows.width
-+                    height: 58
-+                    radius: Tokens.rounding.large
-+                    color: Colours.palette.m3surfaceContainer
-+                    raised: true
++                    url: info.url ?? ""
++                    title: info.kind === "bots" ? `Bot updates for ${info.repo}` : info.title ?? ""
++                    line: info.kind === "bots" ? (info.title ?? "").replace(" from a bot", " open pull requests") : [bad ? "Build failed" : "", info.repo, info.mine ? "" : info.who, info.at ? root.ago(info.at) : ""].filter(t => t).join("  ·  ")
++                    fresh: root.fresh.includes(modelData)
 +
-+                    StateLayer {
-+                        radius: parent.radius
-+                        onClicked: {
-+                            root.popouts.hasCurrent = false;
-+                            Qt.openUrlExternally(row.info.url);
-+                        }
++                    Plate {
++                        text: ({
++                                build: "error",
++                                pr: "merge",
++                                bots: "smart_toy",
++                                issue: "adjust",
++                                mention: "alternate_email"
++                            })[row.info.kind] ?? "code"
++                        bad: row.bad
 +                    }
 +
-+                    RowLayout {
-+                        anchors.fill: parent
-+                        anchors.leftMargin: 14
-+                        anchors.rightMargin: 14
-+                        spacing: 12
-+
-+                        MaterialIcon {
-+                            text: ({
-+                                    build: "error",
-+                                    pr: "merge",
-+                                    bots: "smart_toy",
-+                                    issue: "adjust",
-+                                    mention: "alternate_email"
-+                                })[row.info.kind] ?? "code"
-+                            color: row.bad ? Colours.palette.m3error : Colours.palette.m3primary
-+                        }
-+
-+                        ColumnLayout {
-+                            Layout.fillWidth: true
-+                            spacing: 0
-+
-+                            StyledText {
-+                                Layout.fillWidth: true
-+                                text: row.info.title ?? ""
-+                                textFormat: Text.PlainText
-+                                elide: Text.ElideRight
-+                            }
-+
-+                            StyledText {
-+                                Layout.fillWidth: true
-+                                text: [row.info.repo, row.bad ? "build failed" : row.info.mine ? "" : row.info.who].filter(t => t).join("  ·  ")
-+                                textFormat: Text.PlainText
-+                                elide: Text.ElideRight
-+                                font: Tokens.font.body.small
-+                                color: Colours.palette.m3onSurfaceVariant
-+                            }
-+                        }
-+
-+                        StyledText {
-+                            text: row.info.at ? root.ago(row.info.at) : ""
-+                            font: Tokens.font.body.small
-+                            color: Colours.palette.m3outline
-+                        }
-+
-+                        StyledRect {
-+                            visible: root.fresh.includes(row.modelData)
-+                            implicitWidth: 8
-+                            implicitHeight: 8
-+                            radius: 4
-+                            color: Colours.palette.m3primary
-+                        }
++                    ends: IconButton {
++                        type: IconButton.Text
++                        icon: "close"
++                        inactiveOnColour: Colours.palette.m3onSurfaceVariant
++                        onClicked: Github.hide(row.modelData)
 +                    }
++                }
++            }
++        }
++    }
++
++    Label {
++        visible: Github.repos.length > 0
++        text: "Your latest repos"
++    }
++
++    Repeater {
++        model: Github.repos
++
++        Line {
++            id: repo
++
++            required property var modelData
++
++            Layout.fillWidth: true
++            url: modelData.url
++            title: modelData.name
++            line: modelData.last
++
++            Plate {
++                text: repo.modelData.private ? "lock" : "book_2"
++            }
++
++            ends: RowLayout {
++                spacing: 8
++
++                MaterialIcon {
++                    visible: ["SUCCESS", "FAILURE", "ERROR", "PENDING"].includes(repo.modelData.build)
++                    text: repo.modelData.build === "SUCCESS" ? "check_circle" : repo.modelData.build === "PENDING" ? "schedule" : "error"
++                    color: ["FAILURE", "ERROR"].includes(repo.modelData.build) ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
++                    fontStyle: Tokens.font.icon.small
++                }
++
++                MaterialIcon {
++                    visible: repo.modelData.stars > 0
++                    text: "star"
++                    fill: 1
++                    color: Colours.palette.m3onSurfaceVariant
++                    fontStyle: Tokens.font.icon.small
++                }
++
++                StyledText {
++                    visible: repo.modelData.stars > 0
++                    text: repo.modelData.stars
++                    font: Tokens.font.body.small
++                    color: Colours.palette.m3onSurfaceVariant
++                }
++
++                StyledText {
++                    Layout.rightMargin: 6
++                    text: root.ago(repo.modelData.at)
++                    font: Tokens.font.body.small
++                    color: Colours.palette.m3onSurfaceVariant
 +                }
 +            }
 +        }
@@ -9857,7 +10061,7 @@ index 0000000..9fca295
 +        Layout.fillWidth: true
 +        Layout.margins: 6
 +        visible: text !== ""
-+        text: Github.state === "missing" ? "This needs the small program gh from GitHub." : Github.state === "signin" ? "Sign in to GitHub once. Your browser opens for it." : Github.state === "ready" && !Github.items.length ? "All quiet. No open issues, pull requests or failed builds." : ""
++        text: Github.state === "missing" ? "This needs the small program gh from GitHub." : Github.state === "signin" ? "Sign in to GitHub once. Your browser opens for it." : ""
 +        wrapMode: Text.Wrap
 +        color: Colours.palette.m3onSurfaceVariant
 +    }
@@ -9873,6 +10077,117 @@ index 0000000..9fca295
 +                Extra.terminalRun(Quickshell.env("HOME"), "sudo", "dnf", "install", "gh");
 +            else
 +                Extra.terminalRun(Quickshell.env("HOME"), "gh", "auth", "login", "--web", "--hostname", "github.com", "--git-protocol", "https");
++        }
++    }
++
++    component Label: RowLayout {
++        property alias text: words.text
++        property alias extra: more.text
++
++        Layout.fillWidth: true
++        Layout.topMargin: 4
++        Layout.leftMargin: 4
++        Layout.rightMargin: 4
++
++        StyledText {
++            id: words
++
++            Layout.fillWidth: true
++            font: Tokens.font.body.builders.small.weight(Font.Medium).build()
++            color: Colours.palette.m3onSurfaceVariant
++        }
++
++        StyledText {
++            id: more
++
++            font: Tokens.font.body.small
++            color: Colours.palette.m3onSurfaceVariant
++        }
++    }
++
++    component Plate: StyledRect {
++        property alias text: sign.text
++        property bool bad
++
++        implicitWidth: 34
++        implicitHeight: 34
++        radius: 11
++        color: bad ? Colours.palette.m3errorContainer : Colours.palette.m3secondaryContainer
++
++        MaterialIcon {
++            id: sign
++
++            anchors.centerIn: parent
++            color: parent.bad ? Colours.palette.m3onErrorContainer : Colours.palette.m3primary
++            fontStyle: Tokens.font.icon.small
++        }
++    }
++
++    component Line: StyledRect {
++        id: entry
++
++        default property alias start: front.data
++        property alias ends: back.data
++        property string url
++        property alias title: name.text
++        property alias line: below.text
++        property bool fresh
++
++        implicitHeight: 56
++        radius: Tokens.rounding.large
++        color: Colours.palette.m3surfaceContainer
++        raised: true
++
++        StateLayer {
++            radius: parent.radius
++            onClicked: root.open(entry.url)
++        }
++
++        RowLayout {
++            anchors.fill: parent
++            anchors.leftMargin: 11
++            anchors.rightMargin: 8
++            spacing: 12
++
++            RowLayout {
++                id: front
++            }
++
++            ColumnLayout {
++                Layout.fillWidth: true
++                spacing: 0
++
++                StyledText {
++                    id: name
++
++                    Layout.fillWidth: true
++                    textFormat: Text.PlainText
++                    elide: Text.ElideRight
++                }
++
++                StyledText {
++                    id: below
++
++                    Layout.fillWidth: true
++                    visible: text !== ""
++                    textFormat: Text.PlainText
++                    elide: Text.ElideRight
++                    font: Tokens.font.body.small
++                    color: Colours.palette.m3onSurfaceVariant
++                }
++            }
++
++            StyledRect {
++                visible: entry.fresh
++                implicitWidth: 8
++                implicitHeight: 8
++                radius: 4
++                color: Colours.palette.m3primary
++            }
++
++            RowLayout {
++                id: back
++            }
 +        }
 +    }
 +}
@@ -10468,10 +10783,10 @@ index e6fd576..acf79de 100644
  }
 diff --git a/modules/bar/popouts/NotesMenu.qml b/modules/bar/popouts/NotesMenu.qml
 new file mode 100644
-index 0000000..946ba74
+index 0000000..5a2b053
 --- /dev/null
 +++ b/modules/bar/popouts/NotesMenu.qml
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,204 @@
 +pragma ComponentBehavior: Bound
 +
 +// Type something, press Enter, done. Click a note to change it.
@@ -10564,6 +10879,13 @@ index 0000000..946ba74
 +        field.clear();
 +    }
 +
++    EmptyNote {
++        visible: !Notes.notes.length
++        icon: "sticky_note_2"
++        title: "No notes yet"
++        text: "Type one above and press Enter. It stays here until you delete it."
++    }
++
 +    StyledFlickable {
 +        id: flick
 +
@@ -10645,10 +10967,11 @@ index 0000000..946ba74
 +    RowLayout {
 +        Layout.fillWidth: true
 +        Layout.leftMargin: 14
++        visible: Notes.removed || Notes.notes.length > 0
 +
 +        StyledText {
 +            Layout.fillWidth: true
-+            text: Notes.removed ? "Note deleted" : Notes.notes.length ? "Click a note to change it" : "Enter saves it"
++            text: Notes.removed ? "Note deleted" : Notes.notes.length ? "Click a note to change it" : ""
 +            font: Tokens.font.body.small
 +            color: Colours.palette.m3outline
 +        }
@@ -10670,10 +10993,10 @@ index 0000000..946ba74
 +}
 diff --git a/modules/bar/popouts/ObsMenu.qml b/modules/bar/popouts/ObsMenu.qml
 new file mode 100644
-index 0000000..edca313
+index 0000000..9297531
 --- /dev/null
 +++ b/modules/bar/popouts/ObsMenu.qml
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,222 @@
 +pragma ComponentBehavior: Bound
 +
 +// Record, go live and switch scenes without looking for the OBS window.
@@ -10822,10 +11145,17 @@ index 0000000..edca313
 +        }
 +    }
 +
++    EmptyNote {
++        visible: !root.ready && !root.status.problem
++        icon: "videocam"
++        title: root.status.state === "setup" ? "Control OBS from here" : root.status.state === "wait" ? "Connecting to OBS" : "OBS is not open"
++        text: root.status.state === "setup" ? "Record, go live and switch scenes. This turns on the remote control in OBS: other devices in your home network can reach it too, but only with the password OBS made." : ""
++    }
++
 +    StyledText {
 +        Layout.fillWidth: true
 +        visible: text !== ""
-+        text: root.status.problem || (root.ready ? "" : root.status.state === "setup" ? "OBS has a remote control built in, but it is off. Turn it on once and you can record and switch scenes from here. Other devices in your home network can then reach it too, but only with the password OBS made." : root.status.state === "wait" ? "Connecting to OBS" : "OBS is not open.")
++        text: root.status.problem ?? ""
 +        wrapMode: Text.Wrap
 +        color: root.status.problem ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
 +    }
@@ -10891,10 +11221,10 @@ index 0000000..edca313
 +}
 diff --git a/modules/bar/popouts/PhoneMenu.qml b/modules/bar/popouts/PhoneMenu.qml
 new file mode 100644
-index 0000000..63e5cc6
+index 0000000..db0ed89
 --- /dev/null
 +++ b/modules/bar/popouts/PhoneMenu.qml
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,211 @@
 +pragma ComponentBehavior: Bound
 +
 +// Battery, files, clipboard and ringing for the phone you connected with KDE Connect.
@@ -11068,12 +11398,11 @@ index 0000000..63e5cc6
 +        }
 +    }
 +
-+    StyledText {
-+        Layout.fillWidth: true
-+        visible: text !== ""
-+        text: root.status.state === "missing" ? "See your phone's battery and notifications here and send files to it. This needs KDE Connect on this PC and the KDE Connect app on your phone." : root.status.phones.length === 0 ? "No phone found. Open the KDE Connect app on your phone, both have to be in the same Wi-Fi." : ""
-+        wrapMode: Text.Wrap
-+        color: Colours.palette.m3onSurfaceVariant
++    EmptyNote {
++        visible: root.status.state === "missing" || root.status.phones.length === 0
++        icon: "smartphone"
++        title: root.status.state === "missing" ? "Your phone, up here" : "No phone found"
++        text: root.status.state === "missing" ? "See its battery, send files both ways and make it ring. Needs KDE Connect on this PC and on your phone." : "Open the KDE Connect app on your phone. Both have to be in the same Wi-Fi."
 +    }
 +
 +    IconTextButton {
@@ -11350,10 +11679,10 @@ index 0000000..ab124c8
 +}
 diff --git a/modules/bar/popouts/SoundsMenu.qml b/modules/bar/popouts/SoundsMenu.qml
 new file mode 100644
-index 0000000..f94dc26
+index 0000000..1d2a4ab
 --- /dev/null
 +++ b/modules/bar/popouts/SoundsMenu.qml
-@@ -0,0 +1,457 @@
+@@ -0,0 +1,456 @@
 +pragma ComponentBehavior: Bound
 +
 +// The soundboard. A click plays a sound, another click stops it.
@@ -11679,12 +12008,11 @@ index 0000000..f94dc26
 +        color: Colours.palette.m3onSurfaceVariant
 +    }
 +
-+    StyledText {
-+        Layout.fillWidth: true
++    EmptyNote {
 +        visible: root.status.sounds.length === 0
-+        text: "No sounds yet. Add some in Soundux, or put them into Music/Soundboard."
-+        wrapMode: Text.Wrap
-+        color: Colours.palette.m3onSurfaceVariant
++        icon: "music_note"
++        title: "No sounds yet"
++        text: "Add some in Soundux, or put them into Music/Soundboard."
 +    }
 +
 +    StyledText {
@@ -11813,10 +12141,10 @@ index 0000000..f94dc26
 +}
 diff --git a/modules/bar/popouts/ToolsMenu.qml b/modules/bar/popouts/ToolsMenu.qml
 new file mode 100644
-index 0000000..bc3243a
+index 0000000..5d248e2
 --- /dev/null
 +++ b/modules/bar/popouts/ToolsMenu.qml
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,149 @@
 +pragma ComponentBehavior: Bound
 +
 +// All the small tools and switches in one place.
@@ -11832,6 +12160,23 @@ index 0000000..bc3243a
 +    id: root
 +
 +    required property PopoutState popouts
++    readonly property var more: ({
++            mixer: {
++                id: "mixer",
++                name: "Sound",
++                icon: "volume_up"
++            },
++            network: {
++                id: "network",
++                name: "Internet",
++                icon: "wifi"
++            },
++            updates: {
++                id: "updates",
++                name: "Updates",
++                icon: "upgrade"
++            }
++        })
 +
 +    width: 720
 +    spacing: 8
@@ -11843,14 +12188,56 @@ index 0000000..bc3243a
 +
 +    GridLayout {
 +        Layout.fillWidth: true
-+        columns: 7
-+        rowSpacing: 6
-+        columnSpacing: 6
++        columns: 2
++        rowSpacing: 8
++        columnSpacing: 8
 +
 +        Repeater {
-+            model: [...Extra.tools.filter(t => !t.app), ...Extra.tools.filter(t => t.app)]
++            model: [["Every day", ["clipboard", "emoji", "notes", "notifications", "desktops", "keys"]], ["Your apps", ["call", "sounds", "downloads", "github", "obs", "phone"]], ["Screen", ["screenshot", "text", "colour", "pin", "displays", "wallpapers"]], ["This PC", ["usage", "mixer", "network", "updates", "welcome", "fix"]]]
 +
-+            Tile {}
++            StyledRect {
++                id: group
++
++                required property var modelData
++
++                Layout.fillWidth: true
++                Layout.preferredWidth: 1
++                implicitHeight: inside.implicitHeight + 22
++                radius: Tokens.rounding.large
++                color: Colours.tPalette.m3surfaceContainer
++                raised: true
++
++                ColumnLayout {
++                    id: inside
++
++                    anchors.left: parent.left
++                    anchors.right: parent.right
++                    anchors.top: parent.top
++                    anchors.margins: 8
++                    anchors.topMargin: 12
++                    spacing: 6
++
++                    StyledText {
++                        Layout.leftMargin: 8
++                        text: group.modelData[0]
++                        font: Tokens.font.body.builders.small.weight(Font.Medium).build()
++                        color: Colours.palette.m3onSurfaceVariant
++                    }
++
++                    GridLayout {
++                        Layout.fillWidth: true
++                        columns: 3
++                        rowSpacing: 2
++                        columnSpacing: 2
++
++                        Repeater {
++                            model: group.modelData[1].map(id => root.more[id] ?? Extra.tools.find(t => t.id === id)).filter(t => t)
++
++                            Tile {}
++                        }
++                    }
++                }
++            }
 +        }
 +    }
 +
@@ -11859,22 +12246,20 @@ index 0000000..bc3243a
 +        screenState: ShellState.forScreen((root.QsWindow.window as QsWindow)?.screen ?? null) ?? ShellState.forActive()
 +    }
 +
-+    component Tile: StyledRect {
++    component Tile: Item {
 +        id: tile
 +
 +        required property var modelData
++        readonly property bool on: modelData.id === "pin" && Pin.on
 +
 +        Layout.fillWidth: true
 +        Layout.preferredWidth: 1
-+        implicitHeight: 78
-+        radius: Tokens.rounding.large
-+        color: Colours.tPalette.m3surfaceContainer
-+        raised: true
++        implicitHeight: 82
 +
 +        StateLayer {
-+            radius: parent.radius
++            radius: Tokens.rounding.large
 +            onClicked: {
-+                if (!["notes", "displays", "usage", "welcome", "fix"].includes(tile.modelData.id) && !tile.modelData.app) // Those replace this one
++                if (!["notes", "displays", "usage", "welcome", "fix", "mixer", "network", "updates"].includes(tile.modelData.id) && !tile.modelData.app) // Those replace this one
 +                    root.popouts.hasCurrent = false;
 +                Extra.openTool(tile.modelData.id);
 +            }
@@ -11884,17 +12269,26 @@ index 0000000..bc3243a
 +            anchors.centerIn: parent
 +            spacing: 6
 +
-+            MaterialIcon {
++            StyledRect {
 +                anchors.horizontalCenter: parent.horizontalCenter
-+                text: tile.modelData.icon
-+                fill: tile.modelData.id === "pin" && Pin.on ? 1 : 0
-+                color: Colours.palette.m3primary
-+                fontStyle: Tokens.font.icon.large
++                width: 42
++                height: 42
++                radius: 14
++                color: tile.on ? Colours.palette.m3primary : Colours.palette.m3secondaryContainer
++                raised: true
++
++                MaterialIcon {
++                    anchors.centerIn: parent
++                    text: tile.modelData.icon
++                    fill: 1
++                    color: tile.on ? Colours.palette.m3onPrimary : Colours.palette.m3primary
++                    fontStyle: Tokens.font.icon.medium
++                }
 +            }
 +
 +            StyledText {
 +                anchors.horizontalCenter: parent.horizontalCenter
-+                text: tile.modelData.id === "pin" && Pin.on ? "Unpin video" : tile.modelData.name
++                text: tile.on ? "Unpin video" : tile.modelData.name
 +                font: Tokens.font.body.small
 +            }
 +        }
@@ -20864,6 +21258,72 @@ index fc07bd1..d01c382 100644
                              elide: Text.ElideRight
                          }
  
+diff --git a/modules/nexus/pages/WallpaperAndStyle.qml b/modules/nexus/pages/WallpaperAndStyle.qml
+index c3f3f5d..4400221 100644
+--- a/modules/nexus/pages/WallpaperAndStyle.qml
++++ b/modules/nexus/pages/WallpaperAndStyle.qml
+@@ -136,5 +136,61 @@ PageBase {
+             checked: !Colours.light
+             onToggled: Colours.setMode(checked ? "dark" : "light")
+         }
++
++        SectionHeader {
++            text: "Effects"
++        }
++
++        ToggleRow {
++            first: true
++            text: "Ink"
++            subtext: "New colours run over the screen when you change the wallpaper"
++            checked: Look.ink
++            onToggled: Look.set("ink", checked)
++        }
++
++        SliderRow {
++            Layout.topMargin: Tokens.spacing.extraSmall / 2 - parent.spacing
++
++            icon: "timer"
++            label: "How long the ink takes"
++            valueLabel: `${Look.inkSeconds.toFixed(1)} s`
++            enabled: Look.ink
++            opacity: enabled ? 1 : 0.5
++            value: (Look.inkSeconds - 0.5) / 2.5
++            onMoved: v => Look.set("inkSeconds", 0.5 + Math.round(v * 25) / 10)
++        }
++
++        RowButton {
++            Layout.topMargin: Tokens.spacing.extraSmall / 2 - parent.spacing
++
++            icon: "play_arrow"
++            text: "Show me the ink"
++            disabled: !Look.ink
++            opacity: disabled ? 0.5 : 1
++            onClicked: Ink.hold(() => {})
++        }
++
++        ToggleRow {
++            Layout.topMargin: Tokens.spacing.extraSmall / 2 - parent.spacing
++
++            text: "Blur"
++            subtext: "The wallpaper is blurred while windows are open on it"
++            checked: Look.blur
++            onToggled: Look.set("blur", checked)
++        }
++
++        SliderRow {
++            Layout.topMargin: Tokens.spacing.extraSmall / 2 - parent.spacing
++
++            last: true
++            icon: "blur_on"
++            label: "How strong the blur is"
++            valueLabel: `${Math.round(Look.blurAmount * 100)} %`
++            enabled: Look.blur
++            opacity: enabled ? 1 : 0.5
++            value: (Look.blurAmount - 0.1) / 0.9
++            onMoved: v => Look.set("blurAmount", 0.1 + v * 0.9)
++        }
+     }
+ }
 diff --git a/modules/notifications/Notification.qml b/modules/notifications/Notification.qml
 index 118cdbe..227319c 100644
 --- a/modules/notifications/Notification.qml
@@ -24121,10 +24581,10 @@ index 0000000..6f6036a
 +}
 diff --git a/services/Github.qml b/services/Github.qml
 new file mode 100644
-index 0000000..c365c81
+index 0000000..68caf2c
 --- /dev/null
 +++ b/services/Github.qml
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,158 @@
 +pragma Singleton
 +
 +// Issues, pull requests and failed builds of your own repos, over the gh program you are signed in with.
@@ -24140,10 +24600,17 @@ index 0000000..c365c81
 +    property string state: "wait" // wait, ready, missing, signin or offline
 +    property string me
 +    property var items: []
++    property var hidden: [] // Ids you do not want to see again
++    readonly property var waiting: items.filter(i => !hidden.includes(i.id))
++    property string picture
++    property int year // Contributions
++    property int today
++    property var weeks: [] // Days as 0 to 4
++    property var repos: []
 +    property var seen: null // Ids you already know about, null before the very first look
 +    property real checked
 +    readonly property bool checking: look.running
-+    readonly property var news: items.filter(i => !i.mine && seen && !seen.includes(i.id))
++    readonly property var news: waiting.filter(i => !i.mine && seen && !seen.includes(i.id))
 +    readonly property bool shown: news.length > 0
 +    readonly property bool broken: news.some(i => i.kind === "build")
 +    readonly property bool testing: !!Quickshell.env("CAELESTIA_TEST_GITHUB")
@@ -24167,8 +24634,14 @@ index 0000000..c365c81
 +        seen = items.map(i => i.id);
 +        if (!testing)
 +            store.setText(JSON.stringify({
-+                seen: seen
++                seen: seen,
++                hidden: hidden
 +            }));
++    }
++
++    function hide(id: string): void {
++        hidden = [...hidden.filter(h => items.some(i => i.id === h)), id];
++        remember();
 +    }
 +
 +    function title(i: var): string {
@@ -24219,7 +24692,9 @@ index 0000000..c365c81
 +        if (testing)
 +            return;
 +        try {
-+            seen = JSON.parse(store.text()).seen;
++            const saved = JSON.parse(store.text());
++            seen = saved.seen;
++            hidden = saved.hidden ?? [];
 +        } catch (e) {} // The first time
 +    }
 +
@@ -24255,6 +24730,11 @@ index 0000000..c365c81
 +                const first = !root.seen;
 +                root.me = next.me;
 +                root.items = next.items;
++                root.picture = next.picture ?? "";
++                root.year = next.year ?? 0;
++                root.today = next.today ?? 0;
++                root.weeks = next.weeks ?? [];
++                root.repos = next.repos ?? [];
 +                if (first)
 +                    root.remember(); // Nobody wants popups about old things
 +                else
@@ -24319,7 +24799,7 @@ index fa4a99c..a2201a1 100644
              return;
 diff --git a/services/Ink.qml b/services/Ink.qml
 new file mode 100644
-index 0000000..a993dfc
+index 0000000..c281249
 --- /dev/null
 +++ b/services/Ink.qml
 @@ -0,0 +1,125 @@
@@ -24367,7 +24847,7 @@ index 0000000..a993dfc
 +            };
 +            return;
 +        }
-+        const free = phase === Ink.Off && painted ? Quickshell.screens.filter(s => !Hypr.hasFullscreenWindow(Hypr.monitorFor(s))) : [];
++        const free = phase === Ink.Off && painted && Look.ink ? Quickshell.screens.filter(s => !Hypr.hasFullscreenWindow(Hypr.monitorFor(s))) : [];
 +        if (!free.length) {
 +            change();
 +            return;
@@ -24424,7 +24904,7 @@ index 0000000..a993dfc
 +        property: "progress"
 +        from: 0.055 // Something is there at once
 +        to: 1
-+        duration: 1300 * Tokens.anim.durations.scale
++        duration: 1000 * Look.inkSeconds * Tokens.anim.durations.scale
 +        easing.type: Easing.InOutSine
 +        onFinished: root.phase = Ink.Off
 +    }
@@ -24446,6 +24926,63 @@ index 0000000..a993dfc
 +        running: true
 +        command: ["nice", "python3", Quickshell.shellPath("assets/ink.py"), root.picture]
 +        onExited: code => root.painted = code === 0
++    }
++}
+diff --git a/services/Look.qml b/services/Look.qml
+new file mode 100644
+index 0000000..df18b3c
+--- /dev/null
++++ b/services/Look.qml
+@@ -0,0 +1,51 @@
++pragma Singleton
++
++// Your choices for how the wallpaper behaves: Settings, Wallpaper & style
++import QtQuick
++import Quickshell
++import Quickshell.Io
++import qs.utils
++
++Singleton {
++    id: root
++
++    property bool ink: true
++    property real inkSeconds: 1.3
++    property bool blur: true
++    property real blurAmount: 0.6
++
++    function set(name: string, value: var): void {
++        root[name] = value;
++        later.restart(); // A slider asks for this many times a second
++    }
++
++    Timer {
++        id: later
++
++        interval: 300
++        onTriggered: store.setText(JSON.stringify({
++            ink: root.ink,
++            inkSeconds: root.inkSeconds,
++            blur: root.blur,
++            blurAmount: root.blurAmount
++        }))
++    }
++
++    FileView {
++        id: store
++
++        path: `${Paths.state}/look.json`
++        blockLoading: true
++        printErrors: false
++    }
++
++    Component.onCompleted: {
++        try {
++            const saved = JSON.parse(store.text());
++            ink = saved.ink ?? true;
++            inkSeconds = Math.max(0.5, Math.min(3, Number(saved.inkSeconds) || 1.3));
++            blur = saved.blur ?? true;
++            blurAmount = Math.max(0.1, Math.min(1, Number(saved.blurAmount) || 0.6));
++        } catch (e) {} // Nothing saved yet
 +    }
 +}
 diff --git a/services/NightLight.qml b/services/NightLight.qml
@@ -25501,10 +26038,10 @@ index 0000000..1774c59
 +}
 diff --git a/services/Themes.qml b/services/Themes.qml
 new file mode 100644
-index 0000000..7298f8f
+index 0000000..c0a2b10
 --- /dev/null
 +++ b/services/Themes.qml
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,170 @@
 +pragma Singleton
 +
 +// Which colours belong to which wallpaper.
@@ -25528,7 +26065,7 @@ index 0000000..7298f8f
 +            "moon-phases.jpg": "moon",
 +            "winter-room.jpg": "nord",
 +            "ink.jpg": "paper",
-+            "red-flowers.png": "crimson",
++            "red-samurai.jpg": "crimson",
 +            "starry-night.jpg": "kanagawa",
 +            "petals.png": "black",
 +            "forest.jpg": "forest",
@@ -25541,6 +26078,7 @@ index 0000000..7298f8f
 +            "kanagawa-waves.jpg": "kanagawa",
 +            "crimson-moon.jpg": "crimson",
 +            "forest-mist.jpg": "forest",
++            "moon-night.jpg": "moon",
 +            "black-lines.jpg": "black"
 +        })
 +
