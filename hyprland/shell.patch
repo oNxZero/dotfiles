@@ -24977,7 +24977,7 @@ index 0000000..1774c59
 +}
 diff --git a/services/Themes.qml b/services/Themes.qml
 new file mode 100644
-index 0000000..822a9e4
+index 0000000..b233b83
 --- /dev/null
 +++ b/services/Themes.qml
 @@ -0,0 +1,167 @@
@@ -25004,10 +25004,10 @@ index 0000000..822a9e4
 +            "black-hole.jpg": "picture",
 +            "showdown.jpg": "nord",
 +            "ink.jpg": "paper",
-+            "red-moon.jpg": "crimson",
++            "red-flowers.png": "crimson",
 +            "great-wave.jpg": "kanagawa",
-+            "halo.jpg": "black",
-+            "ship.jpg": "forest",
++            "petals.png": "black",
++            "forest.jpg": "forest",
 +            "moon-macchiato.png": "macchiato",
 +            "macchiato.png": "macchiato",
 +            "nord-mountains.jpg": "nord",
