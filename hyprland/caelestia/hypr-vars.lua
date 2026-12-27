@@ -9,6 +9,7 @@ return {
     cursorSize = 24,
     volumeStep = 5,
     windowOpacity = 0.98,
+    singleWindowGapsOut = 10, -- A window that is alone sits as close to the edge as two next to each other
     sleepGestureCmd = "systemctl suspend",
 
     -- Same as KDE
