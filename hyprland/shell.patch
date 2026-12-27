@@ -2834,10 +2834,10 @@ index 0000000..3333b15
 +asyncio.run(main())
 diff --git a/assets/status.py b/assets/status.py
 new file mode 100644
-index 0000000..696af0c
+index 0000000..76b0de8
 --- /dev/null
 +++ b/assets/status.py
-@@ -0,0 +1,383 @@
+@@ -0,0 +1,385 @@
 +"""Prints one JSON line every 2 s: Claude Code and Codex sessions, recorder state and Steam games.
 +
 +"status.py watch" is the light version behind the popups: only the chats when one changes, and new clips.
@@ -3014,9 +3014,11 @@ index 0000000..696af0c
 +
 +
 +def mine():
-+    """Games you added yourself in ~/.config/caelestia/games.json: [{"id", "name", "icon", "run": [...], "used": a file that changes when you play}]"""
++    """Games you added yourself in ~/.config/caelestia/games.json: [{"id", "name", "icon", "run": [...], "used": a file that changes when you play, "shelf": false to not show it with the covers}]"""
 +    path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config", "caelestia/games.json")
 +    for g in json.loads(read(path) or "[]"):
++        if not g.get("shelf", True):
++            continue
 +        used = os.path.expanduser(g.get("used", ""))
 +        yield os.path.getmtime(used) if os.path.exists(used) else 0, {
 +            "id": g["id"], "name": g["name"], "art": os.path.expanduser(g.get("art", "")), "icon": g.get("icon", ""), "run": [os.path.expanduser(a) for a in g["run"]]}
@@ -4403,171 +4405,6 @@ index 0000000..51fcbf4
 +    print(json.dumps(check()))
 +else:
 +    sys.exit("Use: updates.py check | install")
-diff --git a/assets/voice.py b/assets/voice.py
-new file mode 100644
-index 0000000..1513065
---- /dev/null
-+++ b/assets/voice.py
-@@ -0,0 +1,159 @@
-+"""Who is in your Discord call and who is talking. Discord tells programs on this PC that when you allow it once, like it does for its own StreamKit overlay. Only reads."""
-+import json, os, threading, time, urllib.request
-+import link
-+
-+TEST = os.environ.get("CAELESTIA_TEST_DISCORD", "")
-+ADDRESS = TEST or "ws://127.0.0.1:6463"
-+SITE = "https://streamkit.discord.com"
-+TOKENS = os.environ.get("CAELESTIA_TEST_DISCORD_TOKENS") or SITE + "/overlay/token"
-+CLIENT = "207646673902501888"  # StreamKit. Discord gives call names only to programs it knows
-+STORE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "caelestia/discord.json")
-+ROOM = ("VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE", "SPEAKING_START", "SPEAKING_STOP")
-+problem = ""
-+
-+
-+def load():
-+    try:
-+        with open(STORE) as f:
-+            return json.load(f).get("token", "")
-+    except (OSError, ValueError, AttributeError):
-+        return ""
-+
-+
-+def keep(token):
-+    """Lets this PC see your calls, so only you may read it."""
-+    if not token:
-+        if os.path.exists(STORE):
-+            os.remove(STORE)
-+        return
-+    os.makedirs(os.path.dirname(STORE), exist_ok=True)
-+    with open(os.open(STORE + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-+        json.dump({"token": token}, f)
-+    os.replace(STORE + ".new", STORE)
-+
-+
-+def exchange(code):
-+    r = urllib.request.Request(TOKENS, json.dumps({"code": code}).encode(), {"Content-Type": "application/json", "User-Agent": "dotfiles"})
-+    with urllib.request.urlopen(r, timeout=10) as answer:
-+        return json.load(answer).get("access_token", "")
-+
-+
-+class Discord:
-+    def __init__(self):
-+        from websockets.sync.client import connect
-+        self.ws = connect(f"{ADDRESS}/?v=1&client_id={CLIENT}&encoding=json", origin=SITE, open_timeout=3, max_size=8_000_000)
-+        self.state, self.room, self.name, self.people, self.asked = "wait", "", "", {}, 0
-+        threading.Thread(target=self.read, daemon=True).start()
-+
-+    def read(self):
-+        try:
-+            for m in self.ws:
-+                link.inbox.put(("discord", (self, json.loads(m))))
-+        except Exception:
-+            pass
-+        link.inbox.put(("lost", (self, None)))
-+
-+    def ask(self, cmd, evt=None, **args):
-+        self.ws.send(json.dumps({"cmd": cmd, "nonce": f"{cmd}-{time.time()}", "args": args, **({"evt": evt} if evt else {})}))
-+
-+    def allow(self, quiet=False):
-+        """quiet: you allowed it before, only the pass ran out. Then Discord does not ask again."""
-+        self.state, self.asked = "wait" if quiet else "asking", time.time()
-+        self.ask("AUTHORIZE", client_id=CLIENT, scopes=["rpc"], **({"prompt": "none"} if quiet else {}))
-+
-+    def enter(self, room):
-+        room = room or {}
-+        if self.room and self.room != room.get("id"):
-+            for e in ROOM:
-+                self.ask("UNSUBSCRIBE", e, channel_id=self.room)
-+        new = room.get("id", "") != self.room
-+        self.room, self.name, self.people = room.get("id") or "", room.get("name") or "", {}
-+        for s in room.get("voice_states") or []:
-+            self.person(s)
-+        if self.room and new:
-+            for e in ROOM:
-+                self.ask("SUBSCRIBE", e, channel_id=self.room)
-+
-+    def person(self, s):
-+        u, v = s["user"], s.get("voice_state") or {}
-+        self.people[u["id"]] = {
-+            "id": u["id"], "name": s.get("nick") or u.get("global_name") or u.get("username") or "", "avatar": u.get("avatar") or "",
-+            "deaf": bool(v.get("deaf") or v.get("self_deaf")), "muted": bool(v.get("mute") or v.get("self_mute") or v.get("suppress")),
-+            "talking": self.people.get(u["id"], {}).get("talking", False)}
-+
-+    def take(self, m):
-+        global problem
-+        cmd, evt, d = m.get("cmd"), m.get("evt"), m.get("data") or {}
-+        if evt == "ERROR":
-+            if cmd == "AUTHENTICATE":
-+                self.allow(quiet=True)
-+            elif cmd == "AUTHORIZE":
-+                keep("")
-+                problem = "" if self.state == "wait" or "denied" in d.get("message", "") else "Discord said no: " + d.get("message", "")[:80]
-+                self.state = "ask"
-+        elif cmd == "AUTHORIZE":
-+            token = exchange(d["code"])
-+            if token:
-+                keep(token)
-+                self.ask("AUTHENTICATE", access_token=token)
-+            else:
-+                self.state, problem = "ask", "Discord did not give a pass. Try it again"
-+        elif cmd == "AUTHENTICATE":
-+            self.state, problem = "ready", ""
-+            self.ask("SUBSCRIBE", "VOICE_CHANNEL_SELECT")
-+            self.ask("GET_SELECTED_VOICE_CHANNEL")
-+        elif cmd == "GET_SELECTED_VOICE_CHANNEL":
-+            self.enter(d)
-+        elif cmd == "DISPATCH":
-+            if evt == "READY":
-+                token = load()
-+                if token:
-+                    self.ask("AUTHENTICATE", access_token=token)
-+                else:
-+                    self.state = "ask"
-+            elif evt == "VOICE_CHANNEL_SELECT":
-+                if d.get("channel_id"):
-+                    self.ask("GET_SELECTED_VOICE_CHANNEL")
-+                else:
-+                    self.enter(None)
-+            elif evt in ("VOICE_STATE_CREATE", "VOICE_STATE_UPDATE"):
-+                self.person(d)
-+            elif evt == "VOICE_STATE_DELETE":
-+                self.people.pop(d["user"]["id"], None)
-+            elif evt in ("SPEAKING_START", "SPEAKING_STOP") and d.get("user_id") in self.people:
-+                self.people[d["user_id"]]["talking"] = evt == "SPEAKING_START"
-+
-+
-+discord = None
-+
-+
-+def tell():
-+    link.say(state=discord.state if discord else "closed", problem=problem, room=discord.name if discord else "", inside=bool(discord and discord.room),
-+             people=sorted(discord.people.values(), key=lambda p: p["name"].lower()) if discord else [])
-+
-+
-+link.listen()
-+while True:
-+    if not discord and (TEST or not os.environ.get("CAELESTIA_TEST")):
-+        try:
-+            discord = Discord()
-+        except ImportError:
-+            problem = "python3-websockets is missing, run the dotfiles installer again"
-+        except Exception:
-+            discord = None  # Not open
-+    tell()
-+    kind, c = link.wait(3 if not discord else 10 if discord.state == "asking" else 60)
-+    try:
-+        if discord and discord.state == "asking" and time.time() - discord.asked > 180:
-+            discord.state = "ask"  # Nobody answered
-+        if kind == "discord" and c[0] is discord:
-+            discord.take(c[1])
-+        elif kind == "lost" and c[0] is discord:
-+            discord = None
-+            link.wait(1)
-+        elif kind == "command" and c["do"] == "allow" and discord and discord.state == "ask":
-+            problem = ""
-+            discord.allow()
-+    except Exception:
-+        if discord and discord.state != "ready":
-+            discord.state, problem = "ask", "That did not work. Try it again"
 diff --git a/assets/wrap_term_launch.sh b/assets/wrap_term_launch.sh
 index caf60c7..2f86a51 100755
 --- a/assets/wrap_term_launch.sh
@@ -8241,20 +8078,19 @@ index 30176e5..9876b92 100644
  }
 diff --git a/modules/bar/popouts/CallMenu.qml b/modules/bar/popouts/CallMenu.qml
 new file mode 100644
-index 0000000..3f8488e
+index 0000000..29e8557
 --- /dev/null
 +++ b/modules/bar/popouts/CallMenu.qml
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,92 @@
 +pragma ComponentBehavior: Bound
 +
-+// The Discord call you are in: how long, who is in it, mute and deafen. The switches are the ones from Discord's own tray menu.
++// The Discord call you are in: how long, mute and deafen. The switches are the ones from Discord's own tray menu.
 +import QtQuick
 +import QtQuick.Layouts
 +import Quickshell
 +import Caelestia.Config
 +import qs.components
 +import qs.components.controls
-+import qs.modules.callover
 +import qs.services
 +
 +ColumnLayout {
@@ -8263,18 +8099,8 @@ index 0000000..3f8488e
 +    required property PopoutState popouts
 +    property int now
 +
-+    function toggleOver(on: bool): void {
-+        if (on && Discord.status.state === "ask")
-+            Discord.allow(); // Turns itself on when you said yes in Discord
-+        else
-+            Extra.callOver = on;
-+        Extra.save();
-+    }
-+
 +    width: 420
 +    spacing: 12
-+    Component.onCompleted: Discord.users++
-+    Component.onDestruction: Discord.users--
 +
 +    Timer {
 +        running: Discord.inCall
@@ -8287,7 +8113,7 @@ index 0000000..3f8488e
 +    MenuHead {
 +        icon: "call"
 +        title: Discord.inCall ? "In a call" : "Not in a call"
-+        info: Discord.inCall ? [Discord.status.room, `${Math.floor(root.now / 60)}:${String(root.now % 60).padStart(2, "0")}`].filter(s => s).join("  ·  ") : ""
++        info: Discord.inCall ? `${Math.floor(root.now / 60)}:${String(root.now % 60).padStart(2, "0")}` : ""
 +
 +        IconTextButton {
 +            text: "Discord"
@@ -8316,112 +8142,6 @@ index 0000000..3f8488e
 +            entry: tray.entry("Deafen")
 +            text: checked ? "Deafened" : "Deafen"
 +            icon: checked ? "headset_off" : "headphones"
-+        }
-+    }
-+
-+    StyledRect {
-+        Layout.fillWidth: true
-+        visible: Discord.people.length > 0
-+        implicitHeight: crowd.implicitHeight + 28
-+        radius: Tokens.rounding.large
-+        color: Colours.palette.m3surfaceContainer
-+        raised: true
-+
-+        ColumnLayout {
-+            id: crowd
-+
-+            anchors.left: parent.left
-+            anchors.right: parent.right
-+            anchors.verticalCenter: parent.verticalCenter
-+            anchors.margins: 14
-+            spacing: 12
-+
-+            Repeater {
-+                model: ScriptModel {
-+                    values: Discord.people.slice(0, 10).map(p => p.id)
-+                }
-+
-+                Person {
-+                    required property string modelData
-+
-+                    Layout.fillWidth: true
-+                    who: modelData
-+                }
-+            }
-+        }
-+    }
-+
-+    StyledRect {
-+        Layout.fillWidth: true
-+        implicitHeight: over.implicitHeight + 24
-+        radius: Tokens.rounding.large
-+        color: Colours.palette.m3surfaceContainer
-+        raised: true
-+
-+        ColumnLayout {
-+            id: over
-+
-+            anchors.left: parent.left
-+            anchors.right: parent.right
-+            anchors.verticalCenter: parent.verticalCenter
-+            anchors.margins: 14
-+            spacing: 10
-+
-+            RowLayout {
-+                spacing: 12
-+
-+                ColumnLayout {
-+                    Layout.fillWidth: true
-+                    spacing: 0
-+
-+                    StyledText {
-+                        text: "Show the call over games"
-+                    }
-+
-+                    StyledText {
-+                        Layout.fillWidth: true
-+                        text: Discord.status.problem || (Discord.asking ? "Now click Authorize in Discord" : Discord.status.state === "ask" ? "Discord asks you once if that is okay" : Discord.status.state === "closed" ? "Discord is not open" : Extra.callOver && Games.tearing ? "Lower input lag does not work while it shows" : "Who is there and who talks, in a corner")
-+                        wrapMode: Text.WordWrap
-+                        font: Tokens.font.body.small
-+                        color: Discord.status.problem ? Colours.palette.m3error : Discord.asking ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
-+                    }
-+                }
-+
-+                StyledSwitch {
-+                    checked: Extra.callOver
-+                    onToggled: {
-+                        root.toggleOver(checked);
-+                        checked = Qt.binding(() => Extra.callOver);
-+                    }
-+                }
-+            }
-+
-+            RowLayout {
-+                visible: Extra.callOver
-+                spacing: 6
-+
-+                StyledText {
-+                    Layout.fillWidth: true
-+                    text: "Corner"
-+                }
-+
-+                Repeater {
-+                    model: [["top-left", "north_west"], ["top-right", "north_east"], ["bottom-left", "south_west"], ["bottom-right", "south_east"]]
-+
-+                    IconButton {
-+                        required property var modelData
-+
-+                        icon: modelData[1]
-+                        checked: Extra.callCorner === modelData[0]
-+                        inactiveColour: Colours.palette.m3surfaceContainerHighest
-+                        inactiveOnColour: Colours.palette.m3onSurface
-+                        onClicked: {
-+                            Extra.callCorner = modelData[0];
-+                            Extra.save();
-+                        }
-+                    }
-+                }
-+            }
 +        }
 +    }
 +
@@ -12557,194 +12277,6 @@ index 68f85a1..6953dd3 100644
          Anim {
              duration: root.animLength
              easing: root.animCurve
-diff --git a/modules/callover/CallOver.qml b/modules/callover/CallOver.qml
-new file mode 100644
-index 0000000..393521e
---- /dev/null
-+++ b/modules/callover/CallOver.qml
-@@ -0,0 +1,100 @@
-+pragma ComponentBehavior: Bound
-+
-+// Who is in your Discord call, in a corner over a fullscreen game. Clicks go through it into the game.
-+import QtQuick
-+import QtQuick.Layouts
-+import Quickshell
-+import Quickshell.Wayland
-+import Caelestia.Config
-+import qs.components
-+import qs.components.containers
-+import qs.services
-+
-+Variants {
-+    // Only where the game is
-+    model: Extra.callOver && Extra.gameFullscreen && Discord.people.length > 0 ? Screens.screens.filter(s => Hypr.monitorFor(s)?.activeWorkspace?.toplevels.values.some(t => t.lastIpcObject.fullscreen > 1 && Extra.isGame(t))) : []
-+
-+    StyledWindow {
-+        id: win
-+
-+        required property ShellScreen modelData
-+        readonly property bool below: Extra.callCorner.startsWith("bottom")
-+        readonly property bool right: Extra.callCorner.endsWith("right")
-+        readonly property int most: 8
-+        // With many people the ones who talk come first
-+        readonly property var shown: {
-+            const all = Discord.people;
-+            return (all.length <= most ? all : [...all].sort((a, b) => b.talking - a.talking).slice(0, most)).map(p => p.id);
-+        }
-+
-+        screen: modelData
-+        name: "callover"
-+        WlrLayershell.exclusionMode: ExclusionMode.Ignore
-+        WlrLayershell.layer: WlrLayer.Overlay
-+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-+        surfaceFormat.opaque: false
-+        mask: Region {}
-+
-+        anchors.top: !below
-+        anchors.bottom: below
-+        anchors.left: !right
-+        anchors.right: right
-+        implicitWidth: 260
-+        implicitHeight: 460
-+
-+        Column {
-+            anchors.left: win.right ? undefined : parent.left
-+            anchors.right: win.right ? parent.right : undefined
-+            anchors.top: win.below ? undefined : parent.top
-+            anchors.bottom: win.below ? parent.bottom : undefined
-+            anchors.margins: 16
-+            spacing: 6
-+
-+            Repeater {
-+                model: ScriptModel {
-+                    values: win.shown
-+                }
-+
-+                StyledRect {
-+                    id: pill
-+
-+                    required property string modelData
-+
-+                    anchors.right: win.right ? parent?.right : undefined
-+                    implicitWidth: Math.min(220, person.implicitWidth + 22)
-+                    implicitHeight: 42
-+                    radius: 21
-+                    color: Qt.alpha(Colours.palette.m3surfaceContainer, 0.82)
-+                    border.width: 1
-+                    border.color: Qt.alpha(Colours.palette.m3onSurface, 0.08)
-+                    opacity: person.talking ? 1 : 0.75
-+
-+                    Behavior on opacity {
-+                        Anim {
-+                            type: Anim.FastEffects
-+                        }
-+                    }
-+
-+                    Person {
-+                        id: person
-+
-+                        anchors.fill: parent
-+                        anchors.leftMargin: 7
-+                        anchors.rightMargin: 14
-+                        who: pill.modelData
-+                        face: 28
-+                    }
-+                }
-+            }
-+
-+            StyledText {
-+                anchors.right: win.right ? parent.right : undefined
-+                visible: Discord.people.length > win.most
-+                leftPadding: 12
-+                rightPadding: 12
-+                text: `and ${Discord.people.length - win.most} more`
-+                font: Tokens.font.body.small
-+            }
-+        }
-+    }
-+}
-diff --git a/modules/callover/Person.qml b/modules/callover/Person.qml
-new file mode 100644
-index 0000000..68dab97
---- /dev/null
-+++ b/modules/callover/Person.qml
-@@ -0,0 +1,76 @@
-+// Someone in your call: picture, name, muted or not, and a green ring while they talk.
-+import QtQuick
-+import QtQuick.Layouts
-+import Quickshell.Widgets
-+import Caelestia.Config
-+import qs.components
-+import qs.services
-+
-+RowLayout {
-+    id: root
-+
-+    required property string who // Their id
-+    property int face: 32
-+    readonly property var info: Discord.people.find(p => p.id === who) ?? null
-+    readonly property bool talking: info?.talking ?? false
-+
-+    spacing: 10
-+
-+    Item {
-+        implicitWidth: root.face
-+        implicitHeight: root.face
-+
-+        ClippingRectangle {
-+            anchors.fill: parent
-+            radius: width / 2
-+            color: Colours.palette.m3secondaryContainer
-+
-+            StyledText {
-+                anchors.centerIn: parent
-+                visible: picture.status !== Image.Ready
-+                text: (root.info?.name ?? "").charAt(0).toUpperCase()
-+                textFormat: Text.PlainText
-+            }
-+
-+            Image {
-+                id: picture
-+
-+                anchors.fill: parent
-+                source: root.info?.avatar ? `https://cdn.discordapp.com/avatars/${root.who}/${root.info.avatar}.png?size=64` : ""
-+                fillMode: Image.PreserveAspectCrop
-+                asynchronous: true
-+            }
-+        }
-+
-+        Rectangle {
-+            anchors.fill: parent
-+            anchors.margins: -3
-+            radius: width / 2
-+            color: "transparent"
-+            border.width: 2
-+            border.color: Colours.palette.m3success
-+            opacity: root.talking ? 1 : 0
-+
-+            Behavior on opacity {
-+                Anim {
-+                    type: Anim.FastEffects
-+                }
-+            }
-+        }
-+    }
-+
-+    StyledText {
-+        Layout.fillWidth: true
-+        text: root.info?.name ?? ""
-+        textFormat: Text.PlainText
-+        elide: Text.ElideRight
-+        font: Tokens.font.body.builders.medium.weight(root.talking ? Font.Medium : Font.Normal).build()
-+    }
-+
-+    MaterialIcon {
-+        visible: text !== ""
-+        text: root.info?.deaf ? "headset_off" : root.info?.muted ? "mic_off" : ""
-+        fontStyle: Tokens.font.icon.small
-+        color: Colours.palette.m3error
-+    }
-+}
 diff --git a/modules/clipboard/BarKeys.qml b/modules/clipboard/BarKeys.qml
 new file mode 100644
 index 0000000..bb24e30
@@ -15017,10 +14549,10 @@ index 76cf5c2..dd7bc75 100644
  }
 diff --git a/modules/dashboard/GamesTab.qml b/modules/dashboard/GamesTab.qml
 new file mode 100644
-index 0000000..d624740
+index 0000000..a8819a0
 --- /dev/null
 +++ b/modules/dashboard/GamesTab.qml
-@@ -0,0 +1,746 @@
+@@ -0,0 +1,719 @@
 +pragma ComponentBehavior: Bound
 +
 +// Recent games from Steam and Heroic and the ones in ~/.config/caelestia/games.json, the launchers and GPU Screen Recorder.
@@ -15037,7 +14569,7 @@ index 0000000..d624740
 +
 +    required property ScreenState screenState
 +
-+    readonly property var launchers: [["steam", "Steam"], ["org.vinegarhq.Sober", "Roblox"], ["com.heroicgameslauncher.hgl", "Heroic"], ["org.prismlauncher.PrismLauncher", "Prism"], ["com.modrinth.ModrinthApp", "Modrinth"], ["com.lunarclient.LunarClient", "Lunar"], ["dev.stormix.deadlock-mod-manager", "DL Mods"], ["Moonlight", "Moonlight"]].filter(l => Extra.entryFor(l[0]))
++    readonly property var launchers: [["steam", "Steam"], ["org.vinegarhq.Sober", "Roblox"], ["com.heroicgameslauncher.hgl", "Heroic"], ["rocket-client", "Rocket"], ["com.modrinth.ModrinthApp", "Modrinth"], ["com.lunarclient.LunarClient", "Lunar"], ["dev.stormix.deadlock-mod-manager", "DL Mods"], ["Moonlight", "Moonlight"]].filter(l => Extra.entryFor(l[0]))
 +    property var chosen: null // { id, name }: the game whose settings are open
 +    readonly property string playing: Games.current ? Extra.status.games.find(g => g.id === Games.current.id)?.name ?? Games.saved[Games.current.id]?.name ?? Games.current.title : ""
 +    readonly property var devices: Audio.sinks.filter(s => !s.name.startsWith("easyeffects") && !s.name.startsWith("alsa_output.hw_")).sort((a, b) => Audio.about(a)[0].localeCompare(Audio.about(b)[0]))
@@ -15063,7 +14595,7 @@ index 0000000..d624740
 +            id: shelf
 +
 +            width: parent.width
-+            height: root.artWidth * 1.5 + 54
++            height: root.artWidth * 1.5 + 28
 +            orientation: ListView.Horizontal
 +            spacing: root.gap
 +            clip: true
@@ -15196,84 +14728,6 @@ index 0000000..d624740
 +                onClicked: root.chosen = {
 +                    id: Games.current.id,
 +                    name: root.playing
-+                }
-+            }
-+        }
-+
-+        // How long you played
-+        StyledRect {
-+            id: week
-+
-+            readonly property var ids: Object.keys(Games.played).filter(id => Games.thisWeek(id) >= 60).sort((a, b) => Games.thisWeek(b) - Games.thisWeek(a))
-+
-+            width: parent.width
-+            height: Math.max(totals.implicitHeight, most.implicitHeight) + Tokens.padding.large * 2
-+            visible: ids.length > 0 && !root.chosen
-+            radius: Tokens.rounding.large
-+            color: Colours.tPalette.m3surfaceContainer
-+            raised: true
-+
-+            Row {
-+                id: totals
-+
-+                anchors.left: parent.left
-+                anchors.leftMargin: Tokens.padding.large
-+                anchors.verticalCenter: parent.verticalCenter
-+                spacing: 28
-+
-+                Total {
-+                    name: "Today"
-+                    sec: week.ids.reduce((sum, id) => sum + Games.onToday(id), 0)
-+                }
-+
-+                Total {
-+                    name: "This week"
-+                    sec: week.ids.reduce((sum, id) => sum + Games.thisWeek(id), 0)
-+                }
-+            }
-+
-+            Column {
-+                id: most
-+
-+                anchors.left: totals.right
-+                anchors.leftMargin: 36
-+                anchors.right: parent.right
-+                anchors.rightMargin: Tokens.padding.large
-+                anchors.verticalCenter: parent.verticalCenter
-+                spacing: 6
-+
-+                Repeater {
-+                    model: week.ids.slice(0, 4)
-+
-+                    Item {
-+                        id: line
-+
-+                        required property string modelData
-+
-+                        width: most.width
-+                        height: 22
-+
-+                        StyledText {
-+                            anchors.left: parent.left
-+                            anchors.right: spent.left
-+                            anchors.rightMargin: Tokens.spacing.medium
-+                            anchors.verticalCenter: parent.verticalCenter
-+                            text: Games.played[line.modelData]?.name ?? ""
-+                            textFormat: Text.PlainText
-+                            elide: Text.ElideRight
-+                        }
-+
-+                        StyledText {
-+                            id: spent
-+
-+                            readonly property int now: Games.onToday(line.modelData)
-+
-+                            anchors.right: parent.right
-+                            anchors.verticalCenter: parent.verticalCenter
-+                            text: (now >= 60 ? `${Games.time(now)} today  ·  ` : "") + `${Games.time(Games.thisWeek(line.modelData))} this week`
-+                            color: Colours.palette.m3onSurfaceVariant
-+                        }
-+                    }
 +                }
 +            }
 +        }
@@ -15658,7 +15112,7 @@ index 0000000..d624740
 +            Rectangle {
 +                anchors.fill: parent
 +                color: Colours.palette.m3scrim
-+                opacity: mouse.containsMouse ? 0.45 : 0
++                opacity: mouse.containsMouse ? 0.7 : 0
 +
 +                Behavior on opacity {
 +                    Anim {
@@ -15687,6 +15141,88 @@ index 0000000..d624740
 +                    fill: 1
 +                    color: Colours.palette.m3onPrimary
 +                    fontStyle: Tokens.font.icon.large
++                }
++            }
++
++            // How long you played, on the cover: all of it in a small tag, with the mouse on it also today and this week
++            Item {
++                id: hours
++
++                // Steam knows all of it, for the others it is what was counted here
++                readonly property int all: Math.max((game.info?.minutes ?? 0) * 60, Object.values(Games.played[game.modelData]?.days ?? {}).reduce((sum, s) => sum + s, 0))
++
++                anchors.fill: parent
++                visible: all >= 60
++
++                Rectangle {
++                    anchors.left: parent.left
++                    anchors.bottom: parent.bottom
++                    anchors.margins: 8
++                    width: tag.implicitWidth + 18
++                    height: 26
++                    radius: 13
++                    color: Qt.alpha(Colours.palette.m3surfaceContainer, 0.92)
++                    opacity: mouse.containsMouse ? 0 : 1
++
++                    Behavior on opacity {
++                        Anim {
++                            type: Anim.DefaultEffects
++                        }
++                    }
++
++                    StyledText {
++                        id: tag
++
++                        anchors.centerIn: parent
++                        text: Games.time(hours.all)
++                        font: Tokens.font.label.medium
++                    }
++                }
++
++                Column {
++                    id: list
++
++                    anchors.left: parent.left
++                    anchors.right: parent.right
++                    anchors.bottom: parent.bottom
++                    anchors.margins: 12
++                    anchors.bottomMargin: 10
++                    spacing: 2
++                    opacity: mouse.containsMouse ? 1 : 0
++
++                    Behavior on opacity {
++                        Anim {
++                            type: Anim.DefaultEffects
++                        }
++                    }
++
++                    Repeater {
++                        model: [["Today", Games.onToday(game.modelData)], ["Week", Games.thisWeek(game.modelData)], ["Total", hours.all]]
++
++                        Item {
++                            id: span
++
++                            required property var modelData
++
++                            width: list.width
++                            height: 18
++
++                            StyledText {
++                                anchors.verticalCenter: parent.verticalCenter
++                                text: span.modelData[0]
++                                color: Qt.alpha("white", 0.75)
++                                font: Tokens.font.label.small
++                            }
++
++                            StyledText {
++                                anchors.right: parent.right
++                                anchors.verticalCenter: parent.verticalCenter
++                                text: Games.time(span.modelData[1])
++                                color: "white"
++                                font: Tokens.font.label.small
++                            }
++                        }
++                    }
 +                }
 +            }
 +
@@ -15733,37 +15269,6 @@ index 0000000..d624740
 +            text: game.info?.name ?? ""
 +            font: Tokens.font.label.medium
 +            elide: Text.ElideRight
-+        }
-+
-+        StyledText {
-+            // Steam knows all of it, for the others it is what was counted here
-+            readonly property int all: Math.max((game.info?.minutes ?? 0) * 60, Object.values(Games.played[game.modelData]?.days ?? {}).reduce((sum, s) => sum + s, 0))
-+
-+            width: parent.width
-+            topPadding: -Tokens.spacing.small
-+            horizontalAlignment: Text.AlignHCenter
-+            text: all < 60 ? (game.info?.minutes === 0 ? "Not played yet" : "") : `${Games.time(all)} played`
-+            font: Tokens.font.label.small
-+            color: Colours.palette.m3onSurfaceVariant
-+            elide: Text.ElideRight
-+        }
-+    }
-+
-+    component Total: Column {
-+        id: total
-+
-+        property string name
-+        property int sec
-+
-+        StyledText {
-+            text: Games.time(total.sec)
-+            font: Tokens.font.title.builders.medium.weight(Font.Medium).build()
-+        }
-+
-+        StyledText {
-+            text: total.name
-+            font: Tokens.font.body.small
-+            color: Colours.palette.m3onSurfaceVariant
 +        }
 +    }
 +}
@@ -22787,67 +22292,28 @@ index 0000000..3f2279a
 +}
 diff --git a/services/Discord.qml b/services/Discord.qml
 new file mode 100644
-index 0000000..90351a4
+index 0000000..6c888b3
 --- /dev/null
 +++ b/services/Discord.qml
-@@ -0,0 +1,58 @@
-+// Your Discord call, seen from Discord using the microphone. Who is in it comes from Discord itself, once you allowed that
+@@ -0,0 +1,19 @@
++// Your Discord call, seen from Discord using the microphone
 +pragma Singleton
 +
 +import QtQuick
 +import Quickshell
-+import qs.components.misc
 +import qs.services
 +import Quickshell.Services.Pipewire
 +
 +Singleton {
 +    id: root
 +
-+    readonly property bool inCall: !!Quickshell.env("CAELESTIA_TEST_DISCORD") || Audio.streams.some(n => {
++    readonly property bool inCall: Audio.streams.some(n => {
 +        const p = n.properties ?? {};
 +        return p["media.class"] === "Stream/Input/Audio" && (/discord/i.test(`${p["application.process.binary"]} ${p["application.name"]}`) || /WEBRTC/.test(p["application.name"] ?? ""));
 +    })
 +    property real since
 +
-+    property int users // Menus that show it
-+    readonly property var nothing: ({
-+            state: "closed",
-+            problem: "",
-+            room: "",
-+            inside: false,
-+            people: []
-+        })
-+    property var status: nothing
-+    readonly property bool ready: status.state === "ready"
-+    readonly property bool asking: status.state === "asking"
-+    readonly property var people: ready && status.inside ? status.people : []
-+
-+    function allow(): void {
-+        helper.send({
-+            do: "allow"
-+        });
-+    }
-+
 +    onInCallChanged: since = Date.now()
-+
-+    Helper {
-+        id: helper
-+
-+        script: "voice.py"
-+        wanted: root.users > 0 || root.asking || (Extra.callOver && root.inCall)
-+        onHeard: news => {
-+            const yes = root.asking && news.state === "ready";
-+            root.status = news;
-+            if (yes) {
-+                Extra.callOver = true;
-+                Extra.save();
-+            }
-+        }
-+        onRunningChanged: {
-+            if (!running)
-+                root.status = root.nothing;
-+        }
-+    }
 +}
 diff --git a/services/Downloads.qml b/services/Downloads.qml
 new file mode 100644
@@ -23000,10 +22466,10 @@ index 0000000..ba566f7
 +}
 diff --git a/services/Extra.qml b/services/Extra.qml
 new file mode 100644
-index 0000000..672cb56
+index 0000000..a456702
 --- /dev/null
 +++ b/services/Extra.qml
-@@ -0,0 +1,791 @@
+@@ -0,0 +1,785 @@
 +pragma Singleton
 +pragma ComponentBehavior: Bound
 +
@@ -23257,8 +22723,6 @@ index 0000000..672cb56
 +    // A copied link to a video: Parabolic can save it
 +    property string videoLink
 +    property bool askDownload: true
-+    property bool callOver // Who is in the Discord call, over a fullscreen game
-+    property string callCorner: "top-left"
 +    property var linkPopup: null
 +    readonly property var videoSites: /^https?:\/\/([\w-]+\.)*(youtube\.com\/(watch|shorts|live|playlist)|youtu\.be\/|twitch\.tv\/(videos|\w+\/clip)|clips\.twitch\.tv\/|vimeo\.com\/\d|tiktok\.com\/.*\/?\w|instagram\.com\/(reel|p)\/|(x|twitter)\.com\/\w+\/status\/|soundcloud\.com\/[^\/]+\/|reddit\.com\/r\/\w+\/(comments|s)\/|v\.redd\.it\/)\S*$/i
 +
@@ -23498,9 +22962,7 @@ index 0000000..672cb56
 +            pins: [...pins],
 +            favourites: [...favourites],
 +            tearing: tearing,
-+            askDownload: askDownload,
-+            callOver: callOver,
-+            callCorner: callCorner
++            askDownload: askDownload
 +        }));
 +    }
 +
@@ -23534,8 +22996,6 @@ index 0000000..672cb56
 +            favourites = saved.favourites;
 +            tearing = saved.tearing ?? false;
 +            askDownload = saved.askDownload ?? true;
-+            callOver = saved.callOver ?? false;
-+            callCorner = saved.callCorner ?? "top-left";
 +        } catch (e) {} // Nothing saved yet
 +    }
 +
@@ -23876,7 +23336,7 @@ index 0000000..21a4c65
 +}
 diff --git a/services/Games.qml b/services/Games.qml
 new file mode 100644
-index 0000000..0f94d1a
+index 0000000..70617b9
 --- /dev/null
 +++ b/services/Games.qml
 @@ -0,0 +1,309 @@
@@ -23896,7 +23356,7 @@ index 0000000..0f94d1a
 +    property var before: null // { set, was }: the device the game took over from
 +    property var current: null // The game that is open: { id, title, names, pids }
 +    readonly property bool tearing: (current ? saved[current.id]?.tearing : undefined) ?? Extra.tearing
-+    readonly property var launchers: ["com.heroicgameslauncher.hgl", "heroic", "org.prismlauncher.prismlauncher", "prismlauncher", "com.modrinth.modrinthapp", "modrinthapp", "modrinth-app", "dev.stormix.deadlock-mod-manager", "deadlock-mod-manager", "moonlight", "steam", "net.lutris.lutris", "lutris", "com.usebottles.bottles"]
++    readonly property var launchers: ["com.heroicgameslauncher.hgl", "heroic", "org.prismlauncher.prismlauncher", "prismlauncher", "com.modrinth.modrinthapp", "modrinthapp", "modrinth-app", "dev.stormix.deadlock-mod-manager", "deadlock-mod-manager", "moonlight", "rocket-client", "steam", "net.lutris.lutris", "lutris", "com.usebottles.bottles"]
 +
 +    // The window of the game. The one you are in wins, when there are several
 +    readonly property var win: {
@@ -26060,14 +25520,13 @@ index 9a8bdac..6629423 100644
          }
      }
 diff --git a/shell.qml b/shell.qml
-index 7923d41..9be9df1 100644
+index 7923d41..3626466 100644
 --- a/shell.qml
 +++ b/shell.qml
-@@ -10,8 +10,13 @@ import Caelestia.Config
+@@ -10,8 +10,12 @@ import Caelestia.Config
  import qs.services
  import qs.modules.areapicker
  import qs.modules.background
-+import qs.modules.callover
 +import qs.modules.clipboard
  import qs.modules.drawers
 +import qs.modules.dropspot
@@ -26077,7 +25536,7 @@ index 7923d41..9be9df1 100644
  import qs.daemons
  
  ShellRoot {
-@@ -25,6 +30,14 @@ ShellRoot {
+@@ -25,6 +29,14 @@ ShellRoot {
          Players;
          Brightness;
          Weather.reload();
@@ -26092,7 +25551,7 @@ index 7923d41..9be9df1 100644
  
          if (GlobalConfig.utilities.vpn.enabled)
              VPN;
-@@ -44,6 +57,16 @@ ShellRoot {
+@@ -44,6 +56,15 @@ ShellRoot {
      Background {}
      Drawers {}
      AreaPicker {}
@@ -26105,11 +25564,10 @@ index 7923d41..9be9df1 100644
 +    Usage {}
 +    Overview {}
 +    DropSpot {}
-+    CallOver {}
  
      Loader {
          active: Config.lock.enabled
-@@ -56,4 +79,5 @@ ShellRoot {
+@@ -56,4 +77,5 @@ ShellRoot {
      GameMode {}
      IdleInhibit {}
      IdleMonitors {}

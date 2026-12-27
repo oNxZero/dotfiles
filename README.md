@@ -90,7 +90,7 @@ An icon only shows up while it matters. All of them are also below the tools but
 
 | | |
 |---|---|
-| **Discord** | how long you are in the call, who is in it, mute and deafen. Turn on "Show the call over games" there and a corner of a fullscreen game shows who is talking. Discord asks you once if that is okay, it goes through its own StreamKit |
+| **Discord** | how long you are in the call, mute and deafen |
 | **Spotify** | like button and queue in the Media tab, straight from your own Spotify. Press "Turn it on" there once, it uses [Spicetify](https://spicetify.app) |
 | **OBS** | record, go live, switch scenes. Turn on its remote control once in the menu |
 | **Soundboard** | your Soundux sounds, or files in `~/Music/Soundboard`, with a search box and your most used ones first. Only you hear them until you pick an app, like Discord |
@@ -98,7 +98,7 @@ An icon only shows up while it matters. All of them are also below the tools but
 | **Downloads** | tells you when one is finished. Open it, or drag it from the menu into Discord. Copy a video link and Parabolic can save it |
 | **GitHub** | new issues, pull requests and failed builds of your repos. Uses the `gh` program and the account you signed in there |
 | **Agents** | your Claude Code and Codex chats with their pictures, to read and answer, and how much of the limits is used |
-| **Games** | the last games from Steam and Heroic in one row, with buttons for the launchers. Add others in `~/.config/caelestia/games.json`. Each can have its own volume, sound device and input lag setting, they come with the game and go when you close it. Shows how long you played today and this week, counted on your PC in `~/.local/state/caelestia/playtime.json` |
+| **Games** | the last games from Steam and Heroic in one row, with buttons for the launchers. Add others in `~/.config/caelestia/games.json`. Each can have its own volume, sound device and input lag setting, they come with the game and go when you close it. The covers show how long you played, with the mouse on them also today and this week, counted on your PC in `~/.local/state/caelestia/playtime.json` |
 
 ## After a restart
 
