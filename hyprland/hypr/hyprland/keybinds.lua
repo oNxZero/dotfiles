@@ -116,6 +116,7 @@ end
 
 local function hide_spot(address)
     if not by(address) then return end
+    on(address, "set_prop", { prop = "no_anim", value = "1" }) -- Gone at once. Otherwise you see it shrink and fade over the windows
     on(address, "float", { action = "enable" })
     on(address, "move", { workspace = "special:dropspot", follow = false })
 end
