@@ -1,5 +1,5 @@
 # Prompt and shortcuts. Loaded from ~/.bashrc.d, so your own .bashrc stays as it is
-PS1='\n\[\e[38;2;184;192;224m\]\[\e[0m\]  \[\e[34m\]\w\[\e[0m\] ➤ '
+PS1='\n\[\e[37m\]\[\e[0m\]  \[\e[34m\]\w\[\e[0m\] ➤ '
 
 alias ls='lsd'
 alias ..='cd ..'

@@ -1,132 +1,135 @@
 {
     "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
-
     "logo": {
-        "source": "~/.config/fastfetch/backlogo/test.png",
-        "type": "none",
-        "height": 16,
-        "width": 34,
+        "source": "fedora",
         "padding": {
-            "top": 4,
-            "left": 4
+            "top": 2,
+            "left": 3,
+            "right": 4
+        },
+        "color": {
+            "1": "blue",
+            "2": "white"
         }
     },
-
+    "display": {
+        "separator": "",
+        "key": {
+            "width": 15
+        },
+        "color": {
+            "keys": "blue",
+            "output": "default"
+        },
+        "size": {
+            "maxPrefix": "TB",
+            "ndigits": 1,
+            "spaceBeforeUnit": "always"
+        },
+        "percent": {
+            "type": [
+                "num"
+            ],
+            "color": {
+                "green": "default",
+                "yellow": "yellow",
+                "red": "red"
+            }
+        }
+    },
     "modules": [
         "break",
         {
+            "type": "title",
+            "format": "{#1}{user-name}{#}{#white} on {#}{#1}{host-name}{#}"
+        },
+        "break",
+        {
             "type": "custom",
-            "format": "              ┌───────────────────── Hardware ─────────────────────┐",
-            "outputColor": "default"
+            "format": "{#white}Hardware {#bright_black}──────────────────────────────────────{#}"
         },
         {
             "type": "board",
-            "key": "               PC",
-            "keyColor": "white",
-            "format": "{1}",
-            "valueColor": "default"
+            "key": "󰚗  Board",
+            "format": "{name}"
         },
         {
             "type": "cpu",
-            "key": "              │ ├󰻠 CPU",
-            "keyColor": "white",
-            "format": "{1}",
-            "valueColor": "default"
+            "key": "󰻠  CPU",
+            "format": "{name}"
         },
         {
             "type": "gpu",
-            "key": "              │ ├󰢮 GPU",
-            "keyColor": "white",
-            "valueColor": "default"
+            "key": "󰢮  GPU",
+            "hideType": "integrated",
+            "format": "{name}"
         },
         {
             "type": "memory",
-            "key": "              │ └ Memory",
-            "keyColor": "white",
-            "valueColor": "default"
+            "key": "󰍛  Memory",
+            "format": "{used} of {total}  {#white}{percentage}{#}"
         },
         {
-            "type": "custom",
-            "format": "              └────────────────────────────────────────────────────┘",
-            "outputColor": "default"
+            "type": "disk",
+            "key": "󰋊  Disk",
+            "folders": "/",
+            "format": "{size-used} of {size-total}  {#white}{size-percentage}{#}"
         },
         "break",
         {
             "type": "custom",
-            "format": "              ┌────────────────────── System ──────────────────────┐",
-            "outputColor": "default"
+            "format": "{#white}System {#bright_black}────────────────────────────────────────{#}"
         },
         {
             "type": "os",
-            "key": "               OS",
-            "keyColor": "white",
-            "format": "{2}",
-            "valueColor": "default"
+            "key": "󰣛  System",
+            "format": "{name} {version-id}"
         },
         {
             "type": "kernel",
-            "key": "              │ ├ Kernel",
-            "keyColor": "white",
-            "format": "{2}",
-            "valueColor": "default"
+            "key": "󰌽  Kernel",
+            "format": "{release}"
         },
         {
-            "type": "command",
-            "key": "              │ ├ OS Age",
-            "keyColor": "white",
-            "valueColor": "default",
-            "text": "              birth_install=$(stat -c %W /); current=$(date +%s); time_progression=$((current - birth_install)); days_difference=$((time_progression / 86400)); echo $days_difference days"
+            "type": "packages",
+            "key": "󰏖  Packages",
+            "format": "{rpm} rpm, {flatpak-all} flatpak"
         },
         {
             "type": "uptime",
-            "key": "              │ └ Uptime",
-            "keyColor": "white",
-            "valueColor": "default"
+            "key": "󰅐  Uptime"
         },
         {
-            "type": "custom",
-            "format": "              └────────────────────────────────────────────────────┘",
-            "outputColor": "default"
+            "type": "command",
+            "key": "󰃭  Installed",
+            "text": "echo $(( ($(date +%s) - $(stat -c %W /)) / 86400 )) days ago"
         },
         "break",
         {
             "type": "custom",
-            "format": "              ┌───────────────────── Software ─────────────────────┐",
-            "outputColor": "default"
-        },
-        {
-            "type": "de",
-            "key": "               DE",
-            "keyColor": "white",
-            "valueColor": "default"
+            "format": "{#white}Desktop {#bright_black}───────────────────────────────────────{#}"
         },
         {
             "type": "wm",
-            "key": "              │ ├ WM",
-            "keyColor": "white",
-            "valueColor": "default"
+            "key": "󰖲  Desktop",
+            "format": "{pretty-name} {version}"
         },
         {
-            "type": "gpu",
-            "key": "              │ ├󰍛 GPU Driver",
-            "format": "{3}",
-            "keyColor": "white",
-            "valueColor": "default"
+            "type": "command",
+            "key": "󰏘  Theme",
+            "text": "if [ \"$XDG_CURRENT_DESKTOP\" = Hyprland ]; then cat \"${XDG_STATE_HOME:-$HOME/.local/state}/caelestia/theme.txt\"; else kreadconfig6 --file kdeglobals --group General --key ColorScheme; fi"
         },
         {
-            "type": "wmtheme",
-            "key": "              │ └󰉼 Theme",
-            "keyColor": "white",
-            "valueColor": "default"
+            "type": "display",
+            "key": "󰍹  Monitors",
+            "compactType": "original-with-refresh-rate"
         },
+        "break",
         {
-            "type": "custom",
-            "format": "              └────────────────────────────────────────────────────┘",
-            "outputColor": "default"
+            "type": "colors",
+            "symbol": "circle",
+            "paddingLeft": 0
         },
-        {
-            "type": "custom",
-            "format": "                                           "
-        },
+        "break"
     ]
 }

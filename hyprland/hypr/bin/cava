@@ -1,0 +1,5 @@
+#!/bin/sh
+# cava in the colours of the wallpaper, made by theme.py from your own config
+config="${XDG_STATE_HOME:-$HOME/.local/state}/caelestia/cava"
+[ $# = 0 ] && [ -f "$config" ] && set -- -p "$config"
+exec /usr/bin/cava "$@"

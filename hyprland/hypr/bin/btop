@@ -1,0 +1,5 @@
+#!/bin/sh
+# btop in the colours of the wallpaper. This folder is only in the PATH of Hyprland (hyprland/env.lua), KDE starts the normal one.
+themes="${XDG_STATE_HOME:-$HOME/.local/state}/caelestia/btop"
+[ -f "$themes/monochrome.theme" ] && set -- --themes-dir "$themes" "$@"
+exec /usr/bin/btop "$@"

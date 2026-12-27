@@ -1,7 +1,13 @@
 local vars = require("variables")
 
 -- Themes
-hl.env("PATH", os.getenv("HOME") .. "/.local/bin:" .. (os.getenv("PATH") or "/usr/local/bin:/usr/bin"))
+-- hypr/bin has btop, cava and fastfetch in the colours of the wallpaper. Each folder only once, or this grows with every reload
+local path = os.getenv("PATH") or "/usr/local/bin:/usr/bin"
+for _, dir in ipairs({ "/.config/hypr/bin", "/.local/bin" }) do
+    dir = os.getenv("HOME") .. dir
+    if not (":" .. path .. ":"):find(":" .. dir .. ":", 1, true) then path = dir .. ":" .. path end
+end
+hl.env("PATH", path)
 hl.env("QT_QPA_PLATFORMTHEME", "kde") -- keeps KDE apps looking like they do in KDE
 hl.env("XDG_MENU_PREFIX", "plasma-")
 -- Dolphin and other KDE apps get the colours of the wallpaper from here (assets/theme.py). KDE itself never looks there

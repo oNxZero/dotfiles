@@ -3343,10 +3343,10 @@ index 0000000..8e83b0d
 +print(json.dumps(res))
 diff --git a/assets/theme.py b/assets/theme.py
 new file mode 100644
-index 0000000..b61933f
+index 0000000..5ec414d
 --- /dev/null
 +++ b/assets/theme.py
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,352 @@
 +#!/usr/bin/env python3
 +"""Colour themes that belong to wallpapers.
 +
@@ -3364,6 +3364,7 @@ index 0000000..b61933f
 +import os
 +import re
 +import shutil
++import signal
 +import subprocess
 +import sys
 +from pathlib import Path
@@ -3440,11 +3441,72 @@ index 0000000..b61933f
 +        conf.unlink()  # New windows just use your config
 +
 +
++def terminal_tools():
++    """btop and cava, open ones too. In Hyprland they are started by ~/.config/hypr/bin, which hands them these files.
++    Your own files in ~/.config stay as they are, and KDE uses those. bat, fastfetch and the rest use the colours of the terminal"""
++    scheme, conf = json.loads((STATE / "scheme.json").read_text()), Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
++    c, mine = scheme["colours"], scheme.get("flavour") == "macchiato"
++    mix = lambda a, b, t: "#" + "".join("%02x" % round(int(c[a][i:i + 2], 16) * (1 - t) + int(c[b][i:i + 2], 16) * t) for i in (0, 2, 4))
++    look = [mix("primary", "surface", t) for t in (.55, .35, .15, 0)]  # From weak to strong
++    # For fastfetch: the terminal colour that is closest. A fixed one would stay when the theme changes, and be hard to read
++    rgb = lambda name: [int(c[name][i:i + 2], 16) for i in (0, 2, 4)]
++    hue, main = lambda name: colorsys.rgb_to_hsv(*(x / 255 for x in rgb(name)))[0], rgb("primary")
++    near = lambda i: min(abs(hue(f"term{i}") - hue("primary")), 1 - abs(hue(f"term{i}") - hue("primary")))
++    accent = "default" if max(main) - min(main) < 40 else ("red", "green", "yellow", "blue", "magenta", "cyan")[min(range(1, 7), key=near) - 1]
++    (STATE / "accent.txt").write_text(accent + "\n")
++    (STATE / "theme.txt").write_text((THEMES[scheme["flavour"]][0] if scheme.get("flavour") in THEMES else "From the wallpaper") + "\n")
++
++    try:
++        text = (conf / "cava/config").read_text()
++        if not mine:
++            text = re.sub(r"(?m)^\s*(gradient\w*|foreground|background)\s*=.*\n?", "", text)
++            colour = "gradient = 1\ngradient_count = 4\n" + "".join(f"gradient_color_{i} = '{v}'\n" for i, v in enumerate(look, 1))
++            text = re.sub(r"(?m)^\[color\].*$", lambda m: "[color]\n" + colour, text) if "[color]" in text else text + "\n[color]\n" + colour
++        (STATE / "cava").write_text(text)
++    except OSError:
++        pass
++
++    folder, own_theme = STATE / "btop", conf / "btop/themes/monochrome.theme"
++    folder.mkdir(parents=True, exist_ok=True)
++    if mine and own_theme.exists():
++        text = own_theme.read_text()
++    else:
++        names = {"main_bg": "surface", "main_fg": "onSurface", "title": "onSurface", "hi_fg": "primary", "selected_bg": "primary", "selected_fg": "onPrimary", "inactive_fg": "outline",
++                 "graph_text": "onSurfaceVariant", "meter_bg": "surfaceContainerHighest", "proc_misc": "primary", "div_line": "outlineVariant"}
++        names |= {f"{box}_box": "outline" for box in ("cpu", "mem", "net", "proc")}
++        lines = [f'theme[{k}]="#{c[v]}"' for k, v in names.items()]
++        for part in ("temp", "cpu", "free", "cached", "available", "used", "download", "upload", "process"):
++            lines += [f'theme[{part}_{end}]="{look[i]}"' for end, i in (("start", 0), ("mid", 2), ("end", 3))]
++        text = "\n".join(lines) + "\n"
++    (folder / "monochrome.theme").write_text(text)
++
++    for file in Path("/proc").glob("[0-9]*/cmdline"):  # Both look at their colours again on this signal
++        try:
++            args = file.read_bytes().decode(errors="replace").split("\0")
++            if os.path.basename(args[0]) in ("btop", "cava") and any(a in (str(folder), str(STATE / "cava")) for a in args):
++                os.kill(int(file.parent.name), signal.SIGUSR2)
++        except (OSError, ValueError):
++            continue
++
++
 +# The colours that Catppuccin's Discord theme is made of, and what they are called here
 +MACCHIATO = {"cad3f5": "text", "b8c0e0": "subtext1", "a5adcb": "subtext0", "939ab7": "overlay2", "8087a2": "overlay1", "6e738d": "overlay0", "5b6078": "surface2",
 +             "494d64": "surface1", "363a4f": "surface0", "24273a": "base", "1e2030": "mantle", "181926": "crust", "8aadf4": "primary", "c6a0f6": "mauve",
 +             "f4dbd6": "rosewater", "f0c6c6": "flamingo", "f5bde6": "pink", "ed8796": "red", "ee99a0": "maroon", "f5a97f": "peach", "eed49f": "yellow",
 +             "a6da95": "green", "8bd5ca": "teal", "91d7e3": "sky", "7dc4e4": "sapphire", "b7bdf8": "lavender"}
++# Things that lie on a video stay white in a bright theme, the video below them is dark. Not in a call without video, that one is bright
++ON_VIDEO = """
++.visual-refresh.visual-refresh :is([class*=TrayIcon_], [class*=videoControls_] [class*=controlIcon_], [class*=videoControls_] [class*=durationTime], [class*=overlayTitle_], [class*=OverlayTitle_]):not([class*=minimum_] *),
++.visual-refresh.visual-refresh :is([class*=TrayIcon_], [class*=videoControls_] [class*=controlIcon_], [class*=overlayTitle_], [class*=OverlayTitle_]):not([class*=minimum_] *) :is(svg, div, span) {
++  color: #fff !important;
++  --white: #fff; --interactive-text-default: #fff !important; --interactive-text-hover: #fff; --interactive-text-active: #fff; --icon-default: #fff; --text-default: #fff;
++}
++.visual-refresh.visual-refresh :is([class*=TrayIcon_], [class*=videoControls_] [class*=controlIcon_]):not([class*=minimum_] *) { filter: drop-shadow(0 0 2px rgba(0, 0, 0, .8)); }
++.visual-refresh.visual-refresh :is([class*=mediaBarInteractionVolume_], [class*=videoControls_] [class*=mediaBarInteraction]) {
++  --white: #fff; --brand-500: #fff; --brand-560: #fff; --primary-300-hsl: 0 0% 100%;
++}
++.visual-refresh.visual-refresh [class*=callContainer_]:not([class*=minimum_] *) [class*=supportingText_] { color: #ddd !important; }
++"""
 +START, END = "/* caelestia: colours of the wallpaper, made by theme.py */", "/* caelestia: end */"
 +
 +
@@ -3491,7 +3553,7 @@ index 0000000..b61933f
 +        # Your own Catppuccin Macchiato is the real one already
 +        mine = scheme.get("flavour") == "macchiato" and "catppuccin-macchiato" in json.dumps([settings.get("themeLinks"), settings.get("enabledThemes")])
 +        if on and settings.get("useQuickCss") and not mine:
-+            new += f"\n{START}\n{recolour((HERE.parent / 'discord.css').read_text(), scheme['colours'])}{END}\n"
++            new += f"\n{START}\n{recolour((HERE.parent / 'discord.css').read_text(), scheme['colours'])}{ON_VIDEO if scheme.get('mode') == 'light' else ''}{END}\n"
 +        if new != old:
 +            file.write_text(new)  # Into the same file, Discord watches that one
 +
@@ -3599,6 +3661,7 @@ index 0000000..b61933f
 +    if theme == "picture":
 +        subprocess.run([CLI, "scheme", "set", "-n", "dynamic"], check=True)
 +        terminals(json.loads((STATE / "scheme.json").read_text())["colours"])
++        terminal_tools()
 +        discord(True)
 +        gtk(True)
 +        kde()
@@ -3610,6 +3673,7 @@ index 0000000..b61933f
 +        shutil.copyfile(source(theme), there)
 +    subprocess.run([CLI, "scheme", "set", "-n", "kitty", "-f", theme, "-m", mode], check=True)
 +    terminals(None if theme == "macchiato" else colours(theme))
++    terminal_tools()
 +    discord(True)
 +    gtk(True)
 +    kde()
@@ -3630,7 +3694,7 @@ index 0000000..b61933f
 +elif what == "kde":
 +    kde()
 +elif what == "start":
-+    for step in (lambda: discord(True), lambda: gtk(True), kde, firefox):
++    for step in (terminal_tools, lambda: discord(True), lambda: gtk(True), kde, firefox):
 +        try:
 +            step()
 +        except (OSError, ValueError, KeyError) as e:  # One of them must not stop the others

@@ -1,0 +1,20 @@
+#!/bin/sh
+# fastfetch with a piece of the wallpaper as the logo. Only in kitty and without options of your own, else it is the normal one.
+state="${XDG_STATE_HOME:-$HOME/.local/state}/caelestia"
+if [ $# = 0 ] && [ -t 1 ] && [ "$TERM" = xterm-kitty ] && [ -z "$TMUX" ]; then
+    accent="$(cat "$state/accent.txt" 2>/dev/null || echo blue)"
+    [ "$(tput cols)" -ge 100 ] || exec /usr/bin/fastfetch --logo none --color-keys "$accent" # No room for a picture next to it
+    wall="$(cat "$state/wallpaper/path.txt" 2>/dev/null)"
+    if [ -f "$wall" ]; then
+        dir="$state/fastfetch"
+        pic="$dir/$(stat -c '%n %Y' "$wall" | md5sum | cut -c1-16).png"
+        if [ ! -f "$pic" ]; then
+            rm -rf "$dir"
+            mkdir -p "$dir"
+            magick "${wall}[0]" -resize 640x720^ -gravity center -extent 640x720 \
+                \( -size 640x720 xc:black -fill white -draw 'roundrectangle 0,0 639,719 44,44' \) -alpha off -compose CopyOpacity -composite "$pic" 2>/dev/null || rm -f "$pic"
+        fi
+        [ -f "$pic" ] && set -- --color-keys "$accent" --logo "$pic" --logo-type kitty-direct --logo-width 36 --logo-height 18 --logo-padding-top 1 --logo-padding-left 3 --logo-padding-right 4
+    fi
+fi
+exec /usr/bin/fastfetch "$@"
