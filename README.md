@@ -68,7 +68,7 @@ You do not need most of them: the tools button in the bar has every small menu a
 | Super + M | sound: volume and device for every app |
 | Super + Shift + D | displays: brightness, refresh rate, switch a monitor off |
 | Super + Shift + N | quick notes in the bar: type, Enter, done |
-| Super + Shift + V | microphone: how loud you are, who is listening |
+| Super + Shift + V | the microphone in the sound menu: how loud each one is, who is listening |
 | Super + O | quick toggles, or the mouse in the bottom right corner |
 | Super + Escape | what uses the memory, processor and graphics card, with a close button |
 | Super, then type `20 min pizza` | timer or reminder, also `18:30 call mom` |
@@ -76,7 +76,7 @@ You do not need most of them: the tools button in the bar has every small menu a
 | Super + V | clipboard history |
 | Super + . | emojis |
 | Super + Shift + S | screenshot: copy, save, draw on it or copy the text. Drawing has a pen, marker, arrows, shapes, text, numbers, pixels over private things and cutting |
-| Super + Shift + B | the newest screenshots, to copy again, draw on, drag into Discord or delete. Ones you only copied stay there until you log out |
+| Super + Shift + B | gallery: your clips and your newest screenshots, each with a tab. Copy them again, draw on, drag into Discord or delete. Ones you only copied stay there until you log out |
 | Super + Shift + R | record a part of the screen, with the sound of the PC, your voice or neither. Again stops it. Then the clip menu opens: name it, copy it, cut it, make it fit into Discord or turn it into a GIF |
 | your own | sounds from the soundboard. Right-click one in its menu, then press the keys you want. Its icon changes there too |
 | Super + Shift + T | copy text out of the screen |
@@ -99,7 +99,6 @@ An icon only shows up while it matters. All of them are also below the tools but
 | **Spotify** | like button and queue in the Media tab, straight from your own Spotify. Press "Turn it on" there once, it uses [Spicetify](https://spicetify.app) |
 | **OBS** | record, go live, switch scenes. Turn on its remote control once in the menu |
 | **Soundboard** | your Soundux sounds, or files in `~/Music/Soundboard`, with a search box and your most used ones first. Only you hear them until you pick an app, like Discord |
-| **Microphone** | how loud you are, which apps are listening, mute one of them or all, switch to another one. The icon shows while you are muted, the menu is always below the tools button |
 | **Phone** | battery, files, clipboard and ringing over KDE Connect. The menu installs it |
 | **Downloads** | tells you when one is finished. Open it, or drag it from the menu into Discord. Copy a video link and Parabolic can save it |
 | **GitHub** | your contributions, your latest repos, and new issues, pull requests and failed builds, with an X for the ones you do not care about. Uses the `gh` program and the account you signed in there |

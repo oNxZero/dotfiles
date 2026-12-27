@@ -7233,10 +7233,10 @@ index 0000000..cd3cee3
 +    }
 +}
 diff --git a/modules/bar/Bar.qml b/modules/bar/Bar.qml
-index 060b4e4..584035b 100644
+index 060b4e4..8b62317 100644
 --- a/modules/bar/Bar.qml
 +++ b/modules/bar/Bar.qml
-@@ -1,204 +1,403 @@
+@@ -1,204 +1,401 @@
  pragma ComponentBehavior: Bound
  
 +// Workspaces on the left, clock in the middle, tray and status icons on the right.
@@ -7287,7 +7287,7 @@ index 060b4e4..584035b 100644
 +            enabled: true
 +        })
 +    // Apps, each only there while it matters
-+    readonly property var appIcons: ["call", "obs", "clips", "shots", "phone", "downloads", "github"].map(id => ({
++    readonly property var appIcons: ["call", "obs", "clips", "phone", "downloads", "github"].map(id => ({
 +                id: id,
 +                enabled: true
 +            }))
@@ -7699,7 +7699,7 @@ index 060b4e4..584035b 100644
 -        required property int index
 -        default property Item item
 -        readonly property string entryId: modelData.id
-+        readonly property string name: modelData.id === "microphone" ? "mic" : modelData.id.toLowerCase()
++        readonly property string name: modelData.id === "microphone" ? "audio" : modelData.id.toLowerCase() // The microphone is in the sound menu
  
 -        Layout.topMargin: index === 0 ? root.vPadding : 0
 -        Layout.bottomMargin: index === repeater.count - 1 ? root.vPadding : 0
@@ -7725,9 +7725,7 @@ index 060b4e4..584035b 100644
 +            case "obs":
 +                return !Obs.shown ? "" : Obs.status.live > 0 ? "sensors" : Obs.status.recording > 0 ? "radio_button_checked" : "videocam";
 +            case "clips":
-+                return Clips.fresh || root.popouts.hasCurrent && root.popouts.currentName === "clips" ? "movie" : "";
-+            case "shots":
-+                return Shots.fresh || root.popouts.hasCurrent && root.popouts.currentName === "shots" ? "photo_library" : "";
++                return Clips.fresh || Shots.fresh || root.popouts.hasCurrent && root.popouts.currentName === "clips" ? (Extra.galleryTab === "shots" ? "photo_library" : "movie") : "";
 +            case "phone":
 +                return Phone.phone ? "smartphone" : "";
 +            case "downloads":
@@ -7745,7 +7743,7 @@ index 060b4e4..584035b 100644
 +            case "audio":
 +                return Icons.getVolumeIcon(Audio.volume, Audio.muted);
 +            case "microphone":
-+                return Audio.sourceMuted ? "mic_off" : ""; // Only shown while muted, the tools have its menu too
++                return Audio.sourceMuted ? "mic_off" : ""; // Only shown while muted, the sound menu has it too
 +            case "network":
 +                return Nmcli.activeEthernet ? "network_wifi" : Nmcli.active ? Icons.getNetworkIcon(Nmcli.active.strength ?? 0) : "wifi_off";
 +            case "bluetooth":
@@ -8061,10 +8059,10 @@ index 0000000..cf4fb20
 +    }
 +}
 diff --git a/modules/bar/popouts/AudioPopout.qml b/modules/bar/popouts/AudioPopout.qml
-index d9a0728..23fdce3 100644
+index d9a0728..31581ac 100644
 --- a/modules/bar/popouts/AudioPopout.qml
 +++ b/modules/bar/popouts/AudioPopout.qml
-@@ -1,117 +1,496 @@
+@@ -1,117 +1,607 @@
  pragma ComponentBehavior: Bound
  
 +// How loud everything is and where it plays. Hover the icon, or Super+M to use it with the keyboard.
@@ -8097,20 +8095,49 @@ index d9a0728..23fdce3 100644
  
 -    ButtonGroup {
 -        id: sinks
++    // The real microphone, when the effects are in between
++    readonly property PwNode behind: Audio.sources.find(s => s.id === details[Audio.source?.id]?.behind) ?? null
++
++    // Apps that record from a microphone, not the ones that record what the PC plays
++    readonly property var listeners: {
++        const by = {};
++        for (const n of Audio.streams) {
++            const p = n.properties ?? {};
++            const all = `${n.name} ${p["application.name"] ?? ""} ${p["application.process.binary"] ?? ""}`;
++            if (p["media.class"] !== "Stream/Input/Audio" || !details[n.id]?.from || /quickshell|easyeffects|\bee_|cava/i.test(all))
++                continue;
++            const name = /WEBRTC|discord/i.test(all) ? "Discord" : /gsr|gpu-screen-rec/i.test(all) ? "Screen recorder" : p["application.name"] || n.description || n.name;
++            by[name] = [...(by[name] ?? []), n];
++        }
++        return by;
++    }
++
 +    function deviceName(node: PwNode): string {
 +        return Audio.about(node)[0];
      }
  
 -    ButtonGroup {
 -        id: sources
-+    // Real microphones first, what hardly anybody records from last
-+    function sorted(nodes: var): var {
-+        const last = n => /Monitor Input|Line/.test(n.description) && !n.isSink ? 1 : 0;
-+        return nodes.filter(n => !n.name.startsWith("alsa_input.hw_")).sort((a, b) => last(a) - last(b) || Audio.about(a)[0].localeCompare(Audio.about(b)[0]) || Audio.about(a)[1].localeCompare(Audio.about(b)[1]));
++    function showMic(): void {
++        if (!Extra.micAsked)
++            return;
++        Extra.micAsked = false;
++        selected = 1;
++        expanded = 1;
      }
  
 -    ColumnLayout {
 -        id: layout
++    // Real microphones first, what hardly anybody records from last
++    function sorted(nodes: var): var {
++        const last = n => /Monitor Input|Line/.test(n.description) && !n.isSink ? 1 : 0;
++        return nodes.filter(n => !n.name.startsWith("alsa_input.hw_")).sort((a, b) => last(a) - last(b) || Audio.about(a)[0].localeCompare(Audio.about(b)[0]) || Audio.about(a)[1].localeCompare(Audio.about(b)[1]));
++    }
+ 
+-        anchors.left: parent.left
+-        anchors.right: parent.right
+-        anchors.verticalCenter: parent.verticalCenter
+-        spacing: Tokens.spacing.medium
 +    function step(pos: int, by: real): void {
 +        if (pos === 0)
 +            Audio.setVolume(Audio.volume + by);
@@ -8119,7 +8146,10 @@ index d9a0728..23fdce3 100644
 +        else
 +            Audio.stepStreams(Audio.apps[names[pos - 2]] ?? [], by);
 +    }
-+
+ 
+-        StyledText {
+-            text: Tr.trCtx("Output device", "audio output device")
+-            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
 +    function mute(pos: int): void {
 +        if (pos === 0) {
 +            if (Audio.sink?.audio)
@@ -8131,9 +8161,11 @@ index d9a0728..23fdce3 100644
 +            const nodes = Audio.apps[names[pos - 2]] ?? [];
 +            const off = Audio.getStreamMuted(nodes[0]);
 +            nodes.forEach(n => Audio.setStreamMuted(n, !off));
-+        }
+         }
 +    }
-+
+ 
+-        Repeater {
+-            model: Audio.sinks
 +    // The system remembers this for the app, like in the KDE settings
 +    function send(nodes: var, device: PwNode): void {
 +        for (const n of nodes)
@@ -8141,32 +8173,47 @@ index d9a0728..23fdce3 100644
 +        soon.restart();
 +    }
  
--        anchors.left: parent.left
--        anchors.right: parent.right
--        anchors.verticalCenter: parent.verticalCenter
--        spacing: Tokens.spacing.medium
+-            StyledRadioButton {
+-                id: control
 +    function unhide(nodes: var): void {
 +        for (const n of nodes)
 +            Quickshell.execDetached(["pw-cli", "s", `${n.id}`, "Props", "{ volume: 1.0 }"]);
 +        soon.restart();
 +    }
-+
+ 
+-                required property PwNode modelData
 +    function grab(): void {
 +        root.forceActiveFocus();
 +    }
-+
+ 
+-                Layout.fillWidth: true
+-                ButtonGroup.group: sinks
+-                checked: Audio.sink?.id === modelData.id
+-                onClicked: Audio.setAudioSink(modelData)
+-                text: modelData.description
+-            }
 +    width: 460
 +    spacing: 6
 +    focus: true
 +
 +    Component.onCompleted: {
++        showMic();
 +        if (popouts.pinned)
 +            Qt.callLater(root.grab); // After the menu itself took the focus
 +    }
++
++    Connections {
++        function onMicAskedChanged(): void {
++            root.showMic();
+         }
  
 -        StyledText {
--            text: Tr.trCtx("Output device", "audio output device")
+-            Layout.topMargin: Tokens.spacing.medium
+-            text: Tr.trCtx("Input device", "audio input device")
 -            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
++        target: Extra
++    }
++
 +    Connections {
 +        function onPinnedChanged(): void {
 +            if (root.popouts.pinned)
@@ -8174,27 +8221,26 @@ index d9a0728..23fdce3 100644
          }
  
 -        Repeater {
--            model: Audio.sinks
+-            model: Audio.sources
 +        target: root.popouts
 +    }
  
 -            StyledRadioButton {
--                id: control
+-                required property PwNode modelData
 +    Keys.onUpPressed: selected = Math.max(0, selected - 1)
 +    Keys.onDownPressed: selected = Math.min(names.length + 1, selected + 1)
 +    Keys.onLeftPressed: step(selected, -0.05)
 +    Keys.onRightPressed: step(selected, 0.05)
 +    Keys.onSpacePressed: mute(selected)
  
--                required property PwNode modelData
+-                Layout.fillWidth: true
+-                ButtonGroup.group: sources
+-                checked: Audio.source?.id === modelData.id
+-                onClicked: Audio.setAudioSource(modelData)
+-                text: modelData.description
 +    Process {
 +        id: look
- 
--                Layout.fillWidth: true
--                ButtonGroup.group: sinks
--                checked: Audio.sink?.id === modelData.id
--                onClicked: Audio.setAudioSink(modelData)
--                text: modelData.description
++
 +        running: true
 +        command: ["python3", Quickshell.shellPath("assets/streams.py")]
 +        stdout: StdioCollector {
@@ -8217,11 +8263,7 @@ index d9a0728..23fdce3 100644
 +
 +    Timer {
 +        id: soon
- 
--        StyledText {
--            Layout.topMargin: Tokens.spacing.medium
--            text: Tr.trCtx("Input device", "audio input device")
--            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
++
 +        interval: 300
 +        onTriggered: look.running = true
 +    }
@@ -8273,26 +8315,16 @@ index d9a0728..23fdce3 100644
 +    Repeater {
 +        model: ScriptModel {
 +            values: [...root.names]
-         }
- 
--        Repeater {
--            model: Audio.sources
++        }
++
 +        Line {
 +            id: appLine
- 
--            StyledRadioButton {
--                required property PwNode modelData
++
 +            required property string modelData
 +            required property int index
 +            readonly property var nodes: Audio.apps[modelData] ?? []
 +            readonly property var quiet: nodes.filter(n => (root.details[n.id]?.hidden ?? 1) < 0.05)
- 
--                Layout.fillWidth: true
--                ButtonGroup.group: sources
--                checked: Audio.source?.id === modelData.id
--                onClicked: Audio.setAudioSource(modelData)
--                text: modelData.description
--            }
++
 +            pos: index + 2
 +            image: Audio.appIcon(modelData, nodes[0] ?? null)
 +            title: modelData
@@ -8319,23 +8351,16 @@ index d9a0728..23fdce3 100644
 +            icon: checked ? "mic_off" : "mic"
 +            activeColour: Colours.palette.m3error
 +            activeOnColour: Colours.palette.m3onError
-         }
- 
--        StyledText {
--            Layout.topMargin: Tokens.spacing.medium
--            text: Audio.muted ? Tr.tr("Volume (muted)") : Tr.tr("Volume (%1%)").arg(Math.round(Audio.volume * 100))
--            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
++        }
++
 +        TraySwitch {
 +            entry: discord.entry("Deafen")
 +            text: checked ? "Deafened" : "Deafen"
 +            icon: checked ? "headset_off" : "headphones"
 +            activeColour: Colours.palette.m3error
 +            activeOnColour: Colours.palette.m3onError
-         }
- 
--        CustomMouseArea {
--            Layout.fillWidth: true
--            implicitHeight: Tokens.padding.medium * 3
++        }
++
 +        TraySwitch {
 +            entry: effects.entry("Active")
 +            text: "Effects"
@@ -8352,12 +8377,7 @@ index d9a0728..23fdce3 100644
 +
 +    TrayActions {
 +        id: effects
- 
--            onWheel: event => {
--                if (event.angleDelta.y > 0)
--                    Audio.incrementVolume();
--                else if (event.angleDelta.y < 0)
--                    Audio.decrementVolume();
++
 +        app: "easy effects"
 +    }
 +
@@ -8366,14 +8386,26 @@ index d9a0728..23fdce3 100644
 +
 +        property Line line
 +        property real peak
-+
+ 
+-        StyledText {
+-            Layout.topMargin: Tokens.spacing.medium
+-            text: Audio.muted ? Tr.tr("Volume (muted)") : Tr.tr("Volume (%1%)").arg(Math.round(Audio.volume * 100))
+-            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
 +        function onWheel(event: WheelEvent): void {
 +            const by = GlobalConfig.services.audioIncrement;
 +            root.step(line.pos, event.angleDelta.y > 0 ? by : -by);
-+        }
-+
+         }
+ 
+-        CustomMouseArea {
+-            Layout.fillWidth: true
+-            implicitHeight: Tokens.padding.medium * 3
 +        implicitHeight: 24
-+
+ 
+-            onWheel: event => {
+-                if (event.angleDelta.y > 0)
+-                    Audio.incrementVolume();
+-                else if (event.angleDelta.y < 0)
+-                    Audio.decrementVolume();
 +        StyledSlider {
 +            anchors.fill: parent
 +            value: loud.line?.level ?? 0
@@ -8515,7 +8547,7 @@ index d9a0728..23fdce3 100644
 +                        StyledText {
 +                            Layout.fillWidth: true
 +                            visible: text !== ""
-+                            text: line.device ? root.deviceName(line.device) : line.big ? "No device" : ""
++                            text: !line.device ? (line.big ? "No device" : "") : line.pos === 1 && root.behind ? `${root.deviceName(line.device)}, from ${root.deviceName(root.behind)}` : root.deviceName(line.device)
 +                            textFormat: Text.PlainText
 +                            elide: Text.ElideRight
 +                            font: Tokens.font.body.small
@@ -8597,6 +8629,84 @@ index d9a0728..23fdce3 100644
 -            verticalPadding: Tokens.padding.extraSmall
 -            text: Tr.tr("Open settings")
 -            icon: "settings"
++            // Who hears you. A click takes the microphone away from that app
++            Flow {
++                Layout.fillWidth: true
++                Layout.topMargin: 10
++                visible: line.pos === 1 && Object.keys(root.listeners).length > 0
++                spacing: 6
++
++                Repeater {
++                    model: ScriptModel {
++                        values: line.pos === 1 ? Object.keys(root.listeners).sort() : []
++                    }
++
++                    StyledRect {
++                        id: app
++
++                        required property string modelData
++                        readonly property var nodes: root.listeners[modelData] ?? []
++                        readonly property bool quiet: Audio.getStreamMuted(nodes[0] ?? null)
++
++                        implicitWidth: appRow.implicitWidth + 20
++                        implicitHeight: 32
++                        radius: 16
++                        color: quiet ? Colours.palette.m3errorContainer : Colours.palette.m3surfaceContainerHighest
+ 
+-            onClicked: root.popouts.detachRequested("audio")
++                        StateLayer {
++                            radius: app.radius
++                            onClicked: {
++                                const off = !app.quiet;
++                                app.nodes.forEach(n => Audio.setStreamMuted(n, off));
++                            }
++                        }
++
++                        Row {
++                            id: appRow
++
++                            anchors.centerIn: parent
++                            spacing: 7
++
++                            Image {
++                                anchors.verticalCenter: parent.verticalCenter
++                                visible: app.modelData !== "Screen recorder"
++                                width: 18
++                                height: 18
++                                source: visible ? Audio.appIcon(app.modelData, app.nodes[0] ?? null) : ""
++                                sourceSize.width: 36
++                                sourceSize.height: 36
++                                asynchronous: true
++                            }
++
++                            MaterialIcon {
++                                anchors.verticalCenter: parent.verticalCenter
++                                visible: app.modelData === "Screen recorder"
++                                text: "videocam"
++                                fill: 1
++                                fontStyle: Tokens.font.icon.small
++                            }
++
++                            StyledText {
++                                anchors.verticalCenter: parent.verticalCenter
++                                text: app.quiet ? `${app.modelData} hears nothing` : `${app.modelData} is listening`
++                                textFormat: Text.PlainText
++                                font: Tokens.font.body.small
++                                color: app.quiet ? Colours.palette.m3onErrorContainer : Colours.palette.m3onSurface
++                            }
++
++                            MaterialIcon {
++                                anchors.verticalCenter: parent.verticalCenter
++                                text: app.quiet ? "mic_off" : "mic"
++                                fill: 1
++                                fontStyle: Tokens.font.icon.small
++                                color: app.quiet ? Colours.palette.m3onErrorContainer : Colours.palette.m3onSurfaceVariant
++                            }
++                        }
++                    }
++                }
++            }
++
 +            StyledText {
 +                Layout.topMargin: 14
 +                Layout.bottomMargin: -4
@@ -8614,8 +8724,7 @@ index d9a0728..23fdce3 100644
 +
 +                SoundDevice {
 +                    required property PwNode modelData
- 
--            onClicked: root.popouts.detachRequested("audio")
++
 +                    required property int index
 +
 +                    Layout.topMargin: index ? 2 : 10
@@ -9486,10 +9595,10 @@ index 9978521..913ab27 100644
  }
 diff --git a/modules/bar/popouts/ClipsMenu.qml b/modules/bar/popouts/ClipsMenu.qml
 new file mode 100644
-index 0000000..9b11532
+index 0000000..5ace8c9
 --- /dev/null
 +++ b/modules/bar/popouts/ClipsMenu.qml
-@@ -0,0 +1,515 @@
+@@ -0,0 +1,519 @@
 +pragma ComponentBehavior: Bound
 +
 +// Cut a recording or replay, make it small enough for Discord or turn it into a GIF.
@@ -9561,7 +9670,7 @@ index 0000000..9b11532
 +        });
 +    }
 +
-+    width: 420
++    width: 460
 +    spacing: 10
 +    Component.onCompleted: Clips.users++
 +    Component.onDestruction: {
@@ -9596,8 +9705,8 @@ index 0000000..9b11532
 +    }
 +
 +    MenuHead {
-+        icon: "movie"
-+        title: "Clips"
++        icon: "perm_media"
++        title: "Gallery"
 +        page: "services"
 +        info: root.video ? `${root.clock(root.length)} · ${Clips.sizeOf(root.video.size)}` : ""
 +
@@ -9626,6 +9735,10 @@ index 0000000..9b11532
 +            icon: "close"
 +            onClicked: root.popouts.hasCurrent = false
 +        }
++    }
++
++    GalleryTabs {
++        popouts: root.popouts
 +    }
 +
 +    StyledText {
@@ -10006,7 +10119,7 @@ index 0000000..9b11532
 +    }
 +}
 diff --git a/modules/bar/popouts/Content.qml b/modules/bar/popouts/Content.qml
-index 86ec53f..09b3139 100644
+index 86ec53f..ae046c6 100644
 --- a/modules/bar/popouts/Content.qml
 +++ b/modules/bar/popouts/Content.qml
 @@ -15,10 +15,8 @@ Item {
@@ -10022,7 +10135,7 @@ index 86ec53f..09b3139 100644
  
      implicitWidth: currentPopout ? currentPopout.implicitWidth + Tokens.padding.large * 2 : 0
      implicitHeight: currentPopout ? currentPopout.implicitHeight + Tokens.padding.large * 2 : 0
-@@ -114,6 +112,121 @@ Item {
+@@ -114,6 +112,107 @@ Item {
              }
          }
  
@@ -10063,21 +10176,7 @@ index 86ec53f..09b3139 100644
 +
 +        Popout {
 +            name: "clips"
-+            sourceComponent: ClipsMenu {
-+                popouts: root.popouts
-+            }
-+        }
-+
-+        Popout {
-+            name: "shots"
-+            sourceComponent: ShotsMenu {
-+                popouts: root.popouts
-+            }
-+        }
-+
-+        Popout {
-+            name: "mic"
-+            sourceComponent: MicMenu {
++            sourceComponent: GalleryMenu {
 +                popouts: root.popouts
 +            }
 +        }
@@ -10144,7 +10243,7 @@ index 86ec53f..09b3139 100644
          Popout {
              name: "kblayout"
              sourceComponent: KbLayout {}
-@@ -134,7 +247,7 @@ Item {
+@@ -134,7 +233,7 @@ Item {
  
                  required property SystemTrayItem modelData
  
@@ -10153,7 +10252,7 @@ index 86ec53f..09b3139 100644
                  sourceComponent: trayMenuComp
  
                  Connections {
-@@ -160,6 +273,37 @@ Item {
+@@ -160,6 +259,37 @@ Item {
          }
      }
  
@@ -10191,7 +10290,7 @@ index 86ec53f..09b3139 100644
      component Popout: Loader {
          id: popout
  
-@@ -167,7 +311,9 @@ Item {
+@@ -167,7 +297,9 @@ Item {
          readonly property bool shouldBeActive: root.popouts.currentName === name
          property bool ready: true
  
@@ -10202,7 +10301,7 @@ index 86ec53f..09b3139 100644
  
          opacity: 0
          active: false
-@@ -190,7 +336,7 @@ Item {
+@@ -190,7 +322,7 @@ Item {
                  SequentialAnimation {
                      Anim {
                          property: "opacity"
@@ -10723,6 +10822,113 @@ index 0000000..fe8ec01
 +                    elide: Text.ElideRight
 +                    font: Tokens.font.body.small
 +                    color: Colours.palette.m3onSurfaceVariant
++                }
++            }
++        }
++    }
++}
+diff --git a/modules/bar/popouts/GalleryMenu.qml b/modules/bar/popouts/GalleryMenu.qml
+new file mode 100644
+index 0000000..2e002e7
+--- /dev/null
++++ b/modules/bar/popouts/GalleryMenu.qml
+@@ -0,0 +1,28 @@
++// Your clips and your screenshots in one menu, with a tab for each.
++import QtQuick
++import qs.components
++import qs.services
++
++Loader {
++    id: root
++
++    required property PopoutState popouts
++
++    sourceComponent: Extra.galleryTab === "shots" ? shots : clips
++
++    Component {
++        id: clips
++
++        ClipsMenu {
++            popouts: root.popouts
++        }
++    }
++
++    Component {
++        id: shots
++
++        ShotsMenu {
++            popouts: root.popouts
++        }
++    }
++}
+diff --git a/modules/bar/popouts/GalleryTabs.qml b/modules/bar/popouts/GalleryTabs.qml
+new file mode 100644
+index 0000000..8c42fb8
+--- /dev/null
++++ b/modules/bar/popouts/GalleryTabs.qml
+@@ -0,0 +1,67 @@
++// Clips or screenshots, both are in the same menu.
++import QtQuick
++import QtQuick.Layouts
++import Caelestia.Config
++import qs.components
++import qs.services
++
++StyledRect {
++    id: root
++
++    required property PopoutState popouts
++    readonly property var tabs: [["clips", "Clips", "movie"], ["shots", "Screenshots", "photo_library"]]
++
++    Layout.fillWidth: true
++    Layout.topMargin: -2
++    implicitHeight: 42
++    radius: 14
++    color: Colours.palette.m3surfaceContainer
++    raised: true
++
++    Row {
++        anchors.fill: parent
++        anchors.margins: 4
++
++        Repeater {
++            model: root.tabs
++
++            StyledRect {
++                id: tab
++
++                required property var modelData
++                readonly property bool on: Extra.galleryTab === modelData[0]
++
++                width: (root.width - 8) / 2
++                height: root.height - 8
++                radius: 11
++                color: on ? Colours.palette.m3primary : "transparent"
++
++                StateLayer {
++                    radius: tab.radius
++                    onClicked: {
++                        root.popouts.pinned = true;
++                        Extra.galleryTab = tab.modelData[0];
++                    }
++                }
++
++                Row {
++                    anchors.centerIn: parent
++                    spacing: 8
++
++                    MaterialIcon {
++                        anchors.verticalCenter: parent.verticalCenter
++                        text: tab.modelData[2]
++                        fill: 1
++                        color: tab.on ? Colours.palette.m3onPrimary : Colours.palette.m3onSurfaceVariant
++                    }
++
++                    StyledText {
++                        anchors.verticalCenter: parent.verticalCenter
++                        text: tab.modelData[1]
++                        color: tab.on ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
++                    }
 +                }
 +            }
 +        }
@@ -11421,329 +11627,6 @@ index 0000000..d4a238d
 +    SettingsButton {
 +        visible: head.page !== ""
 +        page: head.page
-+    }
-+}
-diff --git a/modules/bar/popouts/MicMenu.qml b/modules/bar/popouts/MicMenu.qml
-new file mode 100644
-index 0000000..1d9edb4
---- /dev/null
-+++ b/modules/bar/popouts/MicMenu.qml
-@@ -0,0 +1,317 @@
-+pragma ComponentBehavior: Bound
-+
-+// Which microphone is on, how loud you are, and which apps are listening.
-+import QtQuick
-+import QtQuick.Layouts
-+import Quickshell
-+import Quickshell.Io
-+import Quickshell.Services.Pipewire
-+import Caelestia.Config
-+import qs.components
-+import qs.components.controls
-+import qs.services
-+
-+ColumnLayout {
-+    id: root
-+
-+    required property PopoutState popouts
-+    property var details: ({}) // From streams.py, by node id
-+    readonly property PwNode mic: Audio.source
-+    readonly property bool off: Audio.sourceMuted
-+    readonly property PwNode behind: Audio.sources.find(s => s.id === details[mic?.id]?.behind) ?? null // The real one, when the effects are in between
-+    readonly property real loud: off ? 0 : Math.min(1, Math.cbrt(Math.max(0, meter.peak || 0)))
-+    property real best // The loudest of the last seconds
-+
-+    // Apps that record from a microphone, not the ones that record what the PC plays
-+    readonly property var listeners: {
-+        const by = {};
-+        for (const n of Audio.streams) {
-+            const p = n.properties ?? {};
-+            const from = Audio.sources.find(s => s.id === details[n.id]?.from);
-+            const all = `${n.name} ${p["application.name"] ?? ""} ${p["application.process.binary"] ?? ""}`;
-+            if (p["media.class"] !== "Stream/Input/Audio" || !from || /quickshell|easyeffects|\bee_|cava/i.test(all))
-+                continue;
-+            const name = /WEBRTC|discord/i.test(all) ? "Discord" : /gsr|gpu-screen-rec/i.test(all) ? "Screen recorder" : p["application.name"] || n.description || n.name;
-+            by[name] = by[name] ?? {
-+                name: name,
-+                from: from,
-+                nodes: []
-+            };
-+            by[name].nodes.push(n);
-+        }
-+        return by;
-+    }
-+
-+    function sorted(nodes: var): var {
-+        const last = n => /Monitor Input|Line/.test(n.description) ? 1 : 0;
-+        return nodes.filter(n => !n.name.startsWith("alsa_input.hw_")).sort((a, b) => last(a) - last(b) || Audio.about(a)[0].localeCompare(Audio.about(b)[0]) || Audio.about(a)[1].localeCompare(Audio.about(b)[1]));
-+    }
-+
-+    function mute(): void {
-+        if (mic?.audio)
-+            mic.audio.muted = !off;
-+    }
-+
-+    width: 440
-+    spacing: 8
-+
-+    onLoudChanged: {
-+        if (loud > best) {
-+            best = loud;
-+            fade.restart();
-+        }
-+    }
-+
-+    Timer {
-+        id: fade
-+
-+        interval: 2500
-+        onTriggered: root.best = root.loud
-+    }
-+
-+    PwNodePeakMonitor {
-+        id: meter
-+
-+        node: root.mic
-+        enabled: true
-+    }
-+
-+    Process {
-+        id: look
-+
-+        running: true
-+        command: ["python3", Quickshell.shellPath("assets/streams.py")]
-+        stdout: StdioCollector {
-+            onStreamFinished: {
-+                try {
-+                    root.details = JSON.parse(text);
-+                } catch (e) {
-+                    root.details = {};
-+                }
-+            }
-+        }
-+    }
-+
-+    Timer {
-+        running: true
-+        repeat: true
-+        interval: 2000
-+        onTriggered: look.running = true
-+    }
-+
-+    MenuHead {
-+        icon: root.off ? "mic_off" : "mic"
-+        title: "Microphone"
-+        info: !root.mic ? "Nothing plugged in" : root.off ? "Muted, nobody hears you" : root.best < 0.12 ? "Say something" : root.best < 0.4 ? "A bit quiet" : root.best > 0.97 ? "Too loud, turn it down" : "Sounds good"
-+        infoColour: root.off || root.best > 0.97 ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
-+        page: "audio"
-+    }
-+
-+    StyledRect {
-+        Layout.fillWidth: true
-+        visible: !!root.mic
-+        implicitHeight: now.implicitHeight + 28
-+        radius: Tokens.rounding.large
-+        color: Colours.palette.m3surfaceContainer
-+        raised: true
-+
-+        ColumnLayout {
-+            id: now
-+
-+            anchors.left: parent.left
-+            anchors.right: parent.right
-+            anchors.verticalCenter: parent.verticalCenter
-+            anchors.margins: 14
-+            spacing: 12
-+
-+            RowLayout {
-+                Layout.fillWidth: true
-+                spacing: 12
-+
-+                ColumnLayout {
-+                    Layout.fillWidth: true
-+                    spacing: 0
-+
-+                    StyledText {
-+                        Layout.fillWidth: true
-+                        text: Audio.about(root.mic)[0]
-+                        textFormat: Text.PlainText
-+                        elide: Text.ElideRight
-+                        font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
-+                    }
-+
-+                    StyledText {
-+                        Layout.fillWidth: true
-+                        visible: text !== ""
-+                        text: root.behind ? `Takes the sound from ${Audio.about(root.behind)[0]}` : Audio.about(root.mic)[1]
-+                        textFormat: Text.PlainText
-+                        elide: Text.ElideRight
-+                        font: Tokens.font.body.small
-+                        color: Colours.palette.m3onSurfaceVariant
-+                    }
-+                }
-+
-+                IconTextButton {
-+                    text: root.off ? "Unmute" : "Mute"
-+                    icon: root.off ? "mic" : "mic_off"
-+                    inactiveColour: root.off ? Colours.palette.m3error : Colours.palette.m3surfaceContainerHighest
-+                    inactiveOnColour: root.off ? Colours.palette.m3onError : Colours.palette.m3onSurface
-+                    onClicked: root.mute()
-+                }
-+            }
-+
-+            // How loud you are, the last ones light up red
-+            Row {
-+                id: lights
-+
-+                readonly property int count: 32
-+
-+                Layout.fillWidth: true
-+                spacing: 4
-+
-+                Repeater {
-+                    model: lights.count
-+
-+                    Rectangle {
-+                        required property int index
-+                        readonly property real at: (index + 0.5) / lights.count
-+
-+                        width: (lights.width - (lights.count - 1) * lights.spacing) / lights.count
-+                        height: 22
-+                        radius: 3
-+                        color: at > root.loud ? Colours.palette.m3surfaceContainerHighest : at > 0.94 ? Colours.palette.m3error : Colours.palette.m3primary
-+
-+                        Behavior on color {
-+                            ColorAnimation {
-+                                duration: 90
-+                            }
-+                        }
-+                    }
-+                }
-+            }
-+
-+            RowLayout {
-+                Layout.fillWidth: true
-+                spacing: 12
-+
-+                StyledSlider {
-+                    Layout.fillWidth: true
-+                    implicitHeight: 24
-+                    value: Audio.sourceVolume
-+                    fgColour: root.off ? Colours.palette.m3outline : Colours.palette.m3primary
-+                    onInteraction: v => Audio.setSourceVolume(v)
-+                }
-+
-+                StyledText {
-+                    Layout.preferredWidth: 42
-+                    horizontalAlignment: Text.AlignRight
-+                    text: `${Math.round(Audio.sourceVolume * 100)}%`
-+                }
-+            }
-+        }
-+    }
-+
-+    Title {
-+        text: "Listening now"
-+    }
-+
-+    StyledText {
-+        Layout.fillWidth: true
-+        Layout.leftMargin: 6
-+        visible: Object.keys(root.listeners).length === 0
-+        text: "No app is using a microphone"
-+        font: Tokens.font.body.small
-+        color: Colours.palette.m3onSurfaceVariant
-+    }
-+
-+    Repeater {
-+        model: ScriptModel {
-+            values: Object.keys(root.listeners).sort()
-+        }
-+
-+        RowCard {
-+            id: app
-+
-+            required property string modelData
-+            readonly property var info: root.listeners[modelData] ?? null
-+            readonly property bool quiet: Audio.getStreamMuted(info?.nodes[0] ?? null)
-+
-+            Image {
-+                visible: app.modelData !== "Screen recorder"
-+                Layout.preferredWidth: 30
-+                Layout.preferredHeight: 30
-+                source: visible ? Audio.appIcon(app.modelData, app.info?.nodes[0] ?? null) : ""
-+                sourceSize.width: 60
-+                sourceSize.height: 60
-+                asynchronous: true
-+            }
-+
-+            MaterialIcon {
-+                visible: app.modelData === "Screen recorder"
-+                Layout.preferredWidth: 30
-+                horizontalAlignment: Text.AlignHCenter
-+                text: "videocam"
-+                fill: 1
-+                color: Colours.palette.m3primary
-+            }
-+
-+            ColumnLayout {
-+                Layout.fillWidth: true
-+                spacing: 0
-+
-+                StyledText {
-+                    Layout.fillWidth: true
-+                    text: app.modelData
-+                    textFormat: Text.PlainText
-+                    elide: Text.ElideRight
-+                }
-+
-+                StyledText {
-+                    Layout.fillWidth: true
-+                    text: app.quiet ? "Gets silence" : `Hears ${Audio.about(app.info?.from ?? null)[0]}`
-+                    textFormat: Text.PlainText
-+                    elide: Text.ElideRight
-+                    font: Tokens.font.body.small
-+                    color: app.quiet ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
-+                }
-+            }
-+
-+            IconButton {
-+                type: IconButton.Text
-+                icon: app.quiet ? "mic_off" : "mic"
-+                inactiveOnColour: app.quiet ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
-+                onClicked: {
-+                    const off = !app.quiet;
-+                    app.info.nodes.forEach(n => Audio.setStreamMuted(n, off));
-+                }
-+            }
-+        }
-+    }
-+
-+    Title {
-+        visible: Audio.sources.length > 1
-+        text: "Use another one"
-+    }
-+
-+    Repeater {
-+        model: ScriptModel {
-+            values: Audio.sources.length > 1 ? root.sorted([...Audio.sources]) : []
-+        }
-+
-+        SoundDevice {
-+            required property PwNode modelData
-+
-+            Layout.topMargin: -4
-+            node: modelData
-+            used: root.mic?.id === modelData.id
-+            listen: true
-+            onClicked: Audio.setAudioSource(modelData)
-+        }
-+    }
-+
-+    component Title: StyledText {
-+        Layout.leftMargin: 6
-+        Layout.topMargin: 6
-+        font: Tokens.font.title.builders.small.weight(Font.Medium).build()
 +    }
 +}
 diff --git a/modules/bar/popouts/NetCard.qml b/modules/bar/popouts/NetCard.qml
@@ -13372,10 +13255,10 @@ index 0000000..02f5960
 +}
 diff --git a/modules/bar/popouts/ShotsMenu.qml b/modules/bar/popouts/ShotsMenu.qml
 new file mode 100644
-index 0000000..ceabe6f
+index 0000000..596c5b5
 --- /dev/null
 +++ b/modules/bar/popouts/ShotsMenu.qml
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,275 @@
 +pragma ComponentBehavior: Bound
 +
 +// Your newest screenshots: copy, draw on, save, drag into a chat or throw away.
@@ -13425,8 +13308,8 @@ index 0000000..ceabe6f
 +    }
 +
 +    MenuHead {
-+        icon: "photo_library"
-+        title: "Screenshots"
++        icon: "perm_media"
++        title: "Gallery"
 +        info: !root.shot ? "" : [root.ago(root.shot.at), root.shot.size, root.shot.copied ? "only copied" : ""].filter(t => t).join("  ·  ")
 +        page: "apps"
 +
@@ -13450,6 +13333,10 @@ index 0000000..ceabe6f
 +                    Extra.run("xdg-open", Shots.folder);
 +            }
 +        }
++    }
++
++    GalleryTabs {
++        popouts: root.popouts
 +    }
 +
 +    EmptyNote {
@@ -14214,7 +14101,7 @@ index 0000000..f28289c
 +}
 diff --git a/modules/bar/popouts/ToolsMenu.qml b/modules/bar/popouts/ToolsMenu.qml
 new file mode 100644
-index 0000000..1ce9fe0
+index 0000000..51d70b8
 --- /dev/null
 +++ b/modules/bar/popouts/ToolsMenu.qml
 @@ -0,0 +1,95 @@
@@ -14233,7 +14120,7 @@ index 0000000..1ce9fe0
 +    id: root
 +
 +    required property PopoutState popouts
-+    readonly property var rows: [["screenshot", "shots", "text", "colour", "pin", "clipboard", "emoji", "notes"], ["mixer", "mic", "call", "sounds", "obs", "phone", "downloads", "github"], ["desktops", "wallpapers", "displays", "usage", "updates", "keys", "welcome", "fix"]]
++    readonly property var rows: [["screenshot", "record", "clips", "text", "colour", "pin", "clipboard", "emoji"], ["mixer", "call", "sounds", "obs", "phone", "downloads", "github", "notes"], ["desktops", "wallpapers", "displays", "usage", "updates", "keys", "welcome", "fix"]]
 +    readonly property var others: [
 +        {
 +            id: "updates",
@@ -14288,7 +14175,7 @@ index 0000000..1ce9fe0
 +        StateLayer {
 +            radius: Tokens.rounding.large
 +            onClicked: {
-+                if (!["notes", "displays", "usage", "welcome", "fix", "updates", "shots", "mic", "mixer"].includes(tile.modelData.id) && !tile.modelData.app) // Those replace this one
++                if (!["notes", "displays", "usage", "welcome", "fix", "updates", "clips", "mixer"].includes(tile.modelData.id) && !tile.modelData.app) // Those replace this one
 +                    root.popouts.hasCurrent = false;
 +                Extra.openTool(tile.modelData.id);
 +            }
@@ -20878,7 +20765,7 @@ index 0000000..86229b0
 +}
 diff --git a/modules/dock/StartMenu.qml b/modules/dock/StartMenu.qml
 new file mode 100644
-index 0000000..804c29f
+index 0000000..0451380
 --- /dev/null
 +++ b/modules/dock/StartMenu.qml
 @@ -0,0 +1,1017 @@
@@ -21079,7 +20966,7 @@ index 0000000..804c29f
 +        return out;
 +    }
 +
-+    readonly property var menus: [...Extra.tools.map(t => [t.id, t.name, t.icon, t.words]), ["mixer", "Sound", "volume_up", "volume audio mixer microphone headset"]]
++    readonly property var menus: [...Extra.tools.map(t => [t.id, t.name, t.icon, t.words]), ["mixer", "Sound", "volume_up", "volume audio mixer microphone mic voice input listening headset webcam"]]
 +
 +    // The files KDE already keeps an index of, plus your own folders, which that index can leave out. Names that start with your text and are not buried deep come first
 +    function ranked(text: string, q: string): var {
@@ -23161,7 +23048,7 @@ index fe72730..4005613 100644
  
      ExclusionZone {
 diff --git a/modules/drawers/Interactions.qml b/modules/drawers/Interactions.qml
-index 0636ba8..f4b5abf 100644
+index 0636ba8..150bf05 100644
 --- a/modules/drawers/Interactions.qml
 +++ b/modules/drawers/Interactions.qml
 @@ -4,6 +4,8 @@ import Quickshell
@@ -23353,7 +23240,7 @@ index 0636ba8..f4b5abf 100644
          } else if (showDashboard) {
              // If hovering over dashboard area while in shortcut mode, transition to hover control
              dashboardShortcutActive = false;
-@@ -244,11 +277,127 @@ CustomMouseArea {
+@@ -244,11 +277,135 @@ CustomMouseArea {
          }
  
          // Show popouts on hover
@@ -23400,13 +23287,21 @@ index 0636ba8..f4b5abf 100644
 +            const bars = Quickshell.screens.filter(s => Quickshell.screens.length === 1 || !Strings.testRegexList(root.Config.bar.excludedScreens, s.name));
 +            if (root.screen !== (bars.find(s => Hypr.monitorFor(s) === Hypr.focusedMonitor) ?? bars[0]))
 +                return;
-+            if (root.popouts.pinned && root.popouts.currentName === name) {
-+                root.popouts.hasCurrent = false;
++            // Screenshots are a tab of the gallery, the microphone is a part of the sound menu
++            const menu = name === "shots" ? "clips" : name === "mic" ? "audio" : name;
++            const isOpen = root.popouts.hasCurrent && root.popouts.pinned && root.popouts.currentName === menu;
++            const otherTab = menu === "clips" && Extra.galleryTab !== name;
++            if (menu === "clips")
++                Extra.galleryTab = name;
++            if (isOpen) {
++                if (!otherTab)
++                    root.popouts.hasCurrent = false;
 +                return;
 +            }
++            Extra.micAsked = name === "mic";
 +            root.screenState.dashboard = false;
 +            root.popouts.pinned = true;
-+            root.bar.openNamed(name);
++            root.bar.openNamed(menu);
 +        }
 +
 +        function onPopoutOffered(name: string): void {
@@ -23485,7 +23380,7 @@ index 0636ba8..f4b5abf 100644
          }
      }
  
-@@ -269,6 +418,9 @@ CustomMouseArea {
+@@ -269,6 +426,9 @@ CustomMouseArea {
                  if (!inDashboardArea) {
                      root.screenState.dashboard = false;
                  }
@@ -27136,10 +27031,10 @@ index 0000000..96cefa0
 +}
 diff --git a/services/Clips.qml b/services/Clips.qml
 new file mode 100644
-index 0000000..3f2279a
+index 0000000..09d2d57
 --- /dev/null
 +++ b/services/Clips.qml
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,120 @@
 +// Recordings and replays: what the recorder says, and cutting and shrinking them. The work happens in assets/clips.py
 +pragma Singleton
 +
@@ -27172,6 +27067,7 @@ index 0000000..3f2279a
 +        noteTimer.restart();
 +        if (clip) {
 +            fresh = true;
++            Extra.galleryTab = "clips";
 +            freshTimer.restart();
 +        }
 +    }
@@ -27435,10 +27331,10 @@ index 0000000..ba566f7
 +}
 diff --git a/services/Extra.qml b/services/Extra.qml
 new file mode 100644
-index 0000000..23057cb
+index 0000000..071ec67
 --- /dev/null
 +++ b/services/Extra.qml
-@@ -0,0 +1,829 @@
+@@ -0,0 +1,831 @@
 +pragma Singleton
 +pragma ComponentBehavior: Bound
 +
@@ -27544,6 +27440,8 @@ index 0000000..23057cb
 +    signal menuRequested(name: string) // From the start menu
 +    signal settingsRequested(page: string, screen: var) // The gear of a menu
 +    signal drawRequested(path: string, temp: bool, screen: var) // Draw on a screenshot
++    property string galleryTab: "clips" // Or "shots"
++    property bool micAsked // The sound menu opens with the microphone unfolded
 +    signal desktopClicked(screen: var, x: real, y: real) // Right click on the empty desktop
 +    signal popoutRequested(name: string) // Opens or closes a menu that grows out of the bar
 +    property string openPopout // The one that is open now
@@ -27560,16 +27458,16 @@ index 0000000..23057cb
 +            words: "picture screen snip capture"
 +        },
 +        {
-+            id: "shots",
-+            name: "Gallery",
-+            icon: "photo_library",
-+            words: "screenshots pictures newest last copied"
++            id: "record",
++            name: "Record",
++            icon: "videocam",
++            words: "video screen recording capture"
 +        },
 +        {
-+            id: "mic",
-+            name: "Microphone",
-+            icon: "mic",
-+            words: "mic voice input level listening who hears webcam"
++            id: "clips",
++            name: "Gallery",
++            icon: "perm_media",
++            words: "clips screenshots pictures videos recordings replays newest last copied"
 +        },
 +        {
 +            id: "text",
@@ -29883,10 +29781,10 @@ index 0000000..6dba371
 +}
 diff --git a/services/Shots.qml b/services/Shots.qml
 new file mode 100644
-index 0000000..26bc26b
+index 0000000..c6a8d49
 --- /dev/null
 +++ b/services/Shots.qml
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,87 @@
 +pragma Singleton
 +
 +// Your newest screenshots, for their menu. The files are read and moved by assets/shots.py
@@ -29967,6 +29865,8 @@ index 0000000..26bc26b
 +            if (Math.abs(Date.now() / 1000 - Number(text())) > 10)
 +                return; // From before
 +            root.fresh = true;
++            if (Extra.openPopout !== "clips")
++                Extra.galleryTab = "shots";
 +            old.restart();
 +            root.look();
 +        }
