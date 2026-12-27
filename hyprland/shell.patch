@@ -7449,10 +7449,10 @@ index 0000000..b96cce4
 +    }
 +}
 diff --git a/modules/bar/popouts/AudioPopout.qml b/modules/bar/popouts/AudioPopout.qml
-index d9a0728..1928a34 100644
+index d9a0728..006f845 100644
 --- a/modules/bar/popouts/AudioPopout.qml
 +++ b/modules/bar/popouts/AudioPopout.qml
-@@ -1,117 +1,578 @@
+@@ -1,117 +1,585 @@
  pragma ComponentBehavior: Bound
  
 +// How loud everything is and where it plays. Hover the icon, or Super+M to use it with the keyboard.
@@ -7521,11 +7521,7 @@ index d9a0728..1928a34 100644
 +            nodes.forEach(n => Audio.setStreamMuted(n, !off));
 +        }
 +    }
- 
--        anchors.left: parent.left
--        anchors.right: parent.right
--        anchors.verticalCenter: parent.verticalCenter
--        spacing: Tokens.spacing.medium
++
 +    // The system remembers this for the app, like in the KDE settings
 +    function send(nodes: var, device: PwNode): void {
 +        for (const n of nodes)
@@ -7538,18 +7534,22 @@ index d9a0728..1928a34 100644
 +            Quickshell.execDetached(["pw-cli", "s", `${n.id}`, "Props", "{ volume: 1.0 }"]);
 +        soon.restart();
 +    }
++
++    function grab(): void {
++        root.forceActiveFocus();
++    }
+ 
+-        anchors.left: parent.left
+-        anchors.right: parent.right
+-        anchors.verticalCenter: parent.verticalCenter
+-        spacing: Tokens.spacing.medium
++    width: 460
++    spacing: 6
++    focus: true
  
 -        StyledText {
 -            text: Tr.trCtx("Output device", "audio output device")
 -            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
-+    function grab(): void {
-+        root.forceActiveFocus();
-+    }
-+
-+    width: 420
-+    spacing: 6
-+    focus: true
-+
 +    Component.onCompleted: {
 +        if (popouts.pinned)
 +            Qt.callLater(root.grab); // After the menu itself took the focus
@@ -7729,7 +7729,6 @@ index d9a0728..1928a34 100644
 +        property PwNode node
 +        property bool used
 +        property bool listen // Shows how loud it is right now
-+        property string arrow
 +        readonly property var words: Audio.about(node)
 +
 +        signal clicked
@@ -7743,14 +7742,14 @@ index d9a0728..1928a34 100644
 +            radius: parent.radius
 +            onClicked: device.clicked()
 +        }
-+
-+        PwNodePeakMonitor {
-+            id: level
  
 -        StyledText {
 -            Layout.topMargin: Tokens.spacing.medium
 -            text: Tr.trCtx("Input device", "audio input device")
 -            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
++        PwNodePeakMonitor {
++            id: level
++
 +            node: device.listen ? device.node : null
 +            enabled: device.listen
          }
@@ -7767,8 +7766,8 @@ index d9a0728..1928a34 100644
 -                required property PwNode modelData
 +            MaterialIcon {
 +                text: device.words[2]
-+                fill: device.used ? 1 : 0
-+                color: device.used || device.arrow ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
++                fill: 1
++                color: device.used ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
 +            }
  
 +            ColumnLayout {
@@ -7819,10 +7818,33 @@ index d9a0728..1928a34 100644
 +
 +            MaterialIcon {
 +                visible: text !== ""
-+                text: device.arrow || (device.used ? "check" : "")
++                text: device.used ? "check" : ""
 +                color: device.used ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
              }
          }
++    }
++
++    component Loudness: CustomMouseArea {
++        id: loud
++
++        property Line line
++        property real peak
++
++        function onWheel(event: WheelEvent): void {
++            const by = GlobalConfig.services.audioIncrement;
++            root.step(line.pos, event.angleDelta.y > 0 ? by : -by);
++        }
++
++        implicitHeight: 24
++
++        StyledSlider {
++            anchors.fill: parent
++            value: loud.line?.level ?? 0
++            fgColour: loud.line?.off ? Colours.palette.m3outline : Colours.palette.m3primary
++            // Measured before the volume, so that comes on top
++            peak: !loud.line || loud.line.off || !loud.line.level ? 0 : Math.cbrt(Math.max(0, loud.peak)) * loud.line.loudness / loud.line.level
++            onInteraction: v => loud.line.moved(v)
++        }
 +    }
 +
 +    component TraySwitch: IconTextButton {
@@ -7855,6 +7877,7 @@ index d9a0728..1928a34 100644
 +        property bool big // The device gets its own button
 +        property bool silenced // Quiet although the slider says otherwise
 +        readonly property bool open: root.expanded === pos
++        readonly property Line lineRoot: line
 +
 +        signal moved(v: real)
 +        signal chosen(d: PwNode)
@@ -7865,159 +7888,141 @@ index d9a0728..1928a34 100644
 -            text: Audio.muted ? Tr.tr("Volume (muted)") : Tr.tr("Volume (%1%)").arg(Math.round(Audio.volume * 100))
 -            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
 +        Layout.fillWidth: true
-+        implicitHeight: inner.implicitHeight + 16
++        implicitHeight: inner.implicitHeight + 24
 +        radius: Tokens.rounding.large
 +        color: Colours.palette.m3surfaceContainer
 +        raised: true
 +        border.width: root.popouts.pinned && root.selected === pos ? 1 : 0 // Where the keyboard is
 +        border.color: Colours.palette.m3outline
-+        clip: true
 +
 +        HoverHandler {
 +            onPointChanged: root.selected = line.pos
-+        }
-+
-+        PwNodePeakMonitor {
-+            id: peaks
-+
-+            node: line.meter
-+            enabled: !!line.meter
          }
  
 -        CustomMouseArea {
 -            Layout.fillWidth: true
 -            implicitHeight: Tokens.padding.medium * 3
-+        ColumnLayout {
-+            id: inner
++        PwNodePeakMonitor {
++            id: peaks
 +
-+            anchors.left: parent.left
-+            anchors.right: parent.right
-+            anchors.top: parent.top
-+            anchors.margins: 8
-+            anchors.rightMargin: 12
-+            spacing: 0
-+
-+            RowLayout {
-+                Layout.fillWidth: true
-+                spacing: 12
-+
-+                // The picture is the mute button
-+                StyledRect {
-+                    implicitWidth: 40
-+                    implicitHeight: 40
-+                    radius: 20
-+                    color: line.off ? Colours.palette.m3errorContainer : Colours.palette.m3surfaceContainerHighest
-+                    raised: true
-+
-+                    StateLayer {
-+                        radius: 20
-+                        onClicked: root.mute(line.pos)
-+                    }
-+
-+                    Image {
-+                        anchors.centerIn: parent
-+                        width: 26
-+                        height: 26
-+                        visible: !!line.image && !line.off
-+                        source: line.image
-+                        sourceSize.width: 52
-+                        sourceSize.height: 52
-+                        asynchronous: true
-+                    }
-+
-+                    MaterialIcon {
-+                        anchors.centerIn: parent
-+                        visible: !line.image || line.off
-+                        text: line.off && line.image ? "volume_off" : line.symbol
-+                        color: line.off ? Colours.palette.m3onErrorContainer : Colours.palette.m3onSurface
-+                    }
-+                }
-+
-+                ColumnLayout {
-+                    Layout.fillWidth: true
-+                    spacing: 2
-+
-+                    RowLayout {
-+                        Layout.fillWidth: true
-+                        spacing: 8
-+
-+                        StyledText {
-+                            text: line.title
-+                            textFormat: Text.PlainText
-+                            elide: Text.ElideRight
-+                            Layout.maximumWidth: 150
-+                        }
-+
-+                        MouseArea {
-+                            Layout.fillWidth: true
-+                            visible: !line.big
-+                            implicitHeight: 24
-+                            enabled: line.devices.length > 0
-+                            cursorShape: Qt.PointingHandCursor
-+                            onClicked: root.expanded = line.open ? -1 : line.pos
-+
-+                            RowLayout {
-+                                anchors.fill: parent
-+                                spacing: 2
-+
-+                                StyledText {
-+                                    Layout.fillWidth: true
-+                                    horizontalAlignment: Text.AlignRight
-+                                    text: line.device ? root.deviceName(line.device) : ""
-+                                    elide: Text.ElideRight
-+                                    font: Tokens.font.body.small
-+                                    color: Colours.palette.m3onSurfaceVariant
-+                                }
-+
-+                                MaterialIcon {
-+                                    text: "keyboard_arrow_down"
-+                                    color: Colours.palette.m3onSurfaceVariant
-+                                    rotation: line.open ? 180 : 0
-+
-+                                    Behavior on rotation {
-+                                        Anim {
-+                                            type: Anim.FastSpatial
-+                                        }
-+                                    }
-+                                }
-+                            }
-+                        }
-+                    }
++            node: line.meter
++            enabled: !!line.meter
++        }
  
 -            onWheel: event => {
 -                if (event.angleDelta.y > 0)
 -                    Audio.incrementVolume();
 -                else if (event.angleDelta.y < 0)
 -                    Audio.decrementVolume();
-+                    RowLayout {
-+                        Layout.fillWidth: true
-+                        spacing: 10
++        ColumnLayout {
++            id: inner
 +
-+                        CustomMouseArea {
-+                            function onWheel(event: WheelEvent): void {
-+                                const by = GlobalConfig.services.audioIncrement;
-+                                root.step(line.pos, event.angleDelta.y > 0 ? by : -by);
-+                            }
++            anchors.left: parent.left
++            anchors.right: parent.right
++            anchors.top: parent.top
++            anchors.margins: 12
++            spacing: 0
 +
++            Item {
++                Layout.fillWidth: true
++                implicitHeight: 44
++
++                // What it is and where it plays. A click shows the other devices
++                StateLayer {
++                    anchors.fill: parent
++                    anchors.margins: -6
++                    radius: Tokens.rounding.large
++                    disabled: !line.devices.length
++                    onClicked: root.expanded = line.open ? -1 : line.pos
++                }
++
++                RowLayout {
++                    anchors.fill: parent
++                    spacing: 12
++
++                    // The picture is the mute button
++                    StyledRect {
++                        implicitWidth: 44
++                        implicitHeight: 44
++                        radius: 14
++                        color: line.off ? Colours.palette.m3errorContainer : Colours.palette.m3secondaryContainer
++                        raised: true
++
++                        StateLayer {
++                            radius: 14
++                            onClicked: root.mute(line.pos)
++                        }
++
++                        Image {
++                            anchors.centerIn: parent
++                            width: 28
++                            height: 28
++                            visible: !!line.image && !line.off
++                            source: line.image
++                            sourceSize.width: 56
++                            sourceSize.height: 56
++                            asynchronous: true
++                        }
++
++                        MaterialIcon {
++                            anchors.centerIn: parent
++                            visible: !line.image || line.off
++                            text: line.off && line.image ? "volume_off" : line.symbol
++                            fill: 1
++                            fontStyle: Tokens.font.icon.medium
++                            color: line.off ? Colours.palette.m3onErrorContainer : Colours.palette.m3primary
++                        }
++                    }
++
++                    ColumnLayout {
++                        Layout.fillWidth: line.big
++                        Layout.preferredWidth: line.big ? -1 : 132
++                        spacing: 0
++
++                        StyledText {
 +                            Layout.fillWidth: true
-+                            implicitHeight: 24
-+
-+                            StyledSlider {
-+                                anchors.fill: parent
-+                                value: line.level
-+                                fgColour: line.off ? Colours.palette.m3outline : Colours.palette.m3primary
-+                                // Measured before the volume, so that comes on top
-+                                peak: line.off || !line.level ? 0 : Math.cbrt(Math.max(0, peaks.peak || 0)) * line.loudness / line.level
-+                                onInteraction: v => line.moved(v)
-+                            }
++                            text: line.title
++                            textFormat: Text.PlainText
++                            elide: Text.ElideRight
++                            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
 +                        }
 +
 +                        StyledText {
-+                            Layout.preferredWidth: 44
-+                            horizontalAlignment: Text.AlignRight
-+                            text: !line.meter ? "None" : line.off ? "Muted" : `${Math.round(line.level * 100)}%`
++                            Layout.fillWidth: true
++                            visible: text !== ""
++                            text: line.device ? root.deviceName(line.device) : line.big ? "No device" : ""
++                            textFormat: Text.PlainText
++                            elide: Text.ElideRight
 +                            font: Tokens.font.body.small
-+                            color: line.off ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
++                            color: Colours.palette.m3onSurfaceVariant
++                        }
++                    }
++
++                    Loudness {
++                        Layout.fillWidth: true
++                        visible: !line.big
++                        line: lineRoot
++                        peak: peaks.peak || 0
++                    }
++
++                    StyledText {
++                        Layout.preferredWidth: 46
++                        horizontalAlignment: Text.AlignRight
++                        text: !line.meter ? "" : line.off ? "Muted" : `${Math.round(line.level * 100)}%`
++                        font: line.big ? Tokens.font.body.medium : Tokens.font.body.small
++                        color: line.off ? Colours.palette.m3error : Colours.palette.m3onSurface
++                    }
++
++                    MaterialIcon {
++                        visible: line.devices.length > 0
++                        text: "expand_more"
++                        color: Colours.palette.m3onSurfaceVariant
++                        rotation: line.open ? 180 : 0
++
++                        Behavior on rotation {
++                            Anim {
++                                type: Anim.FastSpatial
++                            }
 +                        }
 +                    }
 +                }
@@ -8027,9 +8032,19 @@ index d9a0728..1928a34 100644
 -                anchors.left: parent.left
 -                anchors.right: parent.right
 -                implicitHeight: parent.implicitHeight
++            Loudness {
++                Layout.fillWidth: true
++                Layout.topMargin: 12
++                Layout.bottomMargin: 2
++                visible: line.big && !!line.meter
++                line: lineRoot
++                peak: peaks.peak || 0
++            }
++
 +            RowLayout {
 +                Layout.fillWidth: true
-+                Layout.leftMargin: 52
++                Layout.topMargin: 6
++                Layout.leftMargin: 56
 +                visible: line.silenced
 +
 +                StyledText {
@@ -8046,6 +8061,16 @@ index d9a0728..1928a34 100644
 +                    text: "Make it audible"
 +                    onClicked: line.fixed()
 +                }
++            }
++
++            StyledText {
++                Layout.topMargin: 14
++                Layout.bottomMargin: -4
++                Layout.leftMargin: 4
++                visible: line.open && line.pos === 1
++                text: "Say something, the bars show which one hears you"
++                font: Tokens.font.body.small
++                color: Colours.palette.m3onSurfaceVariant
              }
 -        }
  
@@ -8057,36 +8082,18 @@ index d9a0728..1928a34 100644
 -            verticalPadding: Tokens.padding.extraSmall
 -            text: Tr.tr("Open settings")
 -            icon: "settings"
-+            // Which one it is. A click shows the others
-+            Device {
-+                Layout.topMargin: 8
-+                visible: line.big
-+                node: line.device
-+                color: Colours.palette.m3surfaceContainerHigh
-+                arrow: line.open ? "keyboard_arrow_up" : "keyboard_arrow_down"
-+                onClicked: root.expanded = line.open ? -1 : line.pos
-+            }
-+
-+            StyledText {
-+                Layout.topMargin: 12
-+                Layout.bottomMargin: 4
-+                Layout.leftMargin: 14
-+                visible: line.open && line.pos === 1
-+                text: "Say something, the bars show which one hears you"
-+                font: Tokens.font.body.small
-+                color: Colours.palette.m3onSurfaceVariant
-+            }
- 
--            onClicked: root.popouts.detachRequested("audio")
 +            Repeater {
 +                model: ScriptModel {
-+                    values: line.open ? root.sorted([...line.devices]).filter(d => !line.big || line.pos === 1 || d.id !== line.device?.id) : []
++                    values: line.open ? root.sorted([...line.devices]) : []
 +                }
-+
+ 
+-            onClicked: root.popouts.detachRequested("audio")
 +                Device {
 +                    required property PwNode modelData
 +
-+                    Layout.topMargin: 2
++                    required property int index
++
++                    Layout.topMargin: index ? 2 : 10
 +                    node: modelData
 +                    used: line.device?.id === modelData.id
 +                    listen: line.pos === 1
@@ -14112,10 +14119,10 @@ index 0000000..16a2ea6
 +}
 diff --git a/modules/clipboard/Displays.qml b/modules/clipboard/Displays.qml
 new file mode 100644
-index 0000000..0632a0d
+index 0000000..3d996b7
 --- /dev/null
 +++ b/modules/clipboard/Displays.qml
-@@ -0,0 +1,342 @@
+@@ -0,0 +1,351 @@
 +pragma ComponentBehavior: Bound
 +
 +// Super+Shift+D: brightness, refresh rate, and switching a monitor off.
@@ -14126,6 +14133,7 @@ index 0000000..0632a0d
 +import Caelestia.Config
 +import qs.components
 +import qs.components.controls
++import qs.modules.bar.popouts
 +import qs.services
 +import qs.utils
 +
@@ -14289,7 +14297,7 @@ index 0000000..0632a0d
 +                radius: Tokens.rounding.large
 +                color: Colours.palette.m3surfaceContainer
 +                raised: true
-+                clip: true
++                clip: implicitHeight < inner.implicitHeight + 28 // Only while it grows, it would cut the shadow
 +
 +                Behavior on implicitHeight {
 +                    Anim {
@@ -14310,9 +14318,10 @@ index 0000000..0632a0d
 +                        Layout.fillWidth: true
 +                        spacing: 12
 +
-+                        MaterialIcon {
-+                            text: card.on ? "desktop_windows" : "desktop_access_disabled"
-+                            color: card.on ? Colours.palette.m3primary : Colours.palette.m3outline
++                        IconBadge {
++                            icon: card.on ? "desktop_windows" : "desktop_access_disabled"
++                            size: 44
++                            opacity: card.on ? 1 : 0.6
 +                        }
 +
 +                        ColumnLayout {
@@ -14347,7 +14356,10 @@ index 0000000..0632a0d
 +                        spacing: 12
 +
 +                        MaterialIcon {
++                            Layout.preferredWidth: 44
++                            horizontalAlignment: Text.AlignHCenter
 +                            text: "brightness_6"
++                            fill: 1
 +                            color: Colours.palette.m3onSurfaceVariant
 +                        }
 +
@@ -14380,8 +14392,11 @@ index 0000000..0632a0d
 +                        spacing: 8
 +
 +                        MaterialIcon {
++                            Layout.preferredWidth: 44
 +                            Layout.rightMargin: 4
++                            horizontalAlignment: Text.AlignHCenter
 +                            text: "speed"
++                            fill: 1
 +                            color: Colours.palette.m3onSurfaceVariant
 +                        }
 +
@@ -14430,7 +14445,7 @@ index 0000000..0632a0d
 +
 +        StyledRect {
 +            Layout.fillWidth: true
-+            implicitHeight: 60
++            implicitHeight: 72
 +            radius: Tokens.rounding.large
 +            color: Colours.palette.m3surfaceContainer
 +            raised: true
@@ -14440,14 +14455,15 @@ index 0000000..0632a0d
 +                anchors.margins: 14
 +                spacing: 12
 +
-+                MaterialIcon {
-+                    text: "nightlight"
-+                    color: Colours.palette.m3primary
++                IconBadge {
++                    icon: "nightlight"
++                    size: 44
 +                }
 +
 +                StyledText {
 +                    Layout.fillWidth: true
 +                    text: "Night light"
++                    font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
 +                }
 +
 +                StyledSwitch {
@@ -15019,10 +15035,10 @@ index 0000000..7fda8bb
 +}
 diff --git a/modules/clipboard/Usage.qml b/modules/clipboard/Usage.qml
 new file mode 100644
-index 0000000..b84f38d
+index 0000000..48b4116
 --- /dev/null
 +++ b/modules/clipboard/Usage.qml
-@@ -0,0 +1,352 @@
+@@ -0,0 +1,378 @@
 +pragma ComponentBehavior: Bound
 +
 +// Super+Escape: which app uses the memory, the processor or the graphics card, with a button to close it.
@@ -15035,6 +15051,7 @@ index 0000000..b84f38d
 +import qs.components
 +import qs.components.controls
 +import qs.components.containers
++import qs.modules.bar.popouts
 +import qs.services
 +
 +MenuCard {
@@ -15174,9 +15191,10 @@ index 0000000..b84f38d
 +            id: view
 +
 +            Layout.fillWidth: true
-+            implicitHeight: 520
++            implicitHeight: 575
 +            clip: true
-+            spacing: 2
++            spacing: 6
++            bottomMargin: 6
 +            model: ScriptModel {
 +                values: [...root.order]
 +            }
@@ -15226,9 +15244,10 @@ index 0000000..b84f38d
 +
 +        Layout.fillWidth: true
 +        Layout.preferredWidth: 1
-+        implicitHeight: 106
++        implicitHeight: 128
 +        radius: Tokens.rounding.large
 +        color: current ? Colours.palette.m3surfaceContainerHighest : Colours.palette.m3surfaceContainer
++        raised: true
 +
 +        StateLayer {
 +            radius: parent.radius
@@ -15240,10 +15259,27 @@ index 0000000..b84f38d
 +            anchors.margins: 12
 +            spacing: 2
 +
-+            StyledText {
-+                text: meter.title
-+                font: Tokens.font.body.small
-+                color: Colours.palette.m3onSurfaceVariant
++            RowLayout {
++                Layout.bottomMargin: 4
++                spacing: 10
++
++                IconBadge {
++                    icon: ({
++                            mem: "memory_alt",
++                            cpu: "memory",
++                            vram: "stadia_controller"
++                        })[meter.kind]
++                    size: 34
++                    on: meter.current
++                }
++
++                StyledText {
++                    Layout.fillWidth: true
++                    text: meter.title
++                    elide: Text.ElideRight
++                    font: Tokens.font.body.small
++                    color: Colours.palette.m3onSurfaceVariant
++                }
 +            }
 +
 +            StyledText {
@@ -15296,9 +15332,10 @@ index 0000000..b84f38d
 +        readonly property bool waiting: Date.now() - (root.asked[modelData] ?? 0) < 4000 && !!root.info
 +
 +        width: ListView.view.width
-+        height: 50
++        height: 52
 +        radius: Tokens.rounding.large
-+        color: over.hovered ? Colours.palette.m3surfaceContainerHigh : "transparent"
++        color: over.hovered ? Colours.palette.m3surfaceContainerHigh : Colours.palette.m3surfaceContainer
++        raised: true
 +
 +        HoverHandler {
 +            id: over
@@ -15312,17 +15349,17 @@ index 0000000..b84f38d
 +
 +            IconImage {
 +                visible: !row.glyph
-+                implicitSize: 28
++                Layout.leftMargin: 2
++                Layout.rightMargin: 2
++                implicitSize: 30
 +                asynchronous: true
 +                source: !row.glyph ? Extra.iconFor(row.app.key) : ""
 +            }
 +
-+            MaterialIcon {
-+                Layout.preferredWidth: 28
-+                horizontalAlignment: Text.AlignHCenter
++            IconBadge {
 +                visible: !!row.glyph
-+                text: row.glyph
-+                color: Colours.palette.m3onSurfaceVariant
++                icon: row.glyph
++                size: 34
 +            }
 +
 +            ColumnLayout {
@@ -15341,14 +15378,19 @@ index 0000000..b84f38d
 +                    id: track
 +
 +                    Layout.fillWidth: true
-+                    implicitHeight: 3
++                    implicitHeight: 4
++
++                    StyledRect {
++                        anchors.fill: parent
++                        radius: 2
++                        color: Colours.palette.m3surface
++                    }
 +
 +                    StyledRect {
 +                        width: Math.max(4, track.width * Math.min(1, root.amount(row.app) / Math.max(1, root.amount(root.apps[root.order[0]]))))
-+                        height: 3
++                        height: 4
 +                        radius: 2
 +                        color: Colours.palette.m3primary
-+                        opacity: 0.7
 +
 +                        Behavior on width {
 +                            Anim {}
@@ -22966,10 +23008,10 @@ index 0000000..107327a
 +}
 diff --git a/modules/polkit/Ask.qml b/modules/polkit/Ask.qml
 new file mode 100644
-index 0000000..d672b82
+index 0000000..1594740
 --- /dev/null
 +++ b/modules/polkit/Ask.qml
-@@ -0,0 +1,397 @@
+@@ -0,0 +1,401 @@
 +pragma ComponentBehavior: Bound
 +
 +// The password window, for when a program wants to change the system. Only in Hyprland, KDE keeps its own.
@@ -22998,7 +23040,9 @@ index 0000000..d672b82
 +    property bool wrong
 +
 +    readonly property string command: message.match(/run [^\w\s](\/.+)[^\w\s] as (the super )?user/)?.[1] ?? ""
-+    readonly property bool ours: about[1] !== "shield_lock"
++    property string action
++    readonly property bool ours: Updates.running && ["Install updates", "Undo the last update"].includes(about[0])
++    readonly property var kinds: [[/^org\.freedesktop\.udisks2\./, "Open a drive", "hard_drive"], [/^org\.freedesktop\.(packagekit|Flatpak)\.|\.rpm\.|dnf/i, "Install or remove apps", "deployed_code"], [/^org\.freedesktop\.(NetworkManager|ModemManager|resolve1|network1)\b|^org\.fedoraproject\.Firewall/, "Change the network", "lan"], [/^org\.freedesktop\.login1\./, "Power and login", "power_settings_new"], [/^org\.freedesktop\.systemd1\./, "Change a system service", "settings"], [/^org\.freedesktop\.(accounts|timedate1|locale1|hostname1)\.|^org\.kde\.(kcontrol|powerdevil)/, "Change a system setting", "tune"], [/^org\.(freedesktop\.)?(cups|opensuse\.cupspkhelper)/, "Set up a printer", "print"], [/^org\.libvirt\./, "Virtual machines", "dns"]]
 +    readonly property var about: {
 +        // Only for the exact commands of the Updates menu. What will really run is always shown below
 +        // and only while it works. The system cuts long commands in the middle, so the start has to do
@@ -23006,7 +23050,8 @@ index 0000000..d672b82
 +            return ["Install updates", "arrow_circle_up"];
 +        if (Updates.undoing && /^\/usr\/bin\/(dnf5 -y --repofrompath=old-up|flatpak update --system )/.test(command))
 +            return ["Undo the last update", "history"];
-+        return ["Password needed", "shield_lock"];
++        // Everything else that asks the system for rights. The name comes from the system, not from the app
++        return kinds.find(k => k[0].test(action))?.slice(1) ?? ["Password needed", "shield_lock"];
 +    }
 +
 +    function cancel(): void {
@@ -23017,6 +23062,7 @@ index 0000000..d672b82
 +        if (!open)
 +            return;
 +        message = flow.message;
++        action = flow.actionId ?? "";
 +        wrong = false;
 +        shown = true;
 +        Extra.passwordAsked(); // Closes the menus
