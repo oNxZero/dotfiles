@@ -228,6 +228,31 @@ login_screen() {
         sudo systemctl enable sddm
         sudo systemctl set-default graphical.target
     fi
+    login_wait
+}
+
+# SDDM and Plasma's login screen can still hold the graphics card when Hyprland starts. With a second one in the PC that ends in a
+# black screen, so the login waits for them. Both read this file of your shell first
+login_wait() {
+    local f
+    case "$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")" in
+        sddm.service | plasmalogin.service) ;;
+        *) return 0 ;;
+    esac
+    case "$(getent passwd "$(id -u)" | cut -d: -f7)" in
+        */bash)
+            f="$HOME/.bash_profile"
+            # Bash reads only the first of these, so a new .bash_profile would switch the other ones off
+            if [ ! -e "$f" ]; then
+                if [ -e "$HOME/.bash_login" ]; then f="$HOME/.bash_login"; elif [ -e "$HOME/.profile" ]; then f="$HOME/.profile"; fi
+            fi
+            ;;
+        */zsh) f="$HOME/.zprofile" ;;
+        *) return 0 ;;
+    esac
+    if grep -qs "^# Hyprland login only: wait" "$f"; then return 0; fi
+    guard "$f"
+    { [ ! -s "$f" ] || echo; cat "$REPO/hyprland/parts/login-wait.sh"; } >>"$f"
 }
 
 # ---- colours, icons, mouse pointer

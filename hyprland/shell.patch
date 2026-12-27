@@ -4618,6 +4618,70 @@ index e7773b7..2d63936 100644
 +        }
      }
  }
+diff --git a/modules/background/Background.qml b/modules/background/Background.qml
+index 76a740f..c4330b0 100644
+--- a/modules/background/Background.qml
++++ b/modules/background/Background.qml
+@@ -34,6 +34,34 @@ Variants {
+             component: win
+         }
+ 
++        // Drag over the empty desktop draws a selection, like in KDE. It lies below the wallpaper, so buttons on there still work
++        MouseArea {
++            id: selector
++
++            property point grip // Where the mouse went down
++            property bool dragging
++
++            anchors.fill: parent
++
++            onPressed: event => {
++                grip = Qt.point(event.x, event.y);
++                dragging = false;
++            }
++            onPositionChanged: event => {
++                if (!dragging && Math.hypot(event.x - grip.x, event.y - grip.y) < 4)
++                    return;
++                const x = Math.max(0, Math.min(width, event.x));
++                const y = Math.max(0, Math.min(height, event.y));
++                selection.x = Math.min(grip.x, x);
++                selection.y = Math.min(grip.y, y);
++                selection.width = Math.abs(x - grip.x);
++                selection.height = Math.abs(y - grip.y);
++                dragging = true;
++            }
++            onReleased: dragging = false
++            onCanceled: dragging = false
++        }
++
+         Item {
+             id: behindClock
+ 
+@@ -163,5 +191,24 @@ Variants {
+                 absY: clockLoader.y
+             }
+         }
++
++        Rectangle {
++            id: selection
++
++            visible: opacity > 0
++            opacity: selector.dragging ? 1 : 0
++            radius: 4
++            color: Qt.alpha(Colours.palette.m3primary, 0.2)
++            border.width: 1
++            border.color: Qt.alpha(Colours.palette.m3primary, 0.8)
++
++            Behavior on opacity {
++                enabled: !selector.dragging // There at once, gone softly
++
++                Anim {
++                    type: Anim.FastEffects
++                }
++            }
++        }
+     }
+ }
 diff --git a/modules/background/DesktopClock.qml b/modules/background/DesktopClock.qml
 index e729427..f33dd35 100644
 --- a/modules/background/DesktopClock.qml
