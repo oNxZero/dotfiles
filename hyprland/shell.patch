@@ -4449,13 +4449,14 @@ index 0000000..0f44261
 +crust c6c6c4
 diff --git a/assets/updates.py b/assets/updates.py
 new file mode 100644
-index 0000000..bd815ed
+index 0000000..a7b7636
 --- /dev/null
 +++ b/assets/updates.py
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,376 @@
 +#!/usr/bin/env python3
 +"""check: lists what can be updated, as JSON. Changes nothing.
 +install: runs when you click "Update all". Fedora asks for your password in the normal system prompt.
++undo: goes back to the versions from before the last "Update all".
 +Progress goes to a small file the menu reads, the full output to ~/.cache/caelestia-updates.log. Never restarts the PC."""
 +import json
 +import os
@@ -4463,11 +4464,14 @@ index 0000000..bd815ed
 +import shutil
 +import subprocess
 +import sys
++import tempfile
 +import threading
 +import time
++import urllib.request
 +
 +STATE = os.environ["XDG_RUNTIME_DIR"] + "/caelestia-updates.json"
 +LOG = os.path.expanduser("~/.cache/caelestia-updates.log")
++RECORD = os.path.expanduser("~/.local/state/caelestia/last-update.json")  # What the last "Update all" did
 +TEST = os.environ.get("CAELESTIA_TEST_UPDATES")  # A file with made-up updates: nothing real is touched
 +
 +SHELL = re.compile(r"^(hypr|aquamarine|quickshell|qt6-qt(base|declarative|wayland|svg|multimedia)\b)")
@@ -4511,11 +4515,11 @@ index 0000000..bd815ed
 +
 +
 +def flatpak():
-+    code, out = run(["flatpak", "remote-ls", "--updates", "--columns=application,name,version,download-size"])
++    code, out = run(["flatpak", "remote-ls", "--updates", "--columns=application,name,version,download-size,ref"])
 +    if code:
 +        return [], "Could not ask Flatpak for updates"
-+    rows = [(line.split("\t") + [""] * 4)[:4] for line in out.splitlines() if line.strip()]
-+    return [{"id": r[0], "name": r[1] or r[0], "version": r[2], "size": size(r[3])} for r in rows], ""
++    rows = [(line.split("\t") + [""] * 5)[:5] for line in out.splitlines() if line.strip()]
++    return [{"id": r[0], "name": r[1] or r[0], "version": r[2], "size": size(r[3]), "ref": r[4]} for r in rows], ""
 +
 +
 +def firmware():
@@ -4524,6 +4528,176 @@ index 0000000..bd815ed
 +    except ValueError:
 +        return [], ""  # Many PCs have nothing it can update
 +    return [{"name": d.get("Name") or "Firmware", "version": d["Releases"][0].get("Version", ""), "size": 0} for d in found if d.get("Releases")], ""
++
++
++# ---- Going back ----
++# Fedora only offers the newest version of a package. Older ones are in its archive, and the 32-bit ones, which the archive
++# leaves out, on its build server. All of them are signed, and dnf checks that.
++VERSION = open("/etc/os-release").read().split("VERSION_ID=")[1].split("\n")[0].strip('"')
++KEY = "/etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-" + VERSION + "-x86_64"
++ARCHIVE = ["--repofrompath=old-updates,https://fedoraproject-updates-archive.fedoraproject.org/fedora/$releasever/$basearch/",
++           "--setopt=old-updates.gpgcheck=1", "--setopt=old-updates.gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-$releasever-$basearch",
++           "--setopt=old-updates.cost=10000", "--setopt=old-updates.skip_if_unavailable=1", "--setopt=localpkg_gpgcheck=1"]
++NEVRA = re.compile(r"([\w.+-]+)-(\d+):([\w.+~^]+)-([\w.+~^]+)\.(\w+)")
++UPDATE = re.compile(r"/usr/bin/dnf5 -y (--refresh )?upgrade")
++REF = re.compile(r"[\w.-]+/\w+/[\w.-]+")
++
++
++def ask_json(cmd):
++    try:
++        return json.loads(run(cmd)[1])
++    except ValueError:
++        return []
++
++
++def newest_update():
++    """The number of the last "Update all" in the history of dnf, 0 when it was taken back or there is none."""
++    for t in ask_json(["dnf5", "history", "list", "--json"]):
++        if "dnf5 -y --repofrompath=old-updates" in t["command_line"]:
++            return 0, 0
++        if UPDATE.fullmatch(t["command_line"]) and t["status"] == "Ok":
++            return t["id"], t["end_time"]
++    return 0, 0
++
++
++def record():
++    try:
++        with open(RECORD) as f:
++            return json.load(f)
++    except (OSError, ValueError):
++        number, at = newest_update()  # Updated before this was written down
++        return {"at": at, "fedora": number, "flatpak": []}
++
++
++def remember(**kw):
++    os.makedirs(os.path.dirname(RECORD), exist_ok=True)
++    with open(RECORD + ".new", "w") as f:
++        json.dump(kw, f)
++    os.replace(RECORD + ".new", RECORD)
++
++
++def replaced(number):
++    """Packages that update brought and that are still here, with the version from before."""
++    info = ask_json(["dnf5", "history", "info", str(number), "--json"]) if number else []
++    if not info:
++        return []
++    src = dict(line.split("\t") for line in run(["rpm", "-qa", "--qf", "%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\\t%{SOURCERPM}\\n"])[1].splitlines())
++    new, old = {}, {}
++    for p in info[0]["packages"]:
++        m = NEVRA.fullmatch(p["nevra"])
++        if m and p["action"] in ("Upgrade", "Replaced"):
++            (new if p["action"] == "Upgrade" else old)[m[1], m[5]] = (p["nevra"], m)
++    res = []
++    for key, (nevra, m) in old.items():
++        if key in new and new[key][0] in src:
++            res.append({"nevra": nevra, "name": m[1], "version": m[3], "release": m[4], "arch": m[5],
++                        "source": re.sub(r"-[^-]+-[^-]+\.src\.rpm$", "", src[new[key][0]]) or m[1]})
++    return res
++
++
++def last():
++    """For the menu: what "Undo" would bring back."""
++    rec = record()
++    groups = {}
++    for p in replaced(rec.get("fedora", 0)):
++        g = groups.setdefault(p["source"], {"name": p["source"], "version": p["version"], "shell": False, "restart": False})
++        g["shell"] |= bool(SHELL.match(p["name"]))
++        g["restart"] |= bool(RESTART.match(p["name"]))
++    items = sorted(groups.values(), key=lambda g: (not g["shell"], g["name"].lower()))
++    items += [{"name": f["name"], "version": "", "shell": False, "restart": False} for f in rec.get("flatpak", [])]
++    return {"at": rec.get("at", 0), "items": items}
++
++
++def commits(items):
++    res = {}
++    for item in items:
++        if not REF.fullmatch(item["ref"]):
++            continue
++        for where in ("system", "user"):
++            code, out = run(["flatpak", "info", "--" + where, "--show-commit", item["ref"]])
++            if not code and re.fullmatch(r"[0-9a-f]{64}", out.strip()):
++                res[where, item["ref"]] = (item["name"], out.strip())
++    return res
++
++
++def old_packages(packages):
++    """Where each old version can be had. Returns what dnf should fetch, and what is gone."""
++    names = [p["nevra"] for p in packages]
++    known = set(run(["dnf5", "-q", *ARCHIVE, "repoquery", "--available", "--qf", "%{name}-%{epoch}:%{version}-%{release}.%{arch}\n", *names])[1].split())
++    key = ""
++    m = re.search(r"^pub:(?:[^:]*:){3}([0-9A-F]+)", run(["gpg", "--show-keys", "--with-colons", KEY])[1], re.M)
++    if m:
++        key = m[1][-8:].lower()
++    specs, gone = [], []
++    for p in packages:
++        if p["nevra"] in known:
++            specs.append(p["nevra"])
++            continue
++        url = "https://kojipkgs.fedoraproject.org/packages/{source}/{version}/{release}/data/signed/{key}/{arch}/{name}-{version}-{release}.{arch}.rpm".format(key=key, **p)
++        try:
++            urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=20).close()
++            specs.append(url)
++        except (OSError, ValueError):
++            gone.append(p["name"])
++    return specs, gone
++
++
++def undo():
++    if busy():
++        return
++    tell(kind="undo", text="Looking for the old versions")
++    threading.Thread(target=alive, daemon=True).start()
++
++    def stop(why):
++        tell(state="failed", error=why, text="", progress=0)
++
++    if TEST:
++        for k in range(4):
++            tell(progress=k / 4, text="Going back")
++            time.sleep(1.2)
++        return tell(state="done", text="", progress=1, restart=True)
++    rec = record()
++    packages, apps = replaced(rec.get("fedora", 0)), rec.get("flatpak", [])
++    if not packages and not apps:
++        return stop("There is nothing to undo")
++    specs, gone = old_packages(packages)
++    for a in apps:
++        if run(["flatpak", "remote-info", "--" + a["where"], a["origin"], a["ref"], "--commit=" + a["commit"]])[0]:
++            gone.append(a["name"])
++    if gone:
++        return stop("Nothing was changed. The old version is not online any more: " + ", ".join(gone[:4]))
++    if specs:
++        # Everything is tried without rights first, so it never stops in the middle and you are not asked for nothing
++        tell(progress=0.15, text="Checking that it works")
++        with tempfile.TemporaryDirectory(dir=os.path.expanduser("~/.cache")) as tmp:
++            if follow(["dnf5", "-y", *ARCHIVE, "downgrade", *specs, "--store=" + tmp + "/try"], lambda line: None):
++                return stop("Nothing was changed. The old versions do not fit together any more")
++        tell(progress=0.4, text="Waiting for your password")
++        installing = [False]
++
++        def seen(line):
++            installing[0] |= "Running transaction" in line
++            m = re.match(r"\s*\[\s*(\d+)/(\d+)\]", line)
++            if m and int(m[2]):
++                tell(progress=0.4 + 0.25 * installing[0] + 0.25 * int(m[1]) / int(m[2]), text="Going back" if installing[0] else "Downloading")
++
++        code = follow(["pkexec", "/usr/bin/dnf5", "-y", *ARCHIVE, "downgrade", *specs], seen)
++        if code == 126:
++            return tell(state="cancelled", text="", progress=0)
++        if code:
++            return stop("Fedora could not go back")
++        remember(at=rec["at"], fedora=0, flatpak=apps)
++    left = list(apps)
++    for a in apps:
++        tell(progress=0.9, text=a["name"])
++        cmd = ["/usr/bin/flatpak", "update", "--" + a["where"], "-y", "--noninteractive", "--commit=" + a["commit"], a["ref"]]
++        if follow((["pkexec"] if a["where"] == "system" else []) + cmd, lambda line: None) == 0:
++            left.remove(a)
++            remember(at=rec["at"], fedora=0, flatpak=left)
++    if left:
++        return stop("Not every app went back: " + ", ".join(a["name"] for a in left[:4]))
++    remember(at=0, fedora=0, flatpak=[])
++    tell(state="done", text="", progress=1, restart=any(SHELL.match(p["name"]) or RESTART.match(p["name"]) for p in packages))
 +
 +
 +def check():
@@ -4536,10 +4710,11 @@ index 0000000..bd815ed
 +        if error:
 +            errors.append(error)
 +    res["error"] = ". ".join(errors)
++    res["last"] = last()
 +    return res
 +
 +
-+now = {"state": "running", "step": "", "text": "Getting ready", "progress": 0, "restart": False, "error": "", "at": 0}
++now = {"state": "running", "kind": "update", "step": "", "text": "Getting ready", "progress": 0, "restart": False, "error": "", "at": 0}
 +lock = threading.Lock()
 +
 +
@@ -4578,20 +4753,26 @@ index 0000000..bd815ed
 +            time.sleep(0.3)
 +
 +
-+def install():
++def busy():
 +    try:
 +        with open(STATE) as f:
 +            old = json.load(f)
-+        if old["state"] == "running" and time.time() - old["at"] < 20:
-+            return  # Already at it
++        return old["state"] == "running" and time.time() - old["at"] < 20
 +    except (OSError, ValueError, KeyError):
-+        pass
++        return False
++
++
++def install():
++    if busy():
++        return
 +    tell()
 +    threading.Thread(target=alive, daemon=True).start()
 +    todo = check()
 +    names = {"fedora": "Fedora", "flatpak": "Flatpak apps", "firmware": "Firmware"}
 +    parts = [k for k in names if todo.get(k)]
 +    failed = []
++    before = 0 if TEST else newest_update()[0]
++    apps = {} if TEST else commits(todo.get("flatpak", []))
 +    for i, part in enumerate(parts):
 +        def at(p, text):
 +            tell(step=names[part], text=text, progress=(i + min(1, p)) / len(parts))
@@ -4627,20 +4808,27 @@ index 0000000..bd815ed
 +            code = follow(["fwupdmgr", "update", "-y", "--no-reboot-check"], lambda line: None)
 +        if code:
 +            failed.append(names[part])
++    if not TEST:
++        number, at = newest_update()
++        after = commits(todo.get("flatpak", [])) if apps else {}
++        gone_back = [{"where": k[0], "ref": k[1], "name": v[0], "commit": v[1], "origin": run(["flatpak", "info", "--" + k[0], "--show-origin", k[1]])[1].strip()}
++                     for k, v in apps.items() if k in after and after[k][1] != v[1]]
++        if number != before or gone_back:
++            remember(at=time.time(), fedora=number if number != before else 0, flatpak=gone_back)
 +    restart = bool(TEST) or "Reboot is required" in run(["dnf5", "needs-restarting"])[1] or ("firmware" in parts and "Firmware" not in failed)
 +    tell(state="failed" if failed else "done", error=" and ".join(failed), text="", progress=1, restart=restart)
 +
 +
-+if sys.argv[1:] == ["install"]:
++if sys.argv[1:] in (["install"], ["undo"]):
 +    try:
-+        install()
++        install() if sys.argv[1] == "install" else undo()
 +    except Exception as e:
 +        tell(state="failed", error=str(e))
 +        raise
 +elif sys.argv[1:] == ["check"]:
 +    print(json.dumps(check()))
 +else:
-+    sys.exit("Use: updates.py check | install")
++    sys.exit("Use: updates.py check | install | undo")
 diff --git a/assets/wrap_term_launch.sh b/assets/wrap_term_launch.sh
 index caf60c7..2f86a51 100755
 --- a/assets/wrap_term_launch.sh
@@ -12326,10 +12514,10 @@ index 0000000..9acf8f6
 +}
 diff --git a/modules/bar/popouts/UpdatesMenu.qml b/modules/bar/popouts/UpdatesMenu.qml
 new file mode 100644
-index 0000000..7bd8b73
+index 0000000..7af5c64
 --- /dev/null
 +++ b/modules/bar/popouts/UpdatesMenu.qml
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,333 @@
 +pragma ComponentBehavior: Bound
 +
 +// What can be updated, one line per source. Click one to see what is in it.
@@ -12345,6 +12533,7 @@ index 0000000..7bd8b73
 +    id: root
 +
 +    property string expanded
++    property bool sure // "Undo" was clicked once
 +    property bool inPage // In the settings, where the title is already there
 +
 +    function some(items: var): string {
@@ -12358,7 +12547,7 @@ index 0000000..7bd8b73
 +
 +    MenuHead {
 +        icon: root.inPage ? "" : "arrow_circle_up"
-+        title: root.inPage ? about || "Updates" : Updates.running ? "Updating" : "Updates"
++        title: root.inPage ? about || "Updates" : Updates.undoing ? "Going back" : Updates.running ? "Updating" : "Updates"
 +        info: root.inPage ? "" : about
 +
 +        readonly property string about: {
@@ -12392,8 +12581,8 @@ index 0000000..7bd8b73
 +    EmptyNote {
 +        visible: !Updates.running && !Updates.checking && !Updates.count && Updates.run.state !== "failed"
 +        icon: Updates.restart ? "restart_alt" : "check_circle"
-+        title: Updates.restart ? "Installed" : "Everything is up to date"
-+        text: Updates.restart ? "The new versions are used after a restart." : ""
++        title: Updates.restart ? (Updates.run.kind === "undo" ? "The old versions are back" : "Installed") : "Everything is up to date"
++        text: Updates.restart ? "They are used after a restart." : ""
 +    }
 +
 +    Source {
@@ -12433,6 +12622,94 @@ index 0000000..7bd8b73
 +        onClicked: {
 +            root.expanded = "";
 +            Updates.install();
++        }
++    }
++
++    StyledRect {
++        Layout.fillWidth: true
++        visible: !Updates.running && Updates.last.length > 0 && !(Updates.checking && Updates.run.kind === "undo") // Just undone
++        onVisibleChanged: root.sure = false
++        implicitHeight: back.implicitHeight + 20
++        radius: Tokens.rounding.large
++        color: Colours.palette.m3surfaceContainer
++        raised: true
++
++        ColumnLayout {
++            id: back
++
++            anchors.left: parent.left
++            anchors.right: parent.right
++            anchors.verticalCenter: parent.verticalCenter
++            anchors.leftMargin: 14
++            anchors.rightMargin: 10
++            spacing: 8
++
++            RowLayout {
++                spacing: 14
++
++                MaterialIcon {
++                    text: "history"
++                    color: Colours.palette.m3primary
++                }
++
++                ColumnLayout {
++                    Layout.fillWidth: true
++                    spacing: 0
++
++                    StyledText {
++                        Layout.fillWidth: true
++                        text: root.sure ? "Go back to the old versions?" : "Last update"
++                        elide: Text.ElideRight
++                    }
++
++                    StyledText {
++                        Layout.fillWidth: true
++                        text: root.sure ? root.some(Updates.last) : Qt.formatDateTime(new Date(Updates.found.last.at * 1000), "d MMM, HH:mm") + `  ·  ${Updates.last.length} ${Updates.last.length === 1 ? "program" : "programs"}`
++                        textFormat: Text.PlainText
++                        elide: Text.ElideRight
++                        font: Tokens.font.body.small
++                        color: Colours.palette.m3onSurfaceVariant
++                    }
++                }
++
++                IconTextButton {
++                    visible: !root.sure
++                    text: "Undo"
++                    icon: "undo"
++                    inactiveColour: Colours.palette.m3surfaceContainerHighest
++                    inactiveOnColour: Colours.palette.m3onSurface
++                    onClicked: root.sure = true
++                }
++            }
++
++            StyledText {
++                Layout.fillWidth: true
++                visible: root.sure
++                text: "For when something broke after an update. It is checked first, and these updates are offered again afterwards."
++                wrapMode: Text.Wrap
++                font: Tokens.font.body.small
++                color: Colours.palette.m3onSurfaceVariant
++            }
++
++            RowLayout {
++                Layout.alignment: Qt.AlignRight
++                visible: root.sure
++                spacing: 8
++
++                IconTextButton {
++                    text: "Cancel"
++                    icon: "close"
++                    inactiveColour: Colours.palette.m3surfaceContainerHighest
++                    inactiveOnColour: Colours.palette.m3onSurface
++                    onClicked: root.sure = false
++                }
++
++                IconTextButton {
++                    text: "Go back"
++                    icon: "undo"
++                    onClicked: Updates.undo()
++                }
++            }
 +        }
 +    }
 +
@@ -22179,6 +22456,399 @@ index 0000000..107327a
 +        }
 +    }
 +}
+diff --git a/modules/polkit/Ask.qml b/modules/polkit/Ask.qml
+new file mode 100644
+index 0000000..803ab53
+--- /dev/null
++++ b/modules/polkit/Ask.qml
+@@ -0,0 +1,387 @@
++pragma ComponentBehavior: Bound
++
++// The password window, for when a program wants to change the system. Only in Hyprland, KDE keeps its own.
++// The password goes straight to the system, it is not saved or logged here.
++import QtQuick
++import QtQuick.Layouts
++import Quickshell
++import Quickshell.Io
++import Quickshell.Services.Polkit
++import Quickshell.Wayland
++import Caelestia.Config
++import qs.components
++import qs.components.controls
++import qs.components.effects
++import qs.components.containers
++import qs.services
++
++Scope {
++    id: root
++
++    readonly property var flow: agent.flow
++    readonly property bool open: agent.isActive && !!flow
++    property bool shown // Still true while it fades out
++    property string message // Kept, so the text does not vanish before the window does
++    property bool wrong
++
++    readonly property var about: {
++        // Only for the exact commands of the Updates menu. What will really run is always shown below
++        if (/[^\w\s]\/usr\/bin\/dnf5 -y --refresh upgrade[^\w\s]/.test(message))
++            return ["Install updates", "arrow_circle_up"];
++        if (/[^\w\s]\/usr\/bin\/dnf5 -y --repofrompath=old-updates,\S+ .* downgrade /.test(message) || /[^\w\s]\/usr\/bin\/flatpak update --system -y --noninteractive --commit=/.test(message))
++            return ["Undo the last update", "history"];
++        return ["Password needed", "shield_lock"];
++    }
++
++    function cancel(): void {
++        flow?.cancelAuthenticationRequest();
++    }
++
++    onOpenChanged: {
++        if (!open)
++            return;
++        message = flow.message;
++        wrong = false;
++        shown = true;
++        Extra.passwordAsked(); // Closes the menus
++    }
++
++    PolkitAgent {
++        id: agent
++    }
++
++    Connections {
++        function onAuthenticationFailed(): void {
++            root.wrong = true;
++        }
++
++        target: root.flow
++        ignoreUnknownSignals: true
++    }
++
++    // The start of Hyprland asks this, and uses the window of KDE when it is not true
++    IpcHandler {
++        function ready(): bool {
++            return agent.isRegistered;
++        }
++
++        target: "password"
++    }
++
++    LazyLoader {
++        active: root.shown
++
++        StyledWindow {
++            id: win
++
++            name: "password"
++            screen: Quickshell.screens.find(s => Hypr.monitorFor(s) === Hypr.focusedMonitor) ?? Quickshell.screens[0]
++            WlrLayershell.layer: WlrLayer.Overlay
++            WlrLayershell.exclusionMode: ExclusionMode.Ignore
++            WlrLayershell.keyboardFocus: root.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
++
++            anchors.top: true
++            anchors.bottom: true
++            anchors.left: true
++            anchors.right: true
++
++            Item {
++                id: all
++
++                property bool there
++
++                anchors.fill: parent
++                opacity: root.open && there ? 1 : 0
++                Component.onCompleted: there = true
++                onOpacityChanged: {
++                    if (opacity === 0 && !root.open)
++                        root.shown = false;
++                }
++
++                Behavior on opacity {
++                    Anim {
++                        type: Anim.DefaultEffects
++                    }
++                }
++
++                Rectangle {
++                    anchors.fill: parent
++                    color: Colours.palette.m3scrim
++                    opacity: 0.5
++                }
++
++                MouseArea {
++                    anchors.fill: parent // A click next to it does nothing, so it is not lost by accident
++                }
++
++                Item {
++                    id: card
++
++                    property real shake
++
++                    anchors.centerIn: parent
++                    anchors.horizontalCenterOffset: shake
++                    width: 440
++                    height: body.implicitHeight + 40
++                    scale: root.open && all.there ? 1 : 0.92
++
++                    Behavior on scale {
++                        Anim {
++                            type: Anim.FastSpatial
++                        }
++                    }
++
++                    SequentialAnimation {
++                        id: shaking
++
++                        loops: 2
++
++                        NumberAnimation {
++                            target: card
++                            property: "shake"
++                            to: 9
++                            duration: 45
++                        }
++                        NumberAnimation {
++                            target: card
++                            property: "shake"
++                            to: -9
++                            duration: 80
++                        }
++                        NumberAnimation {
++                            target: card
++                            property: "shake"
++                            to: 0
++                            duration: 45
++                        }
++                    }
++
++                    Connections {
++                        function onWrongChanged(): void {
++                            if (root.wrong)
++                                shaking.restart();
++                        }
++
++                        target: root
++                    }
++
++                    Elevation {
++                        anchors.fill: parent
++                        radius: Tokens.rounding.extraLarge
++                        level: 4
++                    }
++
++                    StyledRect {
++                        anchors.fill: parent
++                        radius: Tokens.rounding.extraLarge
++                        color: Colours.palette.m3surface
++                    }
++
++                    ColumnLayout {
++                        id: body
++
++                        anchors.left: parent.left
++                        anchors.right: parent.right
++                        anchors.verticalCenter: parent.verticalCenter
++                        anchors.margins: 20
++                        spacing: 14
++
++                        RowLayout {
++                            spacing: 14
++
++                            StyledRect {
++                                implicitWidth: 52
++                                implicitHeight: 52
++                                radius: 17
++                                color: Colours.palette.m3secondaryContainer
++                                raised: true
++
++                                MaterialIcon {
++                                    anchors.centerIn: parent
++                                    text: root.about[1]
++                                    fill: 1
++                                    color: Colours.palette.m3primary
++                                    fontStyle: Tokens.font.icon.large
++                                }
++                            }
++
++                            ColumnLayout {
++                                Layout.fillWidth: true
++                                spacing: 0
++
++                                StyledText {
++                                    Layout.fillWidth: true
++                                    text: root.about[0]
++                                    elide: Text.ElideRight
++                                    font: Tokens.font.title.builders.medium.weight(Font.Medium).build()
++                                }
++
++                                StyledText {
++                                    Layout.fillWidth: true
++                                    // With one user on the PC it is always yours
++                                    text: (root.flow?.identities?.length ?? 0) > 1 ? `Needs the password of ${root.flow.selectedIdentity?.displayName ?? "an administrator"}` : "Only allow it if you just started this"
++                                    textFormat: Text.PlainText
++                                    wrapMode: Text.Wrap
++                                    font: Tokens.font.body.small
++                                    color: Colours.palette.m3onSurfaceVariant
++                                }
++                            }
++                        }
++
++                        StyledRect {
++                            Layout.fillWidth: true
++                            implicitHeight: Math.min(what.implicitHeight, 84) + 20
++                            radius: Tokens.rounding.medium
++                            color: Colours.palette.m3surfaceContainer
++
++                            StyledFlickable {
++                                anchors.fill: parent
++                                anchors.margins: 10
++                                clip: true
++                                contentHeight: what.implicitHeight
++
++                                StyledText {
++                                    id: what
++
++                                    width: parent.width
++                                    text: root.message
++                                    textFormat: Text.PlainText
++                                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
++                                    font: Tokens.font.body.small
++                                    color: Colours.palette.m3onSurfaceVariant
++                                }
++                            }
++                        }
++
++                        StyledRect {
++                            Layout.fillWidth: true
++                            implicitHeight: 50
++                            radius: 25
++                            color: Colours.palette.m3surfaceContainerHigh
++                            raised: true
++                            border.width: 2
++                            border.color: root.wrong ? Colours.palette.m3error : field.activeFocus ? Colours.palette.m3primary : "transparent"
++
++                            Behavior on border.color {
++                                CAnim {}
++                            }
++
++                            MaterialIcon {
++                                id: lock
++
++                                anchors.left: parent.left
++                                anchors.leftMargin: 16
++                                anchors.verticalCenter: parent.verticalCenter
++                                visible: !busy.visible
++                                text: "key"
++                                color: Colours.palette.m3onSurfaceVariant
++                            }
++
++                            LoadingIndicator {
++                                id: busy
++
++                                anchors.centerIn: lock
++                                visible: root.open && !(root.flow?.isResponseRequired ?? true)
++                                implicitSize: 26
++                            }
++
++                            TextInput {
++                                id: field
++
++                                property bool show
++
++                                anchors.left: lock.right
++                                anchors.leftMargin: 12
++                                anchors.right: eye.left
++                                anchors.rightMargin: 6
++                                anchors.verticalCenter: parent.verticalCenter
++                                clip: true
++                                focus: true
++                                readOnly: busy.visible
++                                echoMode: show || root.flow?.responseVisible ? TextInput.Normal : TextInput.Password
++                                passwordCharacter: "●"
++                                inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
++                                font: Tokens.font.body.medium
++                                color: Colours.palette.m3onSurface
++                                selectionColor: Colours.palette.m3primary
++                                selectedTextColor: Colours.palette.m3onPrimary
++                                Component.onCompleted: forceActiveFocus()
++                                Component.onDestruction: clear()
++                                onTextEdited: root.wrong = false
++                                Keys.onEscapePressed: root.cancel()
++                                onAccepted: {
++                                    if (!text || !root.flow?.isResponseRequired)
++                                        return;
++                                    const answer = text;
++                                    clear();
++                                    root.wrong = false;
++                                    root.flow.submit(answer);
++                                }
++                            }
++
++                            StyledText {
++                                anchors.left: field.left
++                                anchors.verticalCenter: parent.verticalCenter
++                                visible: !field.text
++                                text: {
++                                    if (busy.visible)
++                                        return "Checking";
++                                    const asked = (root.flow?.inputPrompt ?? "").replace(/:\s*$/, "");
++                                    return !asked || /^(password|passwort)$/i.test(asked) ? "Your password" : asked;
++                                }
++                                textFormat: Text.PlainText
++                                color: Colours.palette.m3outline
++                            }
++
++                            IconButton {
++                                id: eye
++
++                                anchors.right: parent.right
++                                anchors.rightMargin: 6
++                                anchors.verticalCenter: parent.verticalCenter
++                                type: IconButton.Text
++                                icon: field.show ? "visibility_off" : "visibility"
++                                onClicked: {
++                                    field.show = !field.show;
++                                    field.forceActiveFocus();
++                                }
++                            }
++                        }
++
++                        StyledText {
++                            Layout.fillWidth: true
++                            Layout.leftMargin: 16
++                            Layout.topMargin: -6
++                            visible: text !== ""
++                            text: root.wrong ? "Wrong password, try again" : root.flow?.supplementaryMessage || (Hypr.capsLock ? "Caps Lock is on" : "")
++                            textFormat: Text.PlainText
++                            wrapMode: Text.Wrap
++                            font: Tokens.font.body.small
++                            color: root.wrong || root.flow?.supplementaryIsError ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
++                        }
++
++                        RowLayout {
++                            Layout.alignment: Qt.AlignRight
++                            spacing: 8
++
++                            IconTextButton {
++                                text: "Cancel"
++                                icon: "close"
++                                inactiveColour: Colours.palette.m3surfaceContainerHighest
++                                inactiveOnColour: Colours.palette.m3onSurface
++                                onClicked: root.cancel()
++                            }
++
++                            IconTextButton {
++                                text: "Allow"
++                                icon: "check"
++                                disabled: !field.text || busy.visible
++                                onClicked: field.accepted()
++                            }
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
 diff --git a/modules/session/Content.qml b/modules/session/Content.qml
 index 1b16e2f..f7ed3fe 100644
 --- a/modules/session/Content.qml
@@ -26706,13 +27376,13 @@ index 0000000..6c33e65
 +}
 diff --git a/services/Updates.qml b/services/Updates.qml
 new file mode 100644
-index 0000000..dbc0805
+index 0000000..80a4831
 --- /dev/null
 +++ b/services/Updates.qml
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,155 @@
 +pragma Singleton
 +
-+// What can be updated, and how far an update is. Nothing is installed unless you click "Update all".
++// What can be updated, and how far an update is. Nothing is installed unless you click "Update all", and "Undo" takes that back.
 +import QtQuick
 +import Quickshell
 +import Quickshell.Io
@@ -26725,7 +27395,11 @@ index 0000000..dbc0805
 +            fedora: [],
 +            flatpak: [],
 +            firmware: [],
-+            error: ""
++            error: "",
++            last: {
++                at: 0,
++                items: []
++            }
 +        })
 +    property var run: ({}) // Progress, from updates.py
 +    property real checked
@@ -26737,6 +27411,8 @@ index 0000000..dbc0805
 +    readonly property real size: [...found.fedora, ...found.flatpak].reduce((sum, u) => sum + u.size, 0)
 +    readonly property bool touchesShell: found.fedora.some(u => u.shell)
 +    readonly property bool wantsRestart: found.firmware.length > 0 || found.fedora.some(u => u.restart)
++    readonly property bool undoing: running && run.kind === "undo"
++    readonly property var last: found.last?.items ?? [] // What "Undo" brings back, each with its old version
 +    readonly property bool shown: count > 0 || running || restart || run.state === "failed"
 +
 +    readonly property string script: Quickshell.shellPath("assets/updates.py")
@@ -26753,16 +27429,25 @@ index 0000000..dbc0805
 +    }
 +
 +    function install(): void {
++        start("install");
++    }
++
++    function undo(): void {
++        start("undo");
++    }
++
++    function start(what: string): void {
 +        if (running)
 +            return;
 +        run = {
 +            state: "running",
++            kind: what === "undo" ? "undo" : "update",
 +            step: "",
 +            text: "Getting ready",
 +            progress: 0,
 +            at: Date.now() / 1000
 +        };
-+        Quickshell.execDetached(["python3", "-B", script, "install"]); // Goes on when the shell restarts halfway
++        Quickshell.execDetached(["python3", "-B", script, what]); // Goes on when the shell restarts halfway
 +    }
 +
 +    function readable(bytes: real): string {
@@ -26968,10 +27653,10 @@ index 9a8bdac..152d23b 100644
          }
      }
 diff --git a/shell.qml b/shell.qml
-index 7923d41..0433828 100644
+index 7923d41..9f50319 100644
 --- a/shell.qml
 +++ b/shell.qml
-@@ -10,8 +10,13 @@ import Caelestia.Config
+@@ -10,8 +10,14 @@ import Caelestia.Config
  import qs.services
  import qs.modules.areapicker
  import qs.modules.background
@@ -26981,11 +27666,12 @@ index 7923d41..0433828 100644
 +import qs.modules.dropspot
  import qs.modules.lock
 +import qs.modules.overview
++import qs.modules.polkit
 +import qs.modules.switcher
  import qs.daemons
  
  ShellRoot {
-@@ -25,6 +30,15 @@ ShellRoot {
+@@ -25,6 +31,15 @@ ShellRoot {
          Players;
          Brightness;
          Weather.reload();
@@ -27001,7 +27687,7 @@ index 7923d41..0433828 100644
  
          if (GlobalConfig.utilities.vpn.enabled)
              VPN;
-@@ -44,6 +58,16 @@ ShellRoot {
+@@ -44,6 +59,17 @@ ShellRoot {
      Background {}
      Drawers {}
      AreaPicker {}
@@ -27013,12 +27699,13 @@ index 7923d41..0433828 100644
 +    BarKeys {}
 +    Usage {}
 +    Overview {}
++    Ask {}
 +    DropSpot {}
 +    InkModule.Ink {}
  
      Loader {
          active: Config.lock.enabled
-@@ -56,4 +80,5 @@ ShellRoot {
+@@ -56,4 +82,5 @@ ShellRoot {
      GameMode {}
      IdleInhibit {}
      IdleMonitors {}

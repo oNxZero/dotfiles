@@ -127,6 +127,8 @@ Discord needs [Vencord](https://vencord.dev) or Vesktop with QuickCSS on. Spotif
 ./install.sh --help
 ```
 
+The Updates menu installs everything with one click and asks for your password in a window that looks like the rest. If an update breaks something, "Undo" in the same menu brings the old versions back. It checks that this works before it changes anything. A new kernel stays, the old one is in the boot menu. Firmware cannot be undone.
+
 After a Fedora update that brings a new Qt, the shell builds itself again in the background and tells you when it is done. It needs no password for that, it uses a container when the build packages are not installed. The dots in the KDE bar need `./install.sh --only kde` again after a big KDE update.
 
 ## For me

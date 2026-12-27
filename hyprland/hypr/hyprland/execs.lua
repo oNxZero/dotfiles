@@ -4,7 +4,6 @@ local fn   = require("utils.functions")
 hl.on("hyprland.start", function()
     -- Keyring and auth
     hl.exec_cmd("/usr/libexec/pam_kwallet_init")
-    hl.exec_cmd("/usr/libexec/kf6/polkit-kde-authentication-agent-1")
 
     -- Programs that others open over D-Bus ("show in folder", file picker) get the colours of the wallpaper too (env.lua).
     -- Taken back as soon as Hyprland is gone, KDE must never see it
@@ -28,6 +27,9 @@ hl.on("hyprland.start", function()
 
     -- Start shell
     hl.exec_cmd("caelestia shell -d")
+
+    -- The shell has its own password window. Only when that did not start, the one of KDE helps out
+    hl.exec_cmd([[sh -c 'sleep 20; [ "$(caelestia shell password ready)" = true ] || exec /usr/libexec/kf6/polkit-kde-authentication-agent-1']])
 end)
 
 -- Resizer listeners
