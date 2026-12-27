@@ -72,7 +72,8 @@ You do not need most of them: the tools button in the bar has every small menu a
 | Super + V | clipboard history |
 | Super + . | emojis |
 | Super + Shift + S | screenshot: copy, save, draw on it or copy the text |
-| Super + Shift + R | record a part of the screen, with or without sound. Again stops it |
+| Super + Shift + R | record a part of the screen, with the sound of the PC, your voice or neither. Again stops it. The clip menu cuts it, makes it fit into Discord or turns it into a GIF |
+| Ctrl + Alt + 1 to 9 | play a sound from the soundboard, 0 stops. Right-click a sound in its menu to change the key |
 | Super + Shift + T | copy text out of the screen |
 | Super + A | minimize, with Shift bring it back |
 | Super + S | hide all windows of this desktop, again brings them back as they were. It stays hidden while you are on another one |

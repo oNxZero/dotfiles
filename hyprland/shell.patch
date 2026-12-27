@@ -611,6 +611,213 @@ index 0000000..480c2d4
 +    put "$2"
 +    ;;
 +esac
+diff --git a/assets/clips.py b/assets/clips.py
+new file mode 100644
+index 0000000..842f2da
+--- /dev/null
++++ b/assets/clips.py
+@@ -0,0 +1,201 @@
++"""Your newest recordings and replays: cuts them, makes them small enough for Discord or turns them into a GIF. The original always stays."""
++import os, shutil, subprocess, tempfile, threading, urllib.parse
++import json
++import link
++
++LIMIT = 10_000_000  # Discord without Nitro takes 10 MB
++GIF_MAX = 30
++FRAMES = 8
++tmp = tempfile.mkdtemp(prefix="clips-", dir=os.environ.get("XDG_RUNTIME_DIR"))
++state = {"clips": [], "open": None, "frame": "", "work": None, "result": None, "error": ""}
++lock = threading.Lock()
++job = {"proc": None, "stopped": False}
++
++
++def tell(**new):
++    with lock:
++        state.update(new)
++        link.say(**state)
++
++
++def videos():
++    if os.environ.get("CAELESTIA_TEST_VIDEOS"):  # Only for trying it out
++        return os.environ["CAELESTIA_TEST_VIDEOS"]
++    try:
++        path = subprocess.run(["xdg-user-dir", "VIDEOS"], capture_output=True, text=True, timeout=5).stdout.strip()
++    except (OSError, subprocess.SubprocessError):
++        path = ""
++    return path or os.path.expanduser("~/Videos")
++
++
++def newest(count=6):
++    found = []
++    top = videos()
++    for folder in [top] + [e.path for e in os.scandir(top) if e.is_dir()] if os.path.isdir(top) else []:
++        try:
++            for e in os.scandir(folder):
++                if e.name.lower().endswith((".mp4", ".mkv", ".mov", ".webm")) and e.is_file() and e.stat().st_size:
++                    found.append((e.stat().st_mtime, e.path, e.stat().st_size))
++        except OSError:
++            continue
++    return [{"path": p, "name": os.path.splitext(os.path.basename(p))[0], "at": at, "size": size} for at, p, size in sorted(found, reverse=True)[:count]]
++
++
++def probe(path):
++    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,avg_frame_rate:format=duration", "-of", "json", path], capture_output=True, text=True, timeout=20).stdout
++    data = json.loads(out)
++    video = next(s for s in data["streams"] if s["codec_type"] == "video")
++    top, bottom = video.get("avg_frame_rate", "0/1").split("/")
++    return {"path": path, "seconds": float(data["format"]["duration"]), "width": video["width"], "height": video["height"], "size": os.path.getsize(path),
++            "fps": float(top) / float(bottom) if float(bottom) else 0, "sound": any(s["codec_type"] == "audio" for s in data["streams"])}
++
++
++def still(path, at, name, height):
++    to = os.path.join(tmp, name)
++    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{at:.3f}", "-i", path, "-frames:v", "1", "-vf", f"scale=-2:{height}", "-q:v", "4", to], capture_output=True, timeout=30)
++    return to if os.path.exists(to) else ""
++
++
++count = 0
++
++
++def number():
++    global count
++    count += 1
++    return count
++
++
++def show(path):
++    n = number()
++    try:
++        info = probe(path)
++    except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError):
++        tell(open=None, error="This video can not be read")
++        return
++    info["strip"] = []
++    tell(open=dict(info), frame="", result=None, error="")
++    tell(frame=still(path, 0, f"{n}-first.jpg", 480))
++    for i in range(FRAMES):
++        info["strip"] = info["strip"] + [still(path, info["seconds"] * (i + 0.5) / FRAMES, f"{n}-{i}.jpg", 96)]
++        if state["open"] and state["open"]["path"] == path:
++            tell(open=dict(info))
++
++
++def free(path, ending):
++    stem = os.path.splitext(os.path.basename(path))[0]
++    folder = os.path.join(videos(), "Screencasts")
++    os.makedirs(folder, exist_ok=True)
++    n = 1
++    while True:
++        to = os.path.join(folder, f"{stem} {ending[0]}{'' if n == 1 else f' {n}'}.{ending[1]}")
++        if not os.path.exists(to):
++            return to
++        n += 1
++
++
++def run(cmd, seconds, part, parts, kind):
++    """Runs ffmpeg and tells how far it is. False when it failed or was stopped."""
++    if job["stopped"]:
++        return False
++    p = subprocess.Popen(["nice", "-n", "10", "ffmpeg", "-v", "error", "-nostdin", "-y", "-progress", "pipe:1", "-nostats", *cmd], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
++    job["proc"] = p
++    for line in p.stdout:
++        if line.startswith("out_time_us=") and line[12:].strip().isdigit():
++            done = min(1, int(line[12:]) / 1e6 / max(0.1, seconds))
++            tell(work={"kind": kind, "done": round((part + done) / parts, 2)})
++    return p.wait() == 0 and not job["stopped"]
++
++
++def shrink(info, start, seconds, to, kind):
++    """Two passes, so it lands right below the limit."""
++    aim = LIMIT * 0.95
++    for _ in range(3):
++        sound = (96 if seconds < 120 else 64) if info["sound"] else 0
++        rate = int(aim * 8 / seconds / 1000 - sound)
++        rate = min(rate, max(300, int(info["size"] * 8 / info["seconds"] / 1000)))  # Never bigger than it was
++        height = 1080 if rate > 3500 else 720 if rate > 1200 else 480
++        fps = 60 if rate > 3500 else 30
++        size = f"scale=-2:'min(ih,{height})'" + (f",fps={fps}" if info["fps"] > fps + 1 else "")
++        same = ["-ss", f"{start:.3f}", "-t", f"{seconds:.3f}", "-i", info["path"], "-map", "0:v:0", "-vf", size, "-c:v", "libx264", "-preset", "medium", "-pix_fmt", "yuv420p", "-b:v", f"{rate}k", "-passlogfile", os.path.join(tmp, "pass")]
++        if not run([*same, "-pass", "1", "-an", "-f", "null", "/dev/null"], seconds, 0, 2, kind):
++            return False
++        if not run([*same, "-pass", "2", *(["-map", "0:a:0", "-c:a", "aac", "-b:a", f"{sound}k", "-ac", "2"] if sound else []), "-movflags", "+faststart", to], seconds, 1, 2, kind):
++            return False
++        if os.path.getsize(to) <= LIMIT:
++            return True
++        aim *= LIMIT / os.path.getsize(to) * 0.95
++    return False
++
++
++def make(path, start, end, kind):
++    to = ""
++    try:
++        info = probe(path)
++        start = max(0, start)
++        seconds = min(end, info["seconds"]) - start
++        if seconds < 0.2:
++            return tell(work=None, error="That part is too short")
++        if kind == "discord" and seconds > 240:
++            return tell(work=None, error="Too long for 10 MB. Cut it to 4 minutes or less")
++        if kind == "gif" and seconds > GIF_MAX:
++            return tell(work=None, error=f"A GIF can be {GIF_MAX} seconds long. Cut it first")
++        to = free(path, {"cut": ("cut", "mp4"), "discord": ("small", "mp4"), "gif": ("clip", "gif")}[kind])
++        piece = ["-ss", f"{start:.3f}", "-t", f"{seconds:.3f}", "-i", path]
++        if kind == "cut":
++            good = run([*piece, "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", to], seconds, 0, 1, kind)
++        elif kind == "discord":
++            good = shrink(info, start, seconds, to, kind)
++        else:
++            good = run([*piece, "-an", "-vf", "fps=15,scale='min(iw,480)':-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4", "-loop", "0", to], seconds, 0, 1, kind)
++        if not good:
++            if os.path.exists(to):
++                os.unlink(to)
++            return tell(work=None, error="" if job["stopped"] else "That did not work")
++        try:
++            subprocess.run(["wl-copy", "-t", "text/uri-list"], input=f"file://{urllib.parse.quote(to)}\r\n", text=True, timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++        except (OSError, subprocess.SubprocessError):
++            pass
++        tell(work=None, result={"path": to, "name": os.path.basename(to), "size": os.path.getsize(to)}, clips=newest(), error="")
++    except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError):
++        if to and os.path.exists(to):
++            os.unlink(to)
++        tell(work=None, error="That did not work")
++
++
++def end():
++    job["stopped"] = True
++    if job["proc"]:
++        job["proc"].terminate()
++    shutil.rmtree(tmp, ignore_errors=True)
++
++
++link.listen(end)
++tell(clips=newest())
++if state["clips"]:
++    show(state["clips"][0]["path"])
++wanted = None  # Only the last picture asked for matters
++while True:
++    kind, c = link.wait(0.03 if wanted else 5)
++    if kind is None:
++        if wanted:
++            c, wanted = wanted, None
++            shot = still(c["path"], c["at"], f"{number()}-at.jpg", 480)
++            if shot:
++                tell(frame=shot)
++        else:
++            fresh = newest()
++            if fresh != state["clips"]:
++                tell(clips=fresh)
++    elif c["do"] == "frame":
++        wanted = c
++    elif c["do"] == "open":
++        wanted = None
++        show(c["path"])
++    elif c["do"] == "make" and not state["work"]:
++        job["stopped"] = False
++        tell(work={"kind": c["kind"], "done": 0}, result=None, error="")
++        threading.Thread(target=make, args=(c["path"], c["start"], c["end"], c["kind"]), daemon=True).start()
++    elif c["do"] == "stop":
++        job["stopped"] = True
++        if job["proc"]:
++            job["proc"].terminate()
 diff --git a/assets/discord.css b/assets/discord.css
 new file mode 100644
 index 0000000..f38e71e
@@ -1677,13 +1884,13 @@ index 0000000..c676c81
 +    sys.exit("Use: procs.py watch | stop pid:start | kill pid:start")
 diff --git a/assets/record.sh b/assets/record.sh
 new file mode 100644
-index 0000000..0120197
+index 0000000..eb1ca3b
 --- /dev/null
 +++ b/assets/record.sh
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,62 @@
 +#!/bin/bash
 +# Records a part of the screen with GPU Screen Recorder.
-+#   record.sh start WxH+X+Y yes|no   yes: with the sound of the PC
++#   record.sh start WxH+X+Y [sound]  sound: default_output, default_input or both with a | between
 +#   record.sh stop                   stops only this recording, never a replay that runs next to it
 +#   record.sh check                  forgets a recording that is not there any more
 +state="${XDG_STATE_HOME:-$HOME/.local/state}/caelestia/recording.txt" # "start file" while it records, else empty
@@ -1711,7 +1918,7 @@ index 0000000..0120197
 +    file="$dir/$(date '+%Y-%m-%d_%H-%M-%S').mp4"
 +    mkdir -p "$dir" "${state%/*}"
 +    sound=()
-+    [ "$3" = yes ] && sound=(-a default_output -ac aac)
++    [ -n "$3" ] && sound=(-a "$3" -ac aac)
 +    "${cmd[@]}" -w "$2" -f 60 -c mp4 -k h264 -q very_high -cursor yes -v no "${sound[@]}" -o "$file" >"${state%.txt}.log" 2>&1 &
 +    job=$!
 +    for _ in $(seq 50); do # Counts from when it really records
@@ -1728,8 +1935,9 @@ index 0000000..0120197
 +        exit 1
 +    fi
 +    printf 'file://%s\r\n' "$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$file")" | wl-copy -t text/uri-list
-+    case "$(notify-send -a Recording -A default="Play it" -A folder="Show in folder" "Recording saved" "In Videos/Screencasts, and copied too")" in
++    case "$(notify-send -a Recording -A default="Play it" -A cut="Cut or shrink" -A folder="Show in folder" "Recording saved" "In Videos/Screencasts, and copied too")" in
 +    default) xdg-open "$file" ;;
++    cut) caelestia shell taskbar menu clips ;;
 +    folder) dolphin --select "$file" ;;
 +    esac
 +    ;;
@@ -1742,6 +1950,30 @@ index 0000000..0120197
 +    ;;
 +esac
 +exit 0
+diff --git a/assets/recorder.sh b/assets/recorder.sh
+new file mode 100644
+index 0000000..a11dcc4
+--- /dev/null
++++ b/assets/recorder.sh
+@@ -0,0 +1,18 @@
++#!/bin/bash
++# Starts GPU Screen Recorder so that its messages, like "replay saved", show up in the top bar instead of on top of your windows.
++# Only for the recorder that this starts. Its settings stay as they are, so in KDE it looks like always
++state="${XDG_STATE_HOME:-$HOME/.local/state}/caelestia"
++mkdir -p "$state/recorder"
++cat >"$state/recorder/gsr-notify" <<EOF
++#!/bin/sh
++# Made by the Caelestia shell. Gives the message to the bar, or shows it the usual way when the shell is not running
++if flatpak-spawn --host pgrep -f '^(qs|quickshell) -c caelestia' >/dev/null 2>&1; then
++    for a; do
++        [ "\$last" = --text ] && printf '%s\n%s' "\$(date +%s)" "\$a" >"$state/recorder.txt" && exit
++        last="\$a"
++    done
++fi
++exec /app/bin/gsr-notify "\$@"
++EOF
++chmod +x "$state/recorder/gsr-notify"
++exec flatpak run --env=PATH="$state/recorder:/app/bin:/usr/bin" com.dec05eba.gpu_screen_recorder gsr-ui
 diff --git a/assets/share.py b/assets/share.py
 new file mode 100644
 index 0000000..9c21cde
@@ -4374,10 +4606,10 @@ index 0000000..2182ca6
 +    }
 +}
 diff --git a/daemons/Shortcuts.qml b/daemons/Shortcuts.qml
-index 5ddd9e4..09e7c06 100644
+index 5ddd9e4..4287bae 100644
 --- a/daemons/Shortcuts.qml
 +++ b/daemons/Shortcuts.qml
-@@ -6,6 +6,7 @@ import Caelestia.Config
+@@ -6,13 +6,38 @@ import Caelestia.Config
  import qs.components.misc
  import qs.services
  import qs.modules.nexus
@@ -4385,7 +4617,38 @@ index 5ddd9e4..09e7c06 100644
  
  Scope {
      id: root
-@@ -64,17 +65,61 @@ Scope {
+ 
+     property bool launcherInterrupted
++    readonly property var soundKeys: Sounds.keys // Wakes the soundboard up, so its keys work before you ever opened it
+     readonly property bool hasFullscreen: Hypr.hasFullscreenWindow(Hypr.focusedMonitor)
+ 
++    // The soundboard, also in games
++    Variants {
++        model: [1, 2, 3, 4, 5, 6, 7, 8, 9]
++
++        // qmllint disable unresolved-type
++        CustomShortcut {
++            // qmllint enable unresolved-type
++            required property int modelData
++
++            name: `sound${modelData}`
++            description: `Play sound ${modelData} of the soundboard`
++            onPressed: Sounds.playKey(modelData)
++        }
++    }
++
++    // qmllint disable unresolved-type
++    CustomShortcut {
++        // qmllint enable unresolved-type
++        name: "soundStop"
++        description: "Stop the sounds of the soundboard"
++        onPressed: Sounds.stop()
++    }
++
+     // qmllint disable unresolved-type
+     CustomShortcut {
+         // qmllint enable unresolved-type
+@@ -64,17 +89,61 @@ Scope {
      CustomShortcut {
          // qmllint enable unresolved-type
          name: "launcher"
@@ -4574,7 +4837,7 @@ index 76cc103..0907c06 100644
          }
      }
 diff --git a/modules/areapicker/Picker.qml b/modules/areapicker/Picker.qml
-index e7773b7..5472526 100644
+index e7773b7..e3ea4a6 100644
 --- a/modules/areapicker/Picker.qml
 +++ b/modules/areapicker/Picker.qml
 @@ -1,12 +1,14 @@
@@ -4852,9 +5115,9 @@ index e7773b7..5472526 100644
          } else {
 -            checkClientRects(x, y);
 +            area = inside(before.x + (part.includes("l") ? dx : 0), before.y + (part.includes("t") ? dy : 0), before.x + before.width + (part.includes("r") ? dx : 0), before.y + before.height + (part.includes("b") ? dy : 0));
-         }
-     }
- 
++        }
++    }
++
 +    onReleased: event => {
 +        if (event.button !== Qt.LeftButton || closeAnim.running)
 +            return;
@@ -4862,13 +5125,13 @@ index e7773b7..5472526 100644
 +            // A click next to a selection takes the window there
 +            chosen = false;
 +            aim(event.x, event.y);
-+        }
+         }
 +        if (quick)
 +            finish(loader.textOnly ? "text" : "copy");
 +        else
 +            chosen = true;
-+    }
-+
+     }
+ 
 +    onDoubleClicked: finish("copy")
 +
      focus: true
@@ -4951,7 +5214,7 @@ index e7773b7..5472526 100644
              }
          }
      }
-@@ -222,91 +307,258 @@ MouseArea {
+@@ -222,91 +307,267 @@ MouseArea {
              captureSource: root.screen
  
              onHasContentChanged: {
@@ -5094,18 +5357,28 @@ index e7773b7..5472526 100644
 +                    type: Anim.FastEffects
 +                }
 +            }
-+
+ 
+-        color: "transparent"
+-        radius: root.realRounding > 0 ? root.realRounding + root.realBorderWidth : 0
+-        border.width: root.realBorderWidth
+-        border.color: Colours.palette.m3primary
 +            Behavior on scale {
 +                Anim {
 +                    type: Anim.FastSpatial
 +                }
 +            }
-+
+ 
+-        x: selectionRect.x - root.realBorderWidth
+-        y: selectionRect.y - root.realBorderWidth
+-        implicitWidth: selectionRect.implicitWidth + root.realBorderWidth * 2
+-        implicitHeight: selectionRect.implicitHeight + root.realBorderWidth * 2
 +            MouseArea {
 +                anchors.fill: parent // Clicks between the buttons do not start a new selection
 +                hoverEnabled: true
 +            }
-+
+ 
+-        Behavior on border.color {
+-            CAnim {}
 +            Row {
 +                id: actions
 +
@@ -5130,30 +5403,20 @@ index e7773b7..5472526 100644
 +                    text: "Draw on it"
 +                    icon: "draw"
 +                }
- 
--        color: "transparent"
--        radius: root.realRounding > 0 ? root.realRounding + root.realBorderWidth : 0
--        border.width: root.realBorderWidth
--        border.color: Colours.palette.m3primary
++
 +                Act {
 +                    what: "text"
 +                    text: "Copy text"
 +                    icon: "match_case"
 +                }
- 
--        x: selectionRect.x - root.realBorderWidth
--        y: selectionRect.y - root.realBorderWidth
--        implicitWidth: selectionRect.implicitWidth + root.realBorderWidth * 2
--        implicitHeight: selectionRect.implicitHeight + root.realBorderWidth * 2
++
 +                Act {
 +                    visible: !ScreenRec.running
 +                    what: "record"
 +                    text: "Record"
 +                    icon: "videocam"
 +                }
- 
--        Behavior on border.color {
--            CAnim {}
++
 +                IconButton {
 +                    anchors.verticalCenter: parent.verticalCenter
 +                    visible: !ScreenRec.running
@@ -5161,6 +5424,15 @@ index e7773b7..5472526 100644
 +                    icon: ScreenRec.sound ? "volume_up" : "volume_off" // Whether the recording has the sound of the PC
 +                    inactiveOnColour: Colours.palette.m3onSurfaceVariant
 +                    onClicked: ScreenRec.sound = !ScreenRec.sound
++                }
++
++                IconButton {
++                    anchors.verticalCenter: parent.verticalCenter
++                    visible: !ScreenRec.running
++                    type: IconButton.Text
++                    icon: ScreenRec.mic ? "mic" : "mic_off" // Whether it has your voice
++                    inactiveOnColour: Colours.palette.m3onSurfaceVariant
++                    onClicked: ScreenRec.mic = !ScreenRec.mic
 +                }
 +
 +                IconButton {
@@ -5385,10 +5657,10 @@ index e729427..f33dd35 100644
                  }
              }
 diff --git a/modules/bar/Bar.qml b/modules/bar/Bar.qml
-index 060b4e4..3f72675 100644
+index 060b4e4..41be542 100644
 --- a/modules/bar/Bar.qml
 +++ b/modules/bar/Bar.qml
-@@ -1,204 +1,320 @@
+@@ -1,204 +1,362 @@
  pragma ComponentBehavior: Bound
  
 +// Workspaces on the left, clock in the middle, tray and status icons on the right.
@@ -5434,7 +5706,7 @@ index 060b4e4..3f72675 100644
 +            enabled: true
 +        })
 +    // Apps, each only there while it matters
-+    readonly property var appIcons: ["call", "obs", "phone", "downloads", "github"].map(id => ({
++    readonly property var appIcons: ["call", "obs", "clips", "phone", "downloads", "github"].map(id => ({
 +                id: id,
 +                enabled: true
 +            }))
@@ -5588,34 +5860,6 @@ index 060b4e4..3f72675 100644
 -                delegate: EntryWrapper {
 -                    Layout.fillHeight: true
 -                }
--            }
--            DelegateChoice {
--                roleValue: "logo"
--                delegate: EntryWrapper {
--                    OsIcon {
--                        objectName: "taskbarLogo"
--                    }
--                }
--            }
--            DelegateChoice {
--                roleValue: "workspaces"
--                delegate: EntryWrapper {
--                    Workspaces {
--                        objectName: "taskbarWorkspaces"
--                        screen: root.screen
--                        fullscreen: root.fullscreen
--                    }
--                }
--            }
--            DelegateChoice {
--                roleValue: "activeWindow"
--                delegate: EntryWrapper {
--                    ActiveWindow {
--                        objectName: "taskbarActiveWindow"
--                        bar: root
--                        monitor: Brightness.getMonitorForScreen(root.screen)
--                    }
--                }
 +            implicitHeight: root.pillHeight
 +            monitor: root.mainMonitor
 +        }
@@ -5679,10 +5923,10 @@ index 060b4e4..3f72675 100644
 +                onClicked: ScreenRec.stop()
              }
 -            DelegateChoice {
--                roleValue: "tray"
+-                roleValue: "logo"
 -                delegate: EntryWrapper {
--                    Tray {
--                        objectName: "taskbarTray"
+-                    OsIcon {
+-                        objectName: "taskbarLogo"
 -                    }
 +
 +            Row {
@@ -5700,6 +5944,68 @@ index 060b4e4..3f72675 100644
                  }
 -            }
 -            DelegateChoice {
+-                roleValue: "workspaces"
+-                delegate: EntryWrapper {
+-                    Workspaces {
+-                        objectName: "taskbarWorkspaces"
+-                        screen: root.screen
+-                        fullscreen: root.fullscreen
+-                    }
++
++                StyledText {
++                    anchors.verticalCenter: parent.verticalCenter
++                    text: ScreenRec.clock
++                    font: Tokens.font.mono.builders.medium.weight(Font.Bold).build()
++                    color: Colours.palette.m3onError
+                 }
+             }
+-            DelegateChoice {
+-                roleValue: "activeWindow"
+-                delegate: EntryWrapper {
+-                    ActiveWindow {
+-                        objectName: "taskbarActiveWindow"
+-                        bar: root
+-                        monitor: Brightness.getMonitorForScreen(root.screen)
+-                    }
+-                }
++        }
++
++        // What the recorder says, like "replay saved". A click opens the clip
++        StyledRect {
++            visible: Clips.note !== ""
++            implicitWidth: noteRow.implicitWidth + Tokens.padding.medium * 2
++            implicitHeight: root.pillHeight
++            color: Colours.palette.m3primary
++            radius: Tokens.rounding.full
++
++            StateLayer {
++                radius: parent.radius
++                disabled: !Clips.noteIsClip
++                color: Colours.palette.m3onPrimary
++                onClicked: Extra.openTool("clips")
+             }
+-            DelegateChoice {
+-                roleValue: "tray"
+-                delegate: EntryWrapper {
+-                    Tray {
+-                        objectName: "taskbarTray"
+-                    }
++
++            Row {
++                id: noteRow
++
++                anchors.centerIn: parent
++                spacing: Tokens.spacing.small
++
++                MaterialIcon {
++                    anchors.verticalCenter: parent.verticalCenter
++                    text: Clips.noteIsClip ? "movie" : "info"
++                    fill: 1
++                    color: Colours.palette.m3onPrimary
++                    fontStyle: Tokens.font.icon.medium
+                 }
+-            }
+-            DelegateChoice {
 -                roleValue: "clock"
 -                delegate: EntryWrapper {
 -                    Clock {
@@ -5708,9 +6014,11 @@ index 060b4e4..3f72675 100644
 +
 +                StyledText {
 +                    anchors.verticalCenter: parent.verticalCenter
-+                    text: ScreenRec.clock
-+                    font: Tokens.font.mono.builders.medium.weight(Font.Bold).build()
-+                    color: Colours.palette.m3onError
++                    width: Math.min(implicitWidth, 420)
++                    text: Clips.note
++                    textFormat: Text.PlainText
++                    elide: Text.ElideRight
++                    color: Colours.palette.m3onPrimary
                  }
              }
 -            DelegateChoice {
@@ -5814,6 +6122,8 @@ index 060b4e4..3f72675 100644
 +                return Discord.inCall ? "call" : "";
 +            case "obs":
 +                return !Obs.shown ? "" : Obs.status.live > 0 ? "sensors" : Obs.status.recording > 0 ? "radio_button_checked" : "videocam";
++            case "clips":
++                return Clips.fresh || root.popouts.hasCurrent && root.popouts.currentName === "clips" ? "movie" : "";
 +            case "phone":
 +                return Phone.phone ? "smartphone" : "";
 +            case "downloads":
@@ -7401,8 +7711,450 @@ index 9978521..913ab27 100644
 +        anchors.topMargin: (-implicitHeight - 5) * root.offsetScale
      }
  }
+diff --git a/modules/bar/popouts/ClipsMenu.qml b/modules/bar/popouts/ClipsMenu.qml
+new file mode 100644
+index 0000000..a73b472
+--- /dev/null
++++ b/modules/bar/popouts/ClipsMenu.qml
+@@ -0,0 +1,436 @@
++pragma ComponentBehavior: Bound
++
++// Cut a recording or replay, make it small enough for Discord or turn it into a GIF.
++import QtQuick
++import QtQuick.Layouts
++import Quickshell
++import Caelestia.Config
++import qs.components
++import qs.components.controls
++import qs.services
++
++ColumnLayout {
++    id: root
++
++    required property PopoutState popouts
++    readonly property var status: Clips.status
++    readonly property var video: status.open
++    readonly property real length: video?.seconds ?? 0
++    property real from // 0 to 1
++    property real to: 1
++    readonly property bool cut: from > 0 || to < 1
++    readonly property bool busy: !!status.work
++
++    function clock(s: real): string {
++        return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
++    }
++
++    function make(kind: string): void {
++        root.popouts.pinned = true;
++        Clips.send({
++            do: "make",
++            path: video.path,
++            start: from * length,
++            end: to * length,
++            kind: kind
++        });
++    }
++
++    function look(at: real): void {
++        Clips.send({
++            do: "frame",
++            path: video.path,
++            at: Math.min(at * length, Math.max(0, length - 0.1))
++        });
++    }
++
++    width: 420
++    spacing: 10
++    Component.onCompleted: Clips.users++
++    Component.onDestruction: {
++        Clips.users--;
++        Extra.dragging = false;
++    }
++
++    Connections {
++        function onVideoChanged(): void {
++            if (root.video?.path === root.last)
++                return;
++            root.last = root.video?.path ?? "";
++            root.from = 0;
++            root.to = 1;
++        }
++
++        target: root
++    }
++
++    property string last
++
++    MenuHead {
++        title: "Clips"
++        info: root.video ? `${root.clock(root.length)} · ${Clips.sizeOf(root.video.size)} · ${root.video.width} × ${root.video.height}` : ""
++
++        IconButton {
++            type: IconButton.Text
++            icon: "play_arrow"
++            visible: !!root.video
++            onClicked: {
++                root.popouts.hasCurrent = false;
++                Extra.run("xdg-open", root.video.path);
++            }
++        }
++
++        IconButton {
++            type: IconButton.Text
++            icon: "folder_open"
++            visible: !!root.video
++            onClicked: {
++                root.popouts.hasCurrent = false;
++                Extra.run("dolphin", "--select", root.video.path);
++            }
++        }
++    }
++
++    StyledText {
++        Layout.fillWidth: true
++        Layout.leftMargin: 6
++        visible: !root.video && root.status.clips.length === 0
++        text: "Nothing here yet. Super+Shift+R records a part of the screen, F9 saves a replay."
++        wrapMode: Text.Wrap
++        color: Colours.palette.m3onSurfaceVariant
++    }
++
++    // The picture where you drag
++    ClipRect {
++        Layout.fillWidth: true
++        visible: !!root.video
++        implicitHeight: 236
++        radius: Tokens.rounding.large
++        color: Colours.palette.m3surfaceContainer
++
++        Image {
++            anchors.fill: parent
++            source: root.status.frame ? `file://${root.status.frame}` : ""
++            fillMode: Image.PreserveAspectFit
++            asynchronous: true
++            retainWhileLoading: true
++        }
++    }
++
++    // The whole clip, with a handle at each end
++    Item {
++        id: bar
++
++        Layout.fillWidth: true
++        visible: !!root.video
++        implicitHeight: 48
++
++        ClipRect {
++            anchors.fill: parent
++            radius: Tokens.rounding.medium
++            color: Colours.palette.m3surfaceContainer
++
++            Row {
++                Repeater {
++                    model: 8
++
++                    Image {
++                        required property int index
++                        readonly property string pic: root.video?.strip[index] ?? ""
++
++                        width: bar.width / 8
++                        height: bar.height
++                        source: pic ? `file://${pic}` : ""
++                        fillMode: Image.PreserveAspectCrop
++                        asynchronous: true
++                    }
++                }
++            }
++
++            Rectangle {
++                width: bar.width * root.from
++                height: parent.height
++                color: Qt.alpha(Colours.palette.m3surface, 0.8)
++            }
++
++            Rectangle {
++                x: bar.width * root.to
++                width: bar.width - x
++                height: parent.height
++                color: Qt.alpha(Colours.palette.m3surface, 0.8)
++            }
++        }
++
++        Rectangle {
++            x: bar.width * root.from
++            width: bar.width * (root.to - root.from)
++            height: parent.height
++            radius: Tokens.rounding.medium
++            color: "transparent"
++            border.width: 2
++            border.color: Colours.palette.m3primary
++        }
++
++        Handle {
++            at: root.from
++            onDragged: v => {
++                root.from = Math.max(0, Math.min(v, root.to - Math.min(0.9, 0.3 / Math.max(0.3, root.length))));
++                root.look(root.from);
++            }
++        }
++
++        Handle {
++            at: root.to
++            onDragged: v => {
++                root.to = Math.min(1, Math.max(v, root.from + Math.min(0.9, 0.3 / Math.max(0.3, root.length))));
++                root.look(root.to);
++            }
++        }
++    }
++
++    RowLayout {
++        Layout.fillWidth: true
++        Layout.leftMargin: 6
++        Layout.rightMargin: 6
++        visible: !!root.video
++
++        StyledText {
++            Layout.fillWidth: true
++            text: root.clock(root.from * root.length)
++            font: Tokens.font.body.small
++            color: Colours.palette.m3onSurfaceVariant
++        }
++
++        StyledText {
++            text: root.cut ? `Keeps ${root.clock((root.to - root.from) * root.length)}` : "Drag the ends to cut it"
++            font: Tokens.font.body.small
++            color: root.cut ? Colours.palette.m3primary : Colours.palette.m3outline
++        }
++
++        StyledText {
++            Layout.fillWidth: true
++            horizontalAlignment: Text.AlignRight
++            text: root.clock(root.to * root.length)
++            font: Tokens.font.body.small
++            color: Colours.palette.m3onSurfaceVariant
++        }
++    }
++
++    RowLayout {
++        Layout.fillWidth: true
++        visible: !!root.video && !root.busy
++        spacing: 6
++
++        Make {
++            text: "Save the cut"
++            icon: "content_cut"
++            enabled: root.cut
++            opacity: enabled ? 1 : 0.4
++            onClicked: root.make("cut")
++        }
++
++        Make {
++            text: "For Discord"
++            icon: "compress"
++            inactiveColour: Colours.palette.m3primary
++            inactiveOnColour: Colours.palette.m3onPrimary
++            onClicked: root.make("discord")
++        }
++
++        Make {
++            text: "GIF"
++            icon: "gif_box"
++            onClicked: root.make("gif")
++        }
++    }
++
++    RowCard {
++        visible: root.busy
++
++        ColumnLayout {
++            Layout.fillWidth: true
++            spacing: 6
++
++            StyledText {
++                text: `Working on it, ${Math.round((root.status.work?.done ?? 0) * 100)}%`
++                font: Tokens.font.body.small
++            }
++
++            StyledRect {
++                id: track
++
++                Layout.fillWidth: true
++                implicitHeight: 4
++                radius: 2
++                color: Colours.palette.m3surfaceContainerHighest
++
++                StyledRect {
++                    width: track.width * (root.status.work?.done ?? 0)
++                    height: 4
++                    radius: 2
++                    color: Colours.palette.m3primary
++                }
++            }
++        }
++
++        IconButton {
++            type: IconButton.Text
++            icon: "close"
++            onClicked: Clips.send({
++                do: "stop"
++            })
++        }
++    }
++
++    RowCard {
++        visible: !!root.status.result && !root.busy
++
++        MaterialIcon {
++            text: "check_circle"
++            color: Colours.palette.m3primary
++        }
++
++        ColumnLayout {
++            Layout.fillWidth: true
++            spacing: 0
++
++            StyledText {
++                text: `Done, ${Clips.sizeOf(root.status.result?.size ?? 0)}`
++            }
++
++            StyledText {
++                text: "Copied, paste it with Ctrl+V"
++                font: Tokens.font.body.small
++                color: Colours.palette.m3onSurfaceVariant
++            }
++        }
++
++        IconButton {
++            type: IconButton.Text
++            icon: "play_arrow"
++            onClicked: Extra.run("xdg-open", root.status.result.path)
++        }
++
++        IconButton {
++            type: IconButton.Text
++            icon: "folder_open"
++            onClicked: Extra.run("dolphin", "--select", root.status.result.path)
++        }
++    }
++
++    StyledText {
++        Layout.fillWidth: true
++        Layout.leftMargin: 6
++        visible: text !== ""
++        text: root.status.error
++        wrapMode: Text.Wrap
++        color: Colours.palette.m3error
++    }
++
++    StyledText {
++        Layout.leftMargin: 6
++        Layout.topMargin: 6
++        visible: root.status.clips.length > 1
++        text: "Newest"
++        font: Tokens.font.title.builders.small.weight(Font.Medium).build()
++    }
++
++    Repeater {
++        model: ScriptModel {
++            values: root.status.clips.slice(0, 4).map(c => c.path)
++        }
++
++        RowCard {
++            id: clip
++
++            required property string modelData
++            readonly property var info: root.status.clips.find(c => c.path === modelData) ?? null
++            readonly property bool current: root.video?.path === modelData
++
++            visible: root.status.clips.length > 1
++            implicitHeight: 40
++            color: current ? Colours.palette.m3surfaceContainerHighest : Colours.palette.m3surfaceContainer
++
++            MaterialIcon {
++                text: "movie"
++                color: Colours.palette.m3onSurfaceVariant
++            }
++
++            StyledText {
++                Layout.fillWidth: true
++                text: clip.info?.name ?? ""
++                textFormat: Text.PlainText
++                elide: Text.ElideMiddle
++                font: Tokens.font.body.small
++            }
++
++            StyledText {
++                Layout.rightMargin: 6
++                text: Clips.sizeOf(clip.info?.size ?? 0)
++                font: Tokens.font.body.small
++                color: Colours.palette.m3onSurfaceVariant
++            }
++
++            StateLayer {
++                parent: clip
++                anchors.fill: parent
++                radius: clip.radius
++                disabled: root.busy
++                onClicked: {
++                    root.popouts.pinned = true;
++                    Clips.send({
++                        do: "open",
++                        path: clip.modelData
++                    });
++                }
++            }
++        }
++    }
++
++    component Make: IconTextButton {
++        Layout.fillWidth: true
++        Layout.preferredWidth: 1
++        verticalPadding: Tokens.padding.small
++        inactiveColour: Colours.palette.m3surfaceContainerHigh
++        inactiveOnColour: Colours.palette.m3onSurface
++    }
++
++    component Handle: Item {
++        id: handle
++
++        required property real at
++
++        signal dragged(v: real)
++
++        x: bar.width * at - width / 2
++        width: 24
++        height: bar.height
++
++        Rectangle {
++            anchors.centerIn: parent
++            width: grab.pressed || grab.containsMouse ? 10 : 8
++            height: 30
++            radius: width / 2
++            color: Colours.palette.m3primary
++        }
++
++        MouseArea {
++            id: grab
++
++            anchors.fill: parent
++            hoverEnabled: true
++            preventStealing: true
++            cursorShape: Qt.SizeHorCursor
++            onPressed: {
++                root.popouts.pinned = true;
++                Extra.dragging = true;
++            }
++            onReleased: Extra.dragging = false
++            onCanceled: Extra.dragging = false
++            onPositionChanged: e => {
++                if (pressed)
++                    handle.dragged(mapToItem(bar, e.x, 0).x / bar.width);
++            }
++        }
++    }
++}
 diff --git a/modules/bar/popouts/Content.qml b/modules/bar/popouts/Content.qml
-index 86ec53f..299b728 100644
+index 86ec53f..14f2ab0 100644
 --- a/modules/bar/popouts/Content.qml
 +++ b/modules/bar/popouts/Content.qml
 @@ -15,10 +15,8 @@ Item {
@@ -7418,7 +8170,7 @@ index 86ec53f..299b728 100644
  
      implicitWidth: currentPopout ? currentPopout.implicitWidth + Tokens.padding.large * 2 : 0
      implicitHeight: currentPopout ? currentPopout.implicitHeight + Tokens.padding.large * 2 : 0
-@@ -114,6 +112,100 @@ Item {
+@@ -114,6 +112,107 @@ Item {
              }
          }
  
@@ -7453,6 +8205,13 @@ index 86ec53f..299b728 100644
 +        Popout {
 +            name: "sounds"
 +            sourceComponent: SoundsMenu {
++                popouts: root.popouts
++            }
++        }
++
++        Popout {
++            name: "clips"
++            sourceComponent: ClipsMenu {
 +                popouts: root.popouts
 +            }
 +        }
@@ -7519,7 +8278,7 @@ index 86ec53f..299b728 100644
          Popout {
              name: "kblayout"
              sourceComponent: KbLayout {}
-@@ -134,7 +226,7 @@ Item {
+@@ -134,7 +233,7 @@ Item {
  
                  required property SystemTrayItem modelData
  
@@ -7528,7 +8287,7 @@ index 86ec53f..299b728 100644
                  sourceComponent: trayMenuComp
  
                  Connections {
-@@ -160,6 +252,35 @@ Item {
+@@ -160,6 +259,35 @@ Item {
          }
      }
  
@@ -7564,7 +8323,7 @@ index 86ec53f..299b728 100644
      component Popout: Loader {
          id: popout
  
-@@ -167,7 +288,9 @@ Item {
+@@ -167,7 +295,9 @@ Item {
          readonly property bool shouldBeActive: root.popouts.currentName === name
          property bool ready: true
  
@@ -7575,7 +8334,7 @@ index 86ec53f..299b728 100644
  
          opacity: 0
          active: false
-@@ -190,7 +313,7 @@ Item {
+@@ -190,7 +320,7 @@ Item {
                  SequentialAnimation {
                      Anim {
                          property: "opacity"
@@ -9452,10 +10211,10 @@ index 0000000..7d6e354
 +}
 diff --git a/modules/bar/popouts/SoundsMenu.qml b/modules/bar/popouts/SoundsMenu.qml
 new file mode 100644
-index 0000000..5bb2a30
+index 0000000..eadc821
 --- /dev/null
 +++ b/modules/bar/popouts/SoundsMenu.qml
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,324 @@
 +pragma ComponentBehavior: Bound
 +
 +// The soundboard. A click plays a sound, another click stops it.
@@ -9473,6 +10232,7 @@ index 0000000..5bb2a30
 +
 +    required property PopoutState popouts
 +    readonly property var status: Sounds.status
++    property string choosing // The sound that gets another key
 +    property var often: ({}) // Taken once, so nothing moves while you click
 +    readonly property var shown: {
 +        const words = search.text.toLowerCase().split(/\s+/).filter(w => w);
@@ -9566,12 +10326,40 @@ index 0000000..5bb2a30
 +                    StateLayer {
 +                        radius: parent.radius
 +                        color: sound.plays ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
-+                        onClicked: Sounds.play(sound.modelData)
++                        acceptedButtons: Qt.LeftButton | Qt.RightButton
++                        onClicked: e => {
++                            if (e.button === Qt.RightButton) {
++                                root.popouts.pinned = true;
++                                root.choosing = root.choosing === sound.modelData ? "" : sound.modelData;
++                            } else {
++                                Sounds.play(sound.modelData);
++                            }
++                        }
++                    }
++
++                    // Its key
++                    StyledText {
++                        x: 9
++                        y: 4
++                        text: Sounds.keys ? Sounds.keyOf(sound.modelData) : ""
++                        font: Tokens.font.label.small
++                        color: sound.plays ? Colours.palette.m3onPrimary : Colours.palette.m3outline
++                    }
++
++                    StyledRect {
++                        anchors.fill: parent
++                        visible: root.choosing === sound.modelData
++                        radius: parent.radius
++                        color: "transparent"
++                        border.width: 2
++                        border.color: Colours.palette.m3primary
 +                    }
 +
 +                    StyledText {
 +                        anchors.fill: parent
 +                        anchors.margins: 4
++                        anchors.leftMargin: 18 // Its key is there
++                        anchors.rightMargin: 18
 +                        text: sound.info?.name ?? ""
 +                        textFormat: Text.PlainText
 +                        wrapMode: Text.Wrap
@@ -9585,6 +10373,42 @@ index 0000000..5bb2a30
 +                }
 +            }
 +        }
++    }
++
++    RowLayout {
++        Layout.fillWidth: true
++        visible: root.choosing !== ""
++        spacing: 4
++
++        Repeater {
++            model: 9
++
++            TextButton {
++                required property int index
++                readonly property bool mine: Sounds.keyOf(root.choosing) === String(index + 1)
++
++                Layout.fillWidth: true
++                Layout.preferredWidth: 1
++                text: index + 1
++                inactiveColour: mine ? Colours.palette.m3primary : Colours.palette.m3surfaceContainerHigh
++                inactiveOnColour: mine ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
++                onClicked: {
++                    Sounds.setKey(root.choosing, mine ? 0 : index + 1);
++                    root.choosing = "";
++                }
++            }
++        }
++    }
++
++    StyledText {
++        Layout.fillWidth: true
++        Layout.leftMargin: 4
++        visible: root.status.sounds.length > 0
++        text: root.choosing ? `Which key plays "${root.status.sounds.find(s => s.path === root.choosing)?.name ?? ""}"?` : "Ctrl+Alt+1 to 9 plays them anywhere, 0 stops. Right-click a sound to change its key."
++        textFormat: Text.PlainText
++        wrapMode: Text.Wrap
++        font: Tokens.font.body.small
++        color: Colours.palette.m3outline
 +    }
 +
 +    StyledText {
@@ -11468,7 +12292,7 @@ index 0000000..2b9a1dd
 +}
 diff --git a/modules/clipboard/Keys.qml b/modules/clipboard/Keys.qml
 new file mode 100644
-index 0000000..d33a862
+index 0000000..397ea62
 --- /dev/null
 +++ b/modules/clipboard/Keys.qml
 @@ -0,0 +1,301 @@
@@ -11531,7 +12355,7 @@ index 0000000..d33a862
 +            {
 +                title: "Sound",
 +                icon: "volume_up",
-+                rows: [["Super+Shift+M", "Mute"], ["Shift+Volume keys", "Change it in small steps", "1 xf86audioraisevolume"], ["Ctrl+Super+Space", "Play or pause"], ["F12", "Deafen in Discord"]]
++                rows: [["Super+Shift+M", "Mute"], ["Shift+Volume keys", "Change it in small steps", "1 xf86audioraisevolume"], ["Ctrl+Super+Space", "Play or pause"], ["Ctrl+Alt+1 – 9", "Play a sound", "12 code:10"], ["Ctrl+Alt+0", "Stop the sounds", "12 code:19"], ["F12", "Deafen in Discord"]]
 +            },
 +            {
 +                title: "Help",
@@ -12169,10 +12993,10 @@ index 0000000..b84f38d
 +}
 diff --git a/modules/dashboard/AgentsTab.qml b/modules/dashboard/AgentsTab.qml
 new file mode 100644
-index 0000000..d59f760
+index 0000000..1c60f71
 --- /dev/null
 +++ b/modules/dashboard/AgentsTab.qml
-@@ -0,0 +1,474 @@
+@@ -0,0 +1,475 @@
 +pragma ComponentBehavior: Bound
 +
 +// Claude Code and Codex: the chats on the left, the open one on the right with a box to answer in.
@@ -12377,8 +13201,9 @@ index 0000000..d59f760
 +                    StyledText {
 +                        id: used
 +
-+                        // Claude only looks this up when somebody opens /usage
-+                        text: `${use.modelData.name} ${Math.round(use.modelData.used)}%${use.modelData.at && root.now - use.modelData.at > 600000 ? `, ${root.age(use.modelData.at)} ago` : ""}`
++                        // Claude only looks this up when somebody opens /usage, so an old number is dimmed
++                        opacity: use.modelData.at && root.now - use.modelData.at > 600000 ? 0.6 : 1
++                        text: `${use.modelData.name} ${Math.round(use.modelData.used)}%`
 +                        font: Tokens.font.label.medium
 +                        color: use.colour
 +                    }
@@ -12714,12 +13539,52 @@ index b5abdbb..5b8ee70 100644
              Component {
                  id: performanceComponent
  
+diff --git a/modules/dashboard/Dash.qml b/modules/dashboard/Dash.qml
+index 76cf5c2..9c5a971 100644
+--- a/modules/dashboard/Dash.qml
++++ b/modules/dashboard/Dash.qml
+@@ -20,7 +20,7 @@ GridLayout {
+         Layout.preferredWidth: Tokens.sizes.dashboard.userWidth
+         Layout.fillHeight: true
+ 
+-        radius: Tokens.rounding.extraLarge
++        radius: Tokens.rounding.large
+ 
+         User {
+             id: user
+@@ -36,7 +36,7 @@ GridLayout {
+         Layout.preferredWidth: Tokens.sizes.dashboard.weatherWidth
+         Layout.preferredHeight: weather.implicitHeight
+ 
+-        radius: Tokens.rounding.extraLarge * 1.5
++        radius: Tokens.rounding.large
+ 
+         SmallWeather {
+             id: weather
+@@ -62,7 +62,7 @@ GridLayout {
+         Layout.fillWidth: true
+         Layout.preferredHeight: calendar.implicitHeight
+ 
+-        radius: Tokens.rounding.extraLarge
++        radius: Tokens.rounding.large
+ 
+         Calendar {
+             id: calendar
+@@ -91,7 +91,7 @@ GridLayout {
+         Layout.preferredWidth: media.implicitWidth
+         Layout.fillHeight: true
+ 
+-        radius: Tokens.rounding.extraLarge * 2
++        radius: Tokens.rounding.large
+ 
+         Media {
+             id: media
 diff --git a/modules/dashboard/GamesTab.qml b/modules/dashboard/GamesTab.qml
 new file mode 100644
-index 0000000..cd12ba2
+index 0000000..9e1b62e
 --- /dev/null
 +++ b/modules/dashboard/GamesTab.qml
-@@ -0,0 +1,616 @@
+@@ -0,0 +1,632 @@
 +pragma ComponentBehavior: Bound
 +
 +// Recent games from Steam and Heroic and the ones in ~/.config/caelestia/games.json, the launchers and GPU Screen Recorder.
@@ -12853,7 +13718,7 @@ index 0000000..cd12ba2
 +                        anchors.bottom: parent.bottom
 +                        anchors.bottomMargin: 10
 +                        text: launcher.modelData[1]
-+                        font: Tokens.font.label.medium
++                        font: Tokens.font.label.small
 +                    }
 +                }
 +            }
@@ -13067,17 +13932,33 @@ index 0000000..cd12ba2
 +
 +                Item {
 +                    width: parent.width
-+                    height: clipsTitle.implicitHeight
++                    height: Math.max(clipsTitle.implicitHeight, cutClips.implicitHeight)
 +
 +                    StyledText {
 +                        id: clipsTitle
 +
++                        anchors.verticalCenter: parent.verticalCenter
 +                        text: "Clips"
 +                        font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
 +                    }
 +
-+                    StyledText {
++                    TextButton {
++                        id: cutClips
++
 +                        anchors.right: parent.right
++                        anchors.verticalCenter: parent.verticalCenter
++                        text: "Cut or share"
++                        inactiveColour: Colours.palette.m3surfaceContainerHighest
++                        inactiveOnColour: Colours.palette.m3onSurface
++                        onClicked: {
++                            root.screenState.dashboard = false;
++                            Extra.openTool("clips");
++                        }
++                    }
++
++                    StyledText {
++                        anchors.right: cutClips.left
++                        anchors.rightMargin: Tokens.spacing.medium
 +                        anchors.verticalCenter: parent.verticalCenter
 +                        text: root.recording.includes("record") ? "Recording" : root.replay ? "Replay buffer is on" : "Replay buffer is off"
 +                        color: root.recording.includes("record") ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
@@ -13351,9 +14232,18 @@ index b135fd0..4d9c74d 100644
      implicitHeight: Tokens.sizes.dashboard.mediaTabHeight
  
 diff --git a/modules/dashboard/Performance.qml b/modules/dashboard/Performance.qml
-index f87323a..233b386 100644
+index f87323a..f8289c5 100644
 --- a/modules/dashboard/Performance.qml
 +++ b/modules/dashboard/Performance.qml
+@@ -74,7 +74,7 @@ Item {
+                     sourceComponent: HeroCard {
+                         icon: "memory"
+                         label: Tr.tr("CPU")
+-                        subLabel: Cpu.name
++                        subLabel: Cpu.name.replace(/\s+\d+-(Core.*)?$/i, "")
+                         usage: Cpu.percentage
+                         temperature: Cpu.temperature
+                         accent: Colours.palette.m3primary
 @@ -130,6 +130,34 @@ Item {
                      sourceComponent: MemoryCard {}
                  }
@@ -13390,7 +14280,7 @@ index f87323a..233b386 100644
  
          WrappedLoader {
 diff --git a/modules/dashboard/WeatherTab.qml b/modules/dashboard/WeatherTab.qml
-index 20420c4..861721c 100644
+index 20420c4..fb4b921 100644
 --- a/modules/dashboard/WeatherTab.qml
 +++ b/modules/dashboard/WeatherTab.qml
 @@ -1,3 +1,6 @@
@@ -13473,7 +14363,7 @@ index 20420c4..861721c 100644
 -                    color: Colours.palette.m3onSurface
 +            Layout.fillHeight: true
 +            implicitWidth: 300
-+            radius: Tokens.rounding.extraLarge
++            radius: Tokens.rounding.large
 +            color: Colours.tPalette.m3surfaceContainer
 +            clip: true
 +
@@ -13711,7 +14601,7 @@ index 20420c4..861721c 100644
 -                    implicitHeight: forecastItemColumn.implicitHeight + Tokens.padding.medium * 2
 +                Layout.fillWidth: true
 +                implicitHeight: 178
-+                radius: Tokens.rounding.extraLarge
++                radius: Tokens.rounding.large
 +                color: Colours.tPalette.m3surfaceContainer
 +                clip: true
 +
@@ -13837,7 +14727,7 @@ index 20420c4..861721c 100644
 +            StyledRect {
 +                Layout.fillWidth: true
 +                Layout.fillHeight: true
-+                radius: Tokens.rounding.extraLarge
++                radius: Tokens.rounding.large
 +                color: Colours.tPalette.m3surfaceContainer
  
 -        property string icon
@@ -15125,6 +16015,58 @@ index 0000000..4d9eb29
 +        }
 +    }
 +}
+diff --git a/modules/dashboard/performance/HeroCard.qml b/modules/dashboard/performance/HeroCard.qml
+index 3798817..af5c0a1 100644
+--- a/modules/dashboard/performance/HeroCard.qml
++++ b/modules/dashboard/performance/HeroCard.qml
+@@ -19,7 +19,7 @@ StyledRect {
+     required property real temperature
+ 
+     color: Colours.tPalette.m3surfaceContainer
+-    radius: Tokens.rounding.extraLarge
++    radius: Tokens.rounding.large
+ 
+     implicitWidth: Tokens.sizes.dashboard.perfHeroCardWidth
+     implicitHeight: Math.max(tempProg.implicitHeight + detailsRow.implicitHeight + Tokens.spacing.large, usageShape.implicitHeight + usageLabel.implicitHeight) + Tokens.padding.large * 2
+diff --git a/modules/dashboard/performance/MemoryCard.qml b/modules/dashboard/performance/MemoryCard.qml
+index 61c6377..69e62c3 100644
+--- a/modules/dashboard/performance/MemoryCard.qml
++++ b/modules/dashboard/performance/MemoryCard.qml
+@@ -14,7 +14,7 @@ StyledRect {
+     readonly property color accent: Colours.palette.m3tertiary
+ 
+     color: Colours.tPalette.m3surfaceContainer
+-    radius: Tokens.rounding.medium
++    radius: Tokens.rounding.large
+ 
+     implicitWidth: layout.implicitWidth + Tokens.padding.extraLargeIncreased * 2
+     implicitHeight: layout.implicitHeight + Tokens.padding.large * 2
+diff --git a/modules/dashboard/performance/NetworkCard.qml b/modules/dashboard/performance/NetworkCard.qml
+index 67857d0..67b7138 100644
+--- a/modules/dashboard/performance/NetworkCard.qml
++++ b/modules/dashboard/performance/NetworkCard.qml
+@@ -11,7 +11,7 @@ StyledRect {
+     id: root
+ 
+     color: Colours.tPalette.m3surfaceContainer
+-    radius: Tokens.rounding.extraLarge
++    radius: Tokens.rounding.large
+ 
+     implicitWidth: Tokens.sizes.dashboard.perfNetworkCardWidth
+     implicitHeight: Tokens.sizes.dashboard.perfNetworkCardHeight
+diff --git a/modules/dashboard/performance/StorageCard.qml b/modules/dashboard/performance/StorageCard.qml
+index 482a544..cb321b8 100644
+--- a/modules/dashboard/performance/StorageCard.qml
++++ b/modules/dashboard/performance/StorageCard.qml
+@@ -16,7 +16,7 @@ StyledRect {
+     readonly property real percentage: Storage.primaryDisk?.perc ?? 0
+ 
+     color: Colours.tPalette.m3surfaceContainer
+-    radius: Tokens.rounding.extraExtraLarge
++    radius: Tokens.rounding.large
+ 
+     implicitWidth: layout.implicitWidth + layout.anchors.margins * 2
+     implicitHeight: layout.implicitHeight + Tokens.padding.large * 2
 diff --git a/modules/dock/Dock.qml b/modules/dock/Dock.qml
 new file mode 100644
 index 0000000..feb2a69
@@ -19253,6 +20195,104 @@ index 0000000..96cefa0
 +        }
 +    }
 +}
+diff --git a/services/Clips.qml b/services/Clips.qml
+new file mode 100644
+index 0000000..2a03e4c
+--- /dev/null
++++ b/services/Clips.qml
+@@ -0,0 +1,92 @@
++// Recordings and replays: what the recorder says, and cutting and shrinking them. The work happens in assets/clips.py
++pragma Singleton
++
++import QtQuick
++import Quickshell
++import Quickshell.Io
++import qs.components.misc
++import qs.services
++import qs.utils
++
++Singleton {
++    id: root
++
++    property int users
++    property string note // Shown in the bar for a moment
++    property bool noteIsClip
++    property bool fresh // There is a new one, so its icon is in the bar
++    property var status: ({
++            clips: [],
++            open: null,
++            frame: "",
++            work: null,
++            result: null,
++            error: ""
++        })
++
++    function say(text: string, clip: bool): void {
++        note = text;
++        noteIsClip = clip;
++        noteTimer.restart();
++        if (clip) {
++            fresh = true;
++            freshTimer.restart();
++        }
++    }
++
++    function send(command: var): void {
++        helper.send(command);
++    }
++
++    function sizeOf(bytes: real): string {
++        return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e7 ? `${Math.round(bytes / 1e6)} MB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1000)} kB`;
++    }
++
++    Timer {
++        id: noteTimer
++
++        interval: 6000
++        onTriggered: root.note = ""
++    }
++
++    Timer {
++        id: freshTimer
++
++        interval: 600000
++        onTriggered: root.fresh = false
++    }
++
++    // A recording of a part of the screen is done
++    Connections {
++        function onRunningChanged(): void {
++            if (!ScreenRec.running) {
++                root.fresh = true;
++                freshTimer.restart();
++            }
++        }
++
++        target: ScreenRec
++    }
++
++    // Written by assets/recorder.sh: the time, then the message
++    FileView {
++        path: `${Paths.state}/recorder.txt`
++        printErrors: false
++        watchChanges: true
++        onFileChanged: reload()
++        onLoaded: {
++            const lines = text().split("\n");
++            const message = lines.slice(1).join(" ").trim();
++            if (message && Math.abs(Date.now() / 1000 - Number(lines[0])) < 5)
++                root.say(message, /saved/i.test(message) && !/screenshot|not saved/i.test(message));
++        }
++    }
++
++    Helper {
++        id: helper
++
++        script: "clips.py"
++        wanted: root.users > 0 || !!root.status.work
++        onHeard: news => root.status = news
++    }
++}
 diff --git a/services/Discord.qml b/services/Discord.qml
 new file mode 100644
 index 0000000..6c888b3
@@ -21378,10 +22418,10 @@ index 0000000..ff0f871
 +}
 diff --git a/services/ScreenRec.qml b/services/ScreenRec.qml
 new file mode 100644
-index 0000000..c5ecdc2
+index 0000000..9522f64
 --- /dev/null
 +++ b/services/ScreenRec.qml
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,46 @@
 +// Records a part of the screen, started from the screenshot tool. The work happens in assets/record.sh
 +pragma Singleton
 +
@@ -21397,13 +22437,14 @@ index 0000000..c5ecdc2
 +    property real since // When it started, in seconds. 0: nothing records
 +    readonly property bool running: since > 0
 +    property bool sound: true
++    property bool mic // Off until you want it
 +    readonly property string clock: {
 +        const s = Math.max(0, Math.floor(Time.date.getTime() / 1000 - since));
 +        return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 +    }
 +
 +    function start(x: int, y: int, w: int, h: int): void {
-+        Quickshell.execDetached(["bash", Quickshell.shellPath("assets/record.sh"), "start", `${w}x${h}+${x}+${y}`, sound ? "yes" : "no"]);
++        Quickshell.execDetached(["bash", Quickshell.shellPath("assets/record.sh"), "start", `${w}x${h}+${x}+${y}`, [sound ? "default_output" : "", mic ? "default_input" : ""].filter(s => s).join("|")]);
 +    }
 +
 +    function stop(): void {
@@ -21496,10 +22537,10 @@ index 0000000..6dba371
 +}
 diff --git a/services/Sounds.qml b/services/Sounds.qml
 new file mode 100644
-index 0000000..14fbdf1
+index 0000000..5ef5a07
 --- /dev/null
 +++ b/services/Sounds.qml
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,145 @@
 +// The soundboard: your Soundux sounds, for you and for the apps you choose
 +pragma Singleton
 +
@@ -21523,6 +22564,56 @@ index 0000000..14fbdf1
 +    property real others: 0.7
 +    property var apps: [] // Who hears them. Nobody but you until you choose
 +    property var plays: ({}) // How often you used each one
++    property var keys: null // Key 1 to 9: its sound. Null until the first sounds were found
++    property bool poked // A key was pressed while the menu is closed
++    property bool looked
++
++    // Ctrl+Alt+1 to 9
++    function playKey(n: int): void {
++        const path = keys?.[n];
++        if (!path) {
++            Clips.say(`No sound on key ${n}`, false);
++            return;
++        }
++        poked = true;
++        pokeTimer.restart();
++        play(path);
++    }
++
++    function setKey(path: string, n: int): void {
++        const next = {};
++        for (const k in keys ?? {}) {
++            if (keys[k] !== path && Number(k) !== n)
++                next[k] = keys[k];
++        }
++        if (n > 0)
++            next[n] = path;
++        keys = next;
++        save();
++    }
++
++    function keyOf(path: string): string {
++        return Object.keys(keys ?? {}).find(k => keys[k] === path) ?? "";
++    }
++
++    // The first time, your favourites and the ones you use most get the keys
++    function giveKeys(): void {
++        looked = true;
++        if (keys !== null || !status.sounds.length)
++            return;
++        const best = [...status.sounds].sort((a, b) => (b.star - a.star) || ((plays[b.path] ?? 0) - (plays[a.path] ?? 0)) || a.name.localeCompare(b.name));
++        const next = {};
++        best.slice(0, 9).forEach((s, i) => next[i + 1] = s.path);
++        keys = next;
++        save();
++    }
++
++    Timer {
++        id: pokeTimer
++
++        interval: 5000
++        onTriggered: root.poked = false
++    }
 +
 +    function play(path: string): void {
 +        if (!status.playing.includes(path)) {
@@ -21560,7 +22651,8 @@ index 0000000..14fbdf1
 +            mine: mine,
 +            others: others,
 +            apps: apps,
-+            plays: plays
++            plays: plays,
++            keys: keys
 +        }));
 +    }
 +
@@ -21579,6 +22671,7 @@ index 0000000..14fbdf1
 +            others = saved.others ?? others;
 +            apps = saved.apps ?? [];
 +            plays = saved.plays ?? {};
++            keys = saved.keys ?? null;
 +        } catch (e) {} // Nothing saved yet
 +    }
 +
@@ -21586,8 +22679,11 @@ index 0000000..14fbdf1
 +        id: helper
 +
 +        script: "sounds.py"
-+        wanted: root.users > 0 || root.status.playing.length > 0
-+        onHeard: news => root.status = news
++        wanted: root.users > 0 || root.status.playing.length > 0 || root.poked || (root.keys === null && !root.looked)
++        onHeard: news => {
++            root.status = news;
++            root.giveKeys();
++        }
 +    }
 +}
 diff --git a/services/Spotify.qml b/services/Spotify.qml

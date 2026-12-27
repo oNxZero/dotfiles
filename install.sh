@@ -202,7 +202,7 @@ PC="$(MONITORS="$MONITORS" MAIN="$MAIN" TOP="$TOP" SIDES="$SIDES" FLIPPED="$FLIP
 import json, os
 e = os.environ
 cmds = {"Steam": "sleep 3 && steam -silent", "Discord": "flatpak run com.discordapp.Discord --start-minimized", "Spotify": "flatpak run com.spotify.Client",
-        "Easy Effects": "easyeffects --gapplication-service", "Nextcloud": "sleep 3 && nextcloud --background", "GPU Screen Recorder": "flatpak run com.dec05eba.gpu_screen_recorder gsr-ui"}
+        "Easy Effects": "easyeffects --gapplication-service", "Nextcloud": "sleep 3 && nextcloud --background", "GPU Screen Recorder": "bash $HOME/.config/quickshell/caelestia/assets/recorder.sh"}
 mons = [[n, int(w), int(h), int(hz)] for n, w, h, hz in (l.split("|") for l in e["MONITORS"].splitlines() if l)]
 print(json.dumps({
     "monitors": mons, "main": e["MAIN"], "top": e["TOP"],
