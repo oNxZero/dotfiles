@@ -16880,10 +16880,10 @@ index 47ad068..9f735b2 100644
          intersection: Intersection.Subtract
 diff --git a/modules/dropspot/DropSpot.qml b/modules/dropspot/DropSpot.qml
 new file mode 100644
-index 0000000..75a561d
+index 0000000..7642b18
 --- /dev/null
 +++ b/modules/dropspot/DropSpot.qml
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,23 @@
 +// The outline that shows where a window will land while you drag it. Hyprland moves it (hypr/hyprland/keybinds.lua) and tiles it like
 +// any other window, so the others make room for it. The rest of the time it waits on a hidden desktop.
 +import QtQuick
@@ -16900,6 +16900,7 @@ index 0000000..75a561d
 +
 +    Rectangle {
 +        anchors.fill: parent
++        anchors.margins: 2 // Hyprland stretches the outermost pixels while the size changes. See-through ones stay invisible
 +        radius: Hypr.options["decoration:rounding"] ?? 15
 +        color: Qt.alpha(Colours.palette.m3primary, 0.12)
 +        border.width: 2
