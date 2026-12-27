@@ -14625,10 +14625,10 @@ index 0000000..4d9eb29
 +}
 diff --git a/modules/dock/Dock.qml b/modules/dock/Dock.qml
 new file mode 100644
-index 0000000..d72d54d
+index 0000000..feb2a69
 --- /dev/null
 +++ b/modules/dock/Dock.qml
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,363 @@
 +pragma ComponentBehavior: Bound
 +
 +// The taskbar: start menu button, pinned apps and open windows.
@@ -14657,6 +14657,7 @@ index 0000000..d72d54d
 +    property real aimX: width / 2
 +    property bool edgeHovered
 +    property bool lingering
++    property bool calm // The start menu is big, so it comes and goes without the bounce of the small popups
 +
 +    readonly property list<string> keys: [...Extra.pins.filter(p => Extra.entryFor(p) || Extra.groups[p]), ...Object.keys(Extra.groups).filter(k => !Extra.pins.includes(k))]
 +    property list<string> drawn // The same, plus apps that are just shrinking away
@@ -14681,7 +14682,13 @@ index 0000000..d72d54d
 +    readonly property bool shouldBeActive: enabledHere && !fullscreen && !screenState.launcher && (!covered || lingering || mode !== "")
 +    property real offsetScale: shouldBeActive ? 0 : 1
 +
++    function toggleStart(): void {
++        calm = true;
++        mode = mode === "start" ? "" : "start";
++    }
++
 +    function aim(key: string, x: real, what: string): void {
++        calm = false;
 +        aimKey = key;
 +        aimX = x;
 +        mode = what;
@@ -14722,12 +14729,23 @@ index 0000000..d72d54d
 +    visible: offsetScale < 1
 +    anchors.bottomMargin: (-implicitHeight - 5) * offsetScale
 +    implicitHeight: 54
-+    // Widens under a popup, so the popup always grows out of it
-+    implicitWidth: headWidth + Math.max(0, popup.bodyWidth + 80 - headWidth) * popup.slide
++    // Widens under a popup, so the popup always grows out of it. The start menu comes up behind it instead
++    implicitWidth: headWidth + Math.max(0, popup.bodyWidth + 80 - headWidth) * popup.slide * (1 - popup.sole)
 +    opacity: 1 - offsetScale
 +
 +    Behavior on offsetScale {
-+        Anim {}
++        Anim {
++            type: root.calm ? Anim.SlowEffects : Anim.DefaultSpatial
++        }
++    }
++
++    Connections {
++        function onOpenChanged(): void {
++            if (!root.popup.open)
++                root.calm = false;
++        }
++
++        target: root.popup
 +    }
 +
 +    Timer {
@@ -14753,7 +14771,7 @@ index 0000000..d72d54d
 +    Connections {
 +        function onStartMenuRequested(): void {
 +            if (root.enabledHere && !root.fullscreen)
-+                root.mode = root.mode === "start" ? "" : "start";
++                root.toggleStart();
 +        }
 +
 +        target: Extra
@@ -14791,7 +14809,7 @@ index 0000000..d72d54d
 +                color: root.mode === "start" ? Colours.palette.m3surfaceContainerHighest : "transparent"
 +
 +                StateLayer {
-+                    onClicked: root.mode = root.mode === "start" ? "" : "start"
++                    onClicked: root.toggleStart()
 +                }
 +
 +                ColouredIcon {
@@ -14976,10 +14994,10 @@ index 0000000..d72d54d
 +}
 diff --git a/modules/dock/DockPopup.qml b/modules/dock/DockPopup.qml
 new file mode 100644
-index 0000000..f840d25
+index 0000000..e4c1367
 --- /dev/null
 +++ b/modules/dock/DockPopup.qml
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,309 @@
 +pragma ComponentBehavior: Bound
 +
 +// Grows out of the taskbar: the start menu, window previews or an app's right-click menu.
@@ -15003,6 +15021,10 @@ index 0000000..f840d25
 +    readonly property bool open: slide > 0.002
 +
 +    property real slide: dock.mode ? 1 : 0
++    // 1 for the start menu: its background reaches down to the screen edge, behind the taskbar
++    property real sole: last === "start" ? 1 : 0
++    readonly property real floor: parent?.height ?? 0
++    readonly property real crest: dock.y - bodyHeight * slide - sole * (dock.y - floor + dock.height * slide)
 +    property real bodyWidth: view?.implicitWidth ?? 0
 +    property real bodyHeight: view?.implicitHeight ?? 0
 +    // Relative to the dock's middle, since the dock itself changes width
@@ -15022,7 +15044,7 @@ index 0000000..f840d25
 +    }
 +    y: dock.y - height
 +    width: open ? bodyWidth : 0
-+    height: open ? bodyHeight * slide : 0
++    height: open ? Math.max(0, dock.y - crest) : 0
 +    clip: true
 +    visible: open
 +
@@ -15039,7 +15061,17 @@ index 0000000..f840d25
 +    }
 +
 +    Behavior on slide {
-+        Anim {}
++        Anim {
++            type: root.dock.calm ? Anim.SlowEffects : Anim.DefaultSpatial
++        }
++    }
++
++    Behavior on sole {
++        enabled: root.open
++
++        Anim {
++            type: Anim.SlowEffects
++        }
 +    }
 +
 +    Behavior on bodyWidth {
@@ -16194,7 +16226,7 @@ index 0000000..fe555ec
 +    }
 +}
 diff --git a/modules/drawers/ContentWindow.qml b/modules/drawers/ContentWindow.qml
-index 3ca0014..d83c0b9 100644
+index 3ca0014..732df83 100644
 --- a/modules/drawers/ContentWindow.qml
 +++ b/modules/drawers/ContentWindow.qml
 @@ -25,7 +25,7 @@ StyledWindow {
@@ -16314,7 +16346,7 @@ index 3ca0014..d83c0b9 100644
              borderBottom: root.borderThickness - anchors.margins - root.sdfBorderOffset
          }
  
-@@ -173,6 +207,21 @@ StyledWindow {
+@@ -173,6 +207,23 @@ StyledWindow {
              deformAmount: 0.1
          }
  
@@ -16326,17 +16358,19 @@ index 3ca0014..d83c0b9 100644
 +        }
 +
 +        PanelBg {
-+            // Reaches down into the taskbar so the two stay joined
++            // Reaches down into the taskbar so the two stay joined, or behind it to the screen edge for the start menu
++            readonly property real overlap: 24 + (panels.dockPopup.floor + root.borderThickness - panels.dock.y - 24) * panels.dockPopup.sole
++
 +            panel: panels.dockPopup
-+            deformAmount: 0.03
-+            y: panels.dockPopup.open ? panel.y + bar.implicitHeight : root.height + 200
-+            implicitHeight: panel.height + 24
++            deformAmount: 0.03 * (1 - panels.dockPopup.sole)
++            y: panels.dockPopup.open ? panels.dockPopup.crest + bar.implicitHeight : root.height + 200
++            implicitHeight: Math.max(0, panels.dock.y - panels.dockPopup.crest + overlap)
 +        }
 +
          PanelBg {
              id: launcherBg
  
-@@ -185,7 +234,7 @@ StyledWindow {
+@@ -185,7 +236,7 @@ StyledWindow {
  
              panel: panels.sessionWrapper
              deformAmount: 0.2
@@ -16345,7 +16379,7 @@ index 3ca0014..d83c0b9 100644
              implicitWidth: panels.session.width
          }
  
-@@ -204,7 +253,7 @@ StyledWindow {
+@@ -204,7 +255,7 @@ StyledWindow {
  
              panel: panels.osdWrapper
              deformAmount: 0.25
@@ -16354,7 +16388,7 @@ index 3ca0014..d83c0b9 100644
              implicitWidth: panels.osd.width
          }
  
-@@ -212,6 +261,8 @@ StyledWindow {
+@@ -212,6 +263,8 @@ StyledWindow {
              id: notifsBg
  
              panel: panels.notifications
@@ -16363,7 +16397,7 @@ index 3ca0014..d83c0b9 100644
          }
  
          PanelBg {
-@@ -226,15 +277,15 @@ StyledWindow {
+@@ -226,15 +279,15 @@ StyledWindow {
          PanelBg {
              id: popoutBg
  
@@ -16384,7 +16418,7 @@ index 3ca0014..d83c0b9 100644
                  Anim {}
              }
          }
-@@ -258,6 +309,7 @@ StyledWindow {
+@@ -258,6 +311,7 @@ StyledWindow {
              screenState: root.screenState
              bar: bar
              borderThickness: root.borderThickness
@@ -16392,7 +16426,7 @@ index 3ca0014..d83c0b9 100644
  
              utilities.horizontalStretch: (sidebarBg.rawDeformMatrix.m11 - 1) / 2 + 1
              utilities.deformMatrix: utilsBg.rawDeformMatrix
-@@ -291,8 +343,9 @@ StyledWindow {
+@@ -291,8 +345,9 @@ StyledWindow {
          BarWrapper {
              id: bar
  
@@ -16403,7 +16437,7 @@ index 3ca0014..d83c0b9 100644
  
              screen: root.screen
              screenState: root.screenState
-@@ -341,8 +394,8 @@ StyledWindow {
+@@ -341,8 +396,8 @@ StyledWindow {
          property real deformAmount: 0.15
  
          group: blobGroup
