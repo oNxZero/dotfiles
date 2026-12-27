@@ -14338,10 +14338,10 @@ index 0000000..b92d09d
 +}
 diff --git a/modules/bar/popouts/ToolsMenu.qml b/modules/bar/popouts/ToolsMenu.qml
 new file mode 100644
-index 0000000..f81ee8b
+index 0000000..51d70b8
 --- /dev/null
 +++ b/modules/bar/popouts/ToolsMenu.qml
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,95 @@
 +pragma ComponentBehavior: Bound
 +
 +// All the small tools and switches in one place.
@@ -14357,10 +14357,21 @@ index 0000000..f81ee8b
 +    id: root
 +
 +    required property PopoutState popouts
-+    // What has no other place. Screenshots and the screen are in the right-click menu, the rest has an icon in the bar
-+    readonly property var shown: ["clips", "clipboard", "emoji", "pin", "downloads", "phone", "keys", "fix"]
++    readonly property var rows: [["screenshot", "record", "clips", "text", "colour", "pin", "clipboard", "emoji"], ["mixer", "call", "sounds", "obs", "phone", "downloads", "github", "notes"], ["desktops", "wallpapers", "displays", "usage", "updates", "keys", "welcome", "fix"]]
++    readonly property var others: [
++        {
++            id: "updates",
++            name: "Updates",
++            icon: "arrow_circle_up"
++        },
++        {
++            id: "mixer",
++            name: "Sound",
++            icon: "volume_up"
++        }
++    ]
 +
-+    width: 630
++    width: 690
 +    spacing: 6
 +
 +    MenuHead {
@@ -14377,24 +14388,15 @@ index 0000000..f81ee8b
 +    GridLayout {
 +        Layout.fillWidth: true
 +        Layout.topMargin: 8
-+        columns: 4
++        columns: 8
 +        rowSpacing: 2
 +        columnSpacing: 0
 +
 +        Repeater {
-+            model: root.shown.map(id => Extra.tools.find(t => t.id === id))
++            model: [].concat(...root.rows).map(id => Extra.tools.find(t => t.id === id) ?? root.others.find(t => t.id === id)).filter(t => t)
 +
 +            Tile {}
 +        }
-+    }
-+
-+    StyledText {
-+        Layout.fillWidth: true
-+        Layout.topMargin: 4
-+        horizontalAlignment: Text.AlignHCenter
-+        text: "Looking for something else? Press Super and type its name"
-+        font: Tokens.font.body.small
-+        color: Colours.palette.m3outline
 +    }
 +
 +    component Tile: Item {
@@ -14410,7 +14412,7 @@ index 0000000..f81ee8b
 +        StateLayer {
 +            radius: Tokens.rounding.large
 +            onClicked: {
-+                if (!["clips", "fix"].includes(tile.modelData.id) && !tile.modelData.app) // Those replace this one
++                if (!["notes", "displays", "usage", "welcome", "fix", "updates", "clips", "mixer"].includes(tile.modelData.id) && !tile.modelData.app) // Those replace this one
 +                    root.popouts.hasCurrent = false;
 +                Extra.openTool(tile.modelData.id);
 +            }

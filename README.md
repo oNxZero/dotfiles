@@ -91,7 +91,7 @@ You do not need most of them: the tools button in the bar has every small menu a
 
 ## Your apps in the bar
 
-An icon only shows up while it matters. You find all of them in the start menu too, just type the name.
+An icon only shows up while it matters. All of them are also below the tools button.
 
 | | |
 |---|---|
