@@ -14549,7 +14549,7 @@ index 76cf5c2..dd7bc75 100644
  }
 diff --git a/modules/dashboard/GamesTab.qml b/modules/dashboard/GamesTab.qml
 new file mode 100644
-index 0000000..a8819a0
+index 0000000..dfea8a9
 --- /dev/null
 +++ b/modules/dashboard/GamesTab.qml
 @@ -0,0 +1,719 @@
@@ -14569,7 +14569,7 @@ index 0000000..a8819a0
 +
 +    required property ScreenState screenState
 +
-+    readonly property var launchers: [["steam", "Steam"], ["org.vinegarhq.Sober", "Roblox"], ["com.heroicgameslauncher.hgl", "Heroic"], ["rocket-client", "Rocket"], ["com.modrinth.ModrinthApp", "Modrinth"], ["com.lunarclient.LunarClient", "Lunar"], ["dev.stormix.deadlock-mod-manager", "DL Mods"], ["Moonlight", "Moonlight"]].filter(l => Extra.entryFor(l[0]))
++    readonly property var launchers: [["steam", "Steam"], ["org.vinegarhq.Sober", "Roblox"], ["com.heroicgameslauncher.hgl", "Heroic"], ["org.prismlauncher.PrismLauncher", "Prism"], ["com.modrinth.ModrinthApp", "Modrinth"], ["com.lunarclient.LunarClient", "Lunar"], ["dev.stormix.deadlock-mod-manager", "DL Mods"], ["Moonlight", "Moonlight"]].map(l => Games.swaps[l[0]] ?? l).filter(l => Extra.entryFor(l[0]))
 +    property var chosen: null // { id, name }: the game whose settings are open
 +    readonly property string playing: Games.current ? Extra.status.games.find(g => g.id === Games.current.id)?.name ?? Games.saved[Games.current.id]?.name ?? Games.current.title : ""
 +    readonly property var devices: Audio.sinks.filter(s => !s.name.startsWith("easyeffects") && !s.name.startsWith("alsa_output.hw_")).sort((a, b) => Audio.about(a)[0].localeCompare(Audio.about(b)[0]))
@@ -23336,10 +23336,10 @@ index 0000000..21a4c65
 +}
 diff --git a/services/Games.qml b/services/Games.qml
 new file mode 100644
-index 0000000..70617b9
+index 0000000..6f6036a
 --- /dev/null
 +++ b/services/Games.qml
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,327 @@
 +pragma Singleton
 +
 +// Settings that belong to one game: how loud it is, where it plays and the lower input lag. They come when the game opens and go when it closes.
@@ -23356,7 +23356,17 @@ index 0000000..70617b9
 +    property var before: null // { set, was }: the device the game took over from
 +    property var current: null // The game that is open: { id, title, names, pids }
 +    readonly property bool tearing: (current ? saved[current.id]?.tearing : undefined) ?? Extra.tearing
-+    readonly property var launchers: ["com.heroicgameslauncher.hgl", "heroic", "org.prismlauncher.prismlauncher", "prismlauncher", "com.modrinth.modrinthapp", "modrinthapp", "modrinth-app", "dev.stormix.deadlock-mod-manager", "deadlock-mod-manager", "moonlight", "rocket-client", "steam", "net.lutris.lutris", "lutris", "com.usebottles.bottles"]
++    readonly property var launchers: ["com.heroicgameslauncher.hgl", "heroic", "org.prismlauncher.prismlauncher", "prismlauncher", "com.modrinth.modrinthapp", "modrinthapp", "modrinth-app", "dev.stormix.deadlock-mod-manager", "deadlock-mod-manager", "moonlight", "steam", "net.lutris.lutris", "lutris", "com.usebottles.bottles", ...Object.values(swaps).map(s => s[0].toLowerCase())]
++    // Launchers of your own in ~/.config/caelestia/games.json: { "launcher": desktop file, "label": name, "instead": the one it replaces }
++    readonly property var swaps: {
++        const out = {};
++        try {
++            for (const g of JSON.parse(own.text()))
++                if (g.launcher && g.instead)
++                    out[g.instead] = [g.launcher, g.label ?? g.name];
++        } catch (e) {} // None
++        return out;
++    }
 +
 +    // The window of the game. The one you are in wins, when there are several
 +    readonly property var win: {
@@ -23429,6 +23439,14 @@ index 0000000..70617b9
 +        interval: Quickshell.env("CAELESTIA_TEST") === "1" ? 5000 : 60000
 +        repeat: true
 +        onTriggered: root.count()
++    }
++
++    FileView {
++        id: own
++
++        path: `${Paths.config}/games.json`
++        blockLoading: true
++        printErrors: false
 +    }
 +
 +    FileView {
