@@ -13,6 +13,7 @@ THEMES = {
     "nord/dark": "2e3440 e5e9f0 88c0d0 e07b86 d08770 ebcb8b a3be8c 8fbcbb 81a1c1 d99bab",
     "kanagawa/dark": "1f1f28 dcd7ba e6c384 e46876 ffa066 e6c384 98bb6c 7aa89f 7e9cd8 d27e99",
     "forest/dark": "272e33 d3c6aa a7c080 e67e80 e69875 dbbc7f a7c080 83c092 7fbbb3 e0a3a8",
+    "moon/dark": "0e1a2e dce6f2 ff8a85 f4707c f5a37c f2d08c 8fcfa0 6cc7cf 62a8e5 f2a3b0",
     "crimson/dark": "18181a ebe6e3 f2665f f2665f f0a070 e8cd80 9cc48a 86c5bd 8fb0dc eba0aa",
     "black/dark": "0b0b0c e8e8ea e8e8ea f0737c f0a070 e8cd80 93d08f 84cfc8 82b0ee eba8bb",
 }

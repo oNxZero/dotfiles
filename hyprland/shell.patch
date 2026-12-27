@@ -1392,6 +1392,72 @@ index 0000000..e3e55d3
 +        if rank > best.get(name, (-1,))[0]:
 +            best[name] = (rank, f)
 +print(json.dumps({k: v[1] for k, v in best.items()}))
+diff --git a/assets/ink.py b/assets/ink.py
+new file mode 100644
+index 0000000..233f711
+--- /dev/null
++++ b/assets/ink.py
+@@ -0,0 +1,60 @@
++#!/usr/bin/env python3
++"""Paints how ink runs over the screen, once: ink.py FILE.png. How see-through a dot is says when the ink gets there (middle first)"""
++import math
++import os
++import random
++import struct
++import sys
++import zlib
++
++SIZE = 512
++rnd = random.Random(7)
++DOTS = [[rnd.random() for _ in range(64)] for _ in range(64)]
++
++
++def noise(x, y):
++    i, j = math.floor(x), math.floor(y)
++    u, v = x - i, y - j
++    u, v = u * u * (3 - 2 * u), v * v * (3 - 2 * v)
++    a, b = DOTS[j & 63], DOTS[(j + 1) & 63]
++    i, k = i & 63, (i + 1) & 63
++    top = a[i] + (a[k] - a[i]) * u
++    return top + (b[i] + (b[k] - b[i]) * u - top) * v
++
++
++def cloud(x, y, steps):
++    total, size = 0, 0.5
++    for _ in range(steps):
++        total += (noise(x, y) - 0.5) * size
++        x, y, size = x * 2.03 + 11.7, y * 2.03 + 5.3, size / 2
++    return total
++
++
++def row(j):
++    out = bytearray(b"\0")
++    y = (j + 0.5) / SIZE * 2 - 1
++    for i in range(SIZE):
++        x = (i + 0.5) / SIZE * 2 - 1
++        far = math.hypot(x, y)
++        value = 1
++        if far < 1:
++            # Pushed around by a first cloud, that makes it run instead of just being rough
++            wx, wy = x * 4 + 2.4 * cloud(x * 3 + 9, y * 3, 2), y * 4 + 2.4 * cloud(x * 3, y * 3 + 17, 2)
++            rough = cloud(wx + 20, wy + 20, 5)
++            value = far * 0.9 + 0.05 + rough * 0.42 * min(1, far * 5) * min(1, (1 - far) * 8)
++        out += bytes((255, round(255 * max(0, min(1, value)))))
++    return bytes(out)
++
++
++def part(kind, data):
++    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
++
++
++target = sys.argv[1]
++if not os.path.exists(target):
++    picture = b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", SIZE, SIZE, 8, 4, 0, 0, 0))
++    picture += part(b"IDAT", zlib.compress(b"".join(row(j) for j in range(SIZE)))) + part(b"IEND", b"")
++    os.makedirs(os.path.dirname(target), exist_ok=True)
++    with open(target + ".new", "wb") as f:
++        f.write(picture)
++    os.replace(target + ".new", target)
 diff --git a/assets/link.py b/assets/link.py
 new file mode 100644
 index 0000000..f5d4f48
@@ -3256,7 +3322,7 @@ index 0000000..8e83b0d
 +print(json.dumps(res))
 diff --git a/assets/theme.py b/assets/theme.py
 new file mode 100644
-index 0000000..3c8cb3c
+index 0000000..b61933f
 --- /dev/null
 +++ b/assets/theme.py
 @@ -0,0 +1,288 @@
@@ -3287,7 +3353,7 @@ index 0000000..3c8cb3c
 +STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "caelestia"
 +# name, mode, main colour of pictures that fit
 +THEMES = {"macchiato": ("Macchiato", "dark", "363a4f"), "paper": ("White", "light", "f0f1f3"), "nord": ("Nord", "dark", "46536a"), "kanagawa": ("Kanagawa", "dark", "5a4e3c"),
-+          "forest": ("Forest", "dark", "5f776f"), "crimson": ("Crimson", "dark", "7a3030"), "black": ("Black", "dark", "0d0d0e")}
++          "forest": ("Forest", "dark", "5f776f"), "crimson": ("Crimson", "dark", "7a3030"), "moon": ("Moon", "dark", "173a5e"), "black": ("Black", "dark", "0d0d0e")}
 +
 +
 +def schemes():
@@ -4012,6 +4078,122 @@ index 0000000..898efdf
 +base 1f1f28
 +mantle 1c1c24
 +crust 191920
+diff --git a/assets/themes/moon/dark.txt b/assets/themes/moon/dark.txt
+new file mode 100644
+index 0000000..5b0ca47
+--- /dev/null
++++ b/assets/themes/moon/dark.txt
+@@ -0,0 +1,110 @@
++background 0e1a2e
++onBackground dce6f2
++surface 0e1a2e
++surfaceDim 0c1627
++surfaceBright 354153
++surfaceContainerLowest 0a1422
++surfaceContainerLow 131f33
++surfaceContainer 172337
++surfaceContainerHigh 232e42
++surfaceContainerHighest 313d4f
++onSurface dce6f2
++surfaceVariant 313d4f
++onSurfaceVariant abb5c3
++inverseSurface dce6f2
++inverseOnSurface 0e1a2e
++outline 6b7686
++outlineVariant 354153
++shadow 000000
++scrim 000000
++surfaceTint ff8a85
++primary ff8a85
++onPrimary 0e1a2e
++primaryContainer 433341
++onPrimaryContainer dce6f2
++primaryFixed ff8a85
++primaryFixedDim db7978
++onPrimaryFixed 0e1a2e
++onPrimaryFixedVariant 354153
++primary_paletteKeyColor ff8a85
++secondary efb3b6
++onSecondary 0e1a2e
++secondaryContainer 403c4c
++onSecondaryContainer dce6f2
++secondaryFixed efb3b6
++secondaryFixedDim cd9ca2
++onSecondaryFixed 0e1a2e
++onSecondaryFixedVariant 354153
++secondary_paletteKeyColor efb3b6
++tertiary e6cad1
++onTertiary 0e1a2e
++tertiaryContainer 3e4152
++onTertiaryContainer dce6f2
++tertiaryFixed e6cad1
++tertiaryFixedDim c6b0b9
++onTertiaryFixed 0e1a2e
++onTertiaryFixedVariant 354153
++tertiary_paletteKeyColor e6cad1
++inversePrimary 86525a
++neutral_paletteKeyColor 6b7686
++neutral_variant_paletteKeyColor 6b7686
++error f4707c
++onError 0e1a2e
++errorContainer 483042
++onErrorContainer e6b7c3
++success 8fcfa0
++onSuccess 0e1a2e
++successContainer 2e474a
++onSuccessContainer bdddd1
++term0 354153
++term1 f4707c
++term2 8fcfa0
++term3 f2d08c
++term4 62a8e5
++term5 f2a3b0
++term6 6cc7cf
++term7 b3bdcb
++term8 586375
++term9 f4707c
++term10 8fcfa0
++term11 f2d08c
++term12 62a8e5
++term13 f2a3b0
++term14 6cc7cf
++term15 ccd6e2
++rosewater e5cbd8
++flamingo e9beca
++pink f2a3b0
++mauve ff8a85
++red f4707c
++maroon ef8894
++peach f5a37c
++yellow f2d08c
++green 8fcfa0
++teal 6cc7cf
++sky 68bbd8
++sapphire 65b1de
++blue 62a8e5
++lavender ff8a85
++klink 62a8e5
++klinkSelection 62a8e5
++kvisited 67b8da
++kvisitedSelection 67b8da
++knegative f4707c
++knegativeSelection f4707c
++kneutral f2d08c
++kneutralSelection f2d08c
++kpositive 8fcfa0
++kpositiveSelection 8fcfa0
++text dce6f2
++subtext1 c3ceda
++subtext0 abb5c3
++overlay2 949fad
++overlay1 7f8a9a
++overlay0 6b7686
++surface2 505b6d
++surface1 354153
++surface0 232e42
++base 0e1a2e
++mantle 0d1729
++crust 0b1525
 diff --git a/assets/themes/nord/dark.txt b/assets/themes/nord/dark.txt
 new file mode 100644
 index 0000000..3c6e025
@@ -19733,11 +19915,115 @@ index 0000000..7642b18
 +        border.color: Qt.alpha(Colours.palette.m3primary, 0.7)
 +    }
 +}
+diff --git a/modules/ink/Ink.qml b/modules/ink/Ink.qml
+new file mode 100644
+index 0000000..261c611
+--- /dev/null
++++ b/modules/ink/Ink.qml
+@@ -0,0 +1,84 @@
++pragma ComponentBehavior: Bound
++
++// The old look on top of everything while the colours change, see services/Ink.qml
++import QtQuick
++import QtQuick.Effects
++import Quickshell
++import Quickshell.Wayland
++import qs.components.containers
++import qs.services as Services
++
++Variants {
++    model: Services.Ink.phase === Services.Ink.Off ? [] : Services.Ink.screens
++
++    StyledWindow {
++        id: win
++
++        required property ShellScreen modelData
++        readonly property real reach: Services.Ink.reach
++
++        screen: modelData
++        name: "ink"
++        WlrLayershell.layer: WlrLayer.Overlay
++        WlrLayershell.exclusionMode: ExclusionMode.Ignore
++        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
++        surfaceFormat.opaque: false
++        mask: Region {} // Clicks go through
++
++        anchors.top: true
++        anchors.bottom: true
++        anchors.left: true
++        anchors.right: true
++
++        Item {
++            id: ink
++
++            anchors.fill: parent
++            visible: false
++            layer.enabled: true
++
++            Image {
++                x: Services.Ink.from.x - win.modelData.x - win.reach
++                y: Services.Ink.from.y - win.modelData.y - win.reach
++                width: win.reach * 2
++                height: win.reach * 2
++                source: `file://${Services.Ink.picture}`
++            }
++        }
++
++        // The wet edge in the new colour
++        Rectangle {
++            anchors.fill: parent
++            visible: Services.Ink.phase === Services.Ink.Running
++            color: Services.Colours.palette.m3primary
++            opacity: 0.55
++            layer.enabled: visible
++            layer.effect: MultiEffect {
++                autoPaddingEnabled: false
++                maskEnabled: true
++                maskSource: ink
++                maskThresholdMin: Math.max(0, Services.Ink.progress - 0.018)
++                maskSpreadAtMin: 0.03
++            }
++        }
++
++        ScreencopyView {
++            id: old
++
++            anchors.fill: parent
++            captureSource: win.modelData
++            onHasContentChanged: {
++                if (hasContent)
++                    Services.Ink.took(win.modelData.name);
++            }
++            layer.enabled: true
++            layer.effect: MultiEffect {
++                autoPaddingEnabled: false
++                maskEnabled: true
++                maskSource: ink
++                maskThresholdMin: Services.Ink.progress
++                maskSpreadAtMin: 0.03
++            }
++        }
++    }
++}
 diff --git a/modules/launcher/Content.qml b/modules/launcher/Content.qml
-index f5058f0..65f1695 100644
+index f5058f0..2b2f08f 100644
 --- a/modules/launcher/Content.qml
 +++ b/modules/launcher/Content.qml
-@@ -107,12 +107,22 @@ Item {
+@@ -67,8 +67,11 @@ Item {
+                 if (list.showWallpapers) {
+                     if (Colours.scheme === "dynamic" && currentItem.modelData.path !== Wallpapers.actualCurrent)
+                         Wallpapers.previewColourLock = true;
+-                    Wallpapers.setWallpaper(currentItem.modelData.path);
+-                    root.screenState.launcher = false;
++                    const picture = currentItem.modelData.path;
++                    Ink.hold(() => {
++                        Wallpapers.setWallpaper(picture);
++                        root.screenState.launcher = false;
++                    });
+                 } else if (text.startsWith(GlobalConfig.launcher.actionPrefix)) {
+                     if (text.startsWith(`${GlobalConfig.launcher.actionPrefix}calc `))
+                         currentItem.onClicked();
+@@ -107,12 +110,22 @@ Item {
              }
          }
  
@@ -19811,10 +20097,10 @@ index a2e2590..c643c03 100644
  
 diff --git a/modules/launcher/ThemeChips.qml b/modules/launcher/ThemeChips.qml
 new file mode 100644
-index 0000000..4520993
+index 0000000..9e821f9
 --- /dev/null
 +++ b/modules/launcher/ThemeChips.qml
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,116 @@
 +pragma ComponentBehavior: Bound
 +
 +// The colours that come with the wallpaper in the middle. They come by themselves. The button shows others, and the picture keeps those.
@@ -19838,12 +20124,15 @@ index 0000000..4520993
 +    function pick(theme: string): void {
 +        if (!path)
 +            return;
-+        Themes.choose(path, theme);
-+        Wallpapers.preview(path);
-+        if (path === Wallpapers.actualCurrent)
-+            Themes.apply(path);
-+        else
-+            Wallpapers.setWallpaper(path); // What you see is what you get
++        const picture = path;
++        Ink.hold(() => {
++            Themes.choose(picture, theme);
++            Wallpapers.preview(picture);
++            if (picture === Wallpapers.actualCurrent)
++                Themes.apply(picture);
++            else
++                Wallpapers.setWallpaper(picture); // What you see is what you get
++        });
 +    }
 +
 +    spacing: 6
@@ -19955,7 +20244,7 @@ index 41bfdc1..4ec277a 100644
      }
  
 diff --git a/modules/launcher/items/WallpaperItem.qml b/modules/launcher/items/WallpaperItem.qml
-index 1b73df0..b792ee6 100644
+index 1b73df0..a2dc08c 100644
 --- a/modules/launcher/items/WallpaperItem.qml
 +++ b/modules/launcher/items/WallpaperItem.qml
 @@ -18,6 +18,7 @@ Item {
@@ -19966,6 +20255,20 @@ index 1b73df0..b792ee6 100644
          scale = Qt.binding(() => PathView.isCurrentItem ? 1 : PathView.onPath ? 0.8 : 0);
          opacity = Qt.binding(() => PathView.onPath ? 1 : 0);
      }
+@@ -29,10 +30,10 @@ Item {
+         id: stateLayer
+ 
+         radius: Tokens.rounding.large
+-        onClicked: {
++        onClicked: Ink.hold(() => {
+             Wallpapers.setWallpaper(root.modelData.path);
+-            root.screenState.launcher = false;
+-        }
++            root.screenState.launcher = false; // The ink takes it away
++        })
+     }
+ 
+     Elevation {
 @@ -84,8 +85,8 @@ Item {
          horizontalAlignment: Text.AlignHCenter
          elide: Text.ElideRight
@@ -23924,6 +24227,153 @@ index fa4a99c..a2201a1 100644
  
          if (openSpecials.length === 0)
              return;
+diff --git a/services/Ink.qml b/services/Ink.qml
+new file mode 100644
+index 0000000..40a4ac2
+--- /dev/null
++++ b/services/Ink.qml
+@@ -0,0 +1,141 @@
++pragma Singleton
++
++// New colours run over the screen like ink instead of all windows flickering. The old look is held on top (modules/ink),
++// everything changes below it, and then it goes away from the mouse outwards.
++import QtQuick
++import Quickshell
++import Quickshell.Io
++import Caelestia.Config
++import qs.services
++import qs.utils
++
++Singleton {
++    id: root
++
++    enum Phase {
++        Off,
++        Taking,
++        Held,
++        Running
++    }
++
++    property int phase: Ink.Off
++    property real progress
++    property point from // Where it starts, on the whole desktop
++    property var screens: []
++    property var taken: []
++    property var next: null
++    readonly property string picture: `${Paths.state}/ink-1.png`
++    property bool painted
++
++    // Big enough to get everywhere from there
++    readonly property real reach: Math.max(1, ...screens.map(s => Math.hypot(Math.max(from.x - s.x, s.x + s.width - from.x), Math.max(from.y - s.y, s.y + s.height - from.y))))
++
++    // Runs change once the old look is held, or right away when there is nothing to hold
++    function hold(change: var): void {
++        // A game in fullscreen must not stand still
++        const free = phase === Ink.Off && painted ? Quickshell.screens.filter(s => !Hypr.hasFullscreenWindow(Hypr.monitorFor(s))) : [];
++        if (!free.length) {
++            change();
++            return;
++        }
++        next = change;
++        taken = [];
++        progress = 0;
++        from = Qt.point(free[0].x + free[0].width / 2, free[0].y + free[0].height / 2);
++        screens = free;
++        phase = Ink.Taking;
++        mouse.running = true;
++        giveUp.restart();
++    }
++
++    function took(name: string): void {
++        if (phase !== Ink.Taking || taken.includes(name))
++            return;
++        taken = [...taken, name];
++        if (taken.length === screens.length)
++            shown.restart();
++    }
++
++    function go(): void {
++        giveUp.stop();
++        shown.stop();
++        if (phase === Ink.Taking)
++            phase = Ink.Held;
++        stuck.restart();
++        const change = next;
++        next = null;
++        change?.();
++    }
++
++    function run(): void {
++        if (phase === Ink.Held)
++            settle.restart();
++    }
++
++    // The picture has to be on the screen before anything changes below it
++    Timer {
++        id: shown
++
++        interval: 50
++        onTriggered: root.go()
++    }
++
++    Timer {
++        id: giveUp
++
++        interval: 500
++        onTriggered: root.go()
++    }
++
++    // Dolphin, Firefox and the like need a moment to repaint
++    Timer {
++        id: settle
++
++        interval: 180
++        onTriggered: {
++            stuck.stop();
++            root.phase = Ink.Running;
++            flow.restart();
++        }
++    }
++
++    // Never leave an old picture on the screen
++    Timer {
++        id: stuck
++
++        interval: 3000
++        onTriggered: root.phase = Ink.Off
++    }
++
++    NumberAnimation {
++        id: flow
++
++        target: root
++        property: "progress"
++        from: 0
++        to: 1
++        duration: 1500 * Tokens.anim.durations.scale
++        easing.type: Easing.InOutSine
++        onFinished: root.phase = Ink.Off
++    }
++
++    Process {
++        id: mouse
++
++        command: ["hyprctl", "cursorpos"]
++        stdout: StdioCollector {
++            onStreamFinished: {
++                const at = text.split(",").map(Number);
++                if (at.length === 2 && at.every(isFinite) && root.phase !== Ink.Running)
++                    root.from = Qt.point(at[0], at[1]);
++            }
++        }
++    }
++
++    Process {
++        running: true
++        command: ["nice", "python3", Quickshell.shellPath("assets/ink.py"), root.picture]
++        onExited: code => root.painted = code === 0
++    }
++}
 diff --git a/services/NightLight.qml b/services/NightLight.qml
 new file mode 100644
 index 0000000..1ac388e
@@ -24977,10 +25427,10 @@ index 0000000..1774c59
 +}
 diff --git a/services/Themes.qml b/services/Themes.qml
 new file mode 100644
-index 0000000..c6db993
+index 0000000..5a50845
 --- /dev/null
 +++ b/services/Themes.qml
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,172 @@
 +pragma Singleton
 +
 +// Which colours belong to which wallpaper.
@@ -25001,7 +25451,7 @@ index 0000000..c6db993
 +    readonly property var known: ({
 +            "cat.jpg": "macchiato",
 +            "raiden.jpg": "macchiato",
-+            "moon-phases.jpg": "picture",
++            "moon-phases.jpg": "moon",
 +            "winter-room.jpg": "nord",
 +            "ink.jpg": "paper",
 +            "red-flowers.png": "crimson",
@@ -25056,7 +25506,7 @@ index 0000000..c6db993
 +    // After the wallpaper itself is set, because "picture" reads that
 +    function apply(path: string): void {
 +        use.next = [themeFor(path), path];
-+        if (!use.running)
++        if (!use.running && Ink.phase !== Ink.Taking)
 +            use.go();
 +    }
 +
@@ -25071,10 +25521,15 @@ index 0000000..c6db993
 +                return;
 +            command = ["sh", "-c", 'python3 "$1" use "${2:-$(python3 "$1" guess "$3")}"', "sh", root.script, ...next];
 +            next = null;
-+            running = true;
++            Ink.hold(() => running = true);
 +        }
 +
-+        onExited: Qt.callLater(go)
++        onExited: {
++            if (next)
++                Qt.callLater(go);
++            else
++                Ink.run();
++        }
 +    }
 +
 +    // Discord, KDE apps and Firefox. They have their own colours again when you log out, so KDE looks like always
@@ -25491,10 +25946,10 @@ index ff90e9f..efdbfc7 100644
              onRead: statusCheckTimer.restart()
          }
 diff --git a/services/Wallpapers.qml b/services/Wallpapers.qml
-index 9a8bdac..6629423 100644
+index 9a8bdac..3199a69 100644
 --- a/services/Wallpapers.qml
 +++ b/services/Wallpapers.qml
-@@ -29,21 +29,35 @@ Searcher {
+@@ -29,21 +29,39 @@ Searcher {
          return category;
      }
  
@@ -25511,6 +25966,10 @@ index 9a8bdac..6629423 100644
      }
  
      function setWallpaper(path: string): void {
++        Ink.hold(() => change(path));
++    }
++
++    function change(path: string): void {
          actualCurrent = path;
 -        Quickshell.execDetached(["caelestia", "wallpaper", "-f", path, ...smartArg]);
 +        previewColourLock = true; // Keeps the new colours until they are really set
@@ -25533,7 +25992,7 @@ index 9a8bdac..6629423 100644
      }
  
      function stopPreview(): void {
-@@ -59,6 +73,55 @@ Searcher {
+@@ -59,6 +77,55 @@ Searcher {
              Colours.showPreview = false;
      }
  
@@ -25589,7 +26048,7 @@ index 9a8bdac..6629423 100644
      list: wallpapers.entries
      key: "relativePath"
      useFuzzy: GlobalConfig.launcher.useFuzzy.wallpapers
-@@ -94,11 +157,13 @@ Searcher {
+@@ -94,11 +161,13 @@ Searcher {
                  Quickshell.execDetached(["caelestia", "wallpaper", "-f", root.fallback, ...root.smartArg]);
              }
              root.actualCurrent = wall;
@@ -25606,15 +26065,16 @@ index 9a8bdac..6629423 100644
          }
      }
 diff --git a/shell.qml b/shell.qml
-index 7923d41..3626466 100644
+index 7923d41..07e936c 100644
 --- a/shell.qml
 +++ b/shell.qml
-@@ -10,8 +10,12 @@ import Caelestia.Config
+@@ -10,8 +10,13 @@ import Caelestia.Config
  import qs.services
  import qs.modules.areapicker
  import qs.modules.background
 +import qs.modules.clipboard
  import qs.modules.drawers
++import qs.modules.ink as InkModule
 +import qs.modules.dropspot
  import qs.modules.lock
 +import qs.modules.overview
@@ -25622,7 +26082,7 @@ index 7923d41..3626466 100644
  import qs.daemons
  
  ShellRoot {
-@@ -25,6 +29,14 @@ ShellRoot {
+@@ -25,6 +30,14 @@ ShellRoot {
          Players;
          Brightness;
          Weather.reload();
@@ -25637,7 +26097,7 @@ index 7923d41..3626466 100644
  
          if (GlobalConfig.utilities.vpn.enabled)
              VPN;
-@@ -44,6 +56,15 @@ ShellRoot {
+@@ -44,6 +57,16 @@ ShellRoot {
      Background {}
      Drawers {}
      AreaPicker {}
@@ -25650,10 +26110,11 @@ index 7923d41..3626466 100644
 +    Usage {}
 +    Overview {}
 +    DropSpot {}
++    InkModule.Ink {}
  
      Loader {
          active: Config.lock.enabled
-@@ -56,4 +77,5 @@ ShellRoot {
+@@ -56,4 +79,5 @@ ShellRoot {
      GameMode {}
      IdleInhibit {}
      IdleMonitors {}

@@ -106,7 +106,7 @@ Your apps open again on the desktops they were on, next to each other like befor
 
 ## Wallpapers and colours
 
-Every wallpaper brings its own colours for the menus, window borders, terminal, Discord, Spotify, Firefox and KDE apps like Dolphin: Macchiato (Catppuccin), White, Nord, Kanagawa, Forest, Crimson and Black. One click on a wallpaper sets both. For your own pictures the closest one is taken, and the Colours button below the row of wallpapers picks another. GTK programs from Flathub that have a `gtk-4.0` folder, like Pinta, get the colours too, the next time they open. The pictures and themes are made by `tools/themes.py`.
+Every wallpaper brings its own colours for the menus, window borders, terminal, Discord, Spotify, Firefox and KDE apps like Dolphin: Macchiato (Catppuccin), White, Nord, Kanagawa, Forest, Crimson, Moon and Black. One click on a wallpaper sets both, and the new look runs over the windows of all monitors like ink, starting at the mouse (not over a game in fullscreen). For your own pictures the closest one is taken, and the Colours button below the row of wallpapers picks another. GTK programs from Flathub that have a `gtk-4.0` folder, like Pinta, get the colours too, the next time they open. The pictures and themes are made by `tools/themes.py`.
 
 Discord needs [Vencord](https://vencord.dev) or Vesktop with QuickCSS on. Spotify needs [Spicetify](https://spicetify.app) and "Turn it on" in the Media tab. Firefox needs the [Pywalfox](https://addons.mozilla.org/firefox/addon/pywalfox/) add-on, nothing else to set up. KDE apps need nothing, open ones change too. In KDE all of them keep their own look. The Discord colours are based on [Catppuccin for Discord](https://github.com/catppuccin/discord) (MIT).
 
