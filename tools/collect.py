@@ -75,7 +75,7 @@ def hyprland():
         lines = [l for l in b.split("\n") if not any(m in l for m in ONLY_MINE)]
         if any(l and not l.startswith("--") for l in lines):
             kept.append("\n".join(lines))
-    text = "\n\n".join(kept).replace("Discord, Spotify and the Rocket client open", "Discord and Spotify open")
+    text = "\n\n".join(kept)
     out("hyprland/caelestia/hypr-user.lua", (REPO / "hyprland/parts/head.lua").read_text() + "\n" + text + "\n\n" + (REPO / "hyprland/parts/tail.lua").read_text())
 
     copy(CONF / "caelestia/hypr-vars.lua", "hyprland/caelestia/hypr-vars.lua")

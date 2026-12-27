@@ -74,6 +74,7 @@ You do not need most of them: the tools button in the bar has every small menu a
 | Super + Shift + S | screenshot: copy, save, draw on it or copy the text |
 | Super + Shift + T | copy text out of the screen |
 | Super + A | minimize, with Shift bring it back |
+| Super + S | hide all windows of this desktop, again brings them back as they were |
 | Super + D | maximize |
 | Super + Shift + P | the video that plays goes small into the corner and stays on every desktop. Again puts it back |
 | Super + arrows | move the window |
@@ -94,13 +95,14 @@ An icon only shows up while it matters. All of them are also below the tools but
 | **Phone** | battery, files, clipboard and ringing over KDE Connect. The menu installs it |
 | **Downloads** | tells you when one is finished. Open it, or drag it from the menu into Discord. Copy a video link and Parabolic can save it |
 | **GitHub** | new issues, pull requests and failed builds of your repos. Uses the `gh` program and the account you signed in there |
-| **Games** | the last games from Steam, Heroic, Prism and Modrinth in one row. Each can have its own volume, sound device and input lag setting, they come with the game and go when you close it |
+| **Agents** | your Claude Code and Codex chats with their pictures, to read and answer, and how much of the limits is used |
+| **Games** | the last games from Steam and Heroic in one row, with buttons for the launchers. Add others in `~/.config/caelestia/games.json`. Each can have its own volume, sound device and input lag setting, they come with the game and go when you close it |
 
 ## Wallpapers and colours
 
-Every wallpaper brings its own colours for the menus, window borders, terminal, Discord and Spotify: Macchiato (Catppuccin), White, Nord, Gruvbox, Forest, Ocean and Black. For your own pictures the closest one is taken, or choose one below the row of wallpapers. The pictures and themes are made by `tools/themes.py`.
+Every wallpaper brings its own colours for the menus, window borders, terminal, Discord, Spotify, Firefox and KDE apps like Dolphin: Macchiato (Catppuccin), White, Nord, Gruvbox, Forest, Ocean and Black. For your own pictures the closest one is taken, or choose one below the row of wallpapers. The pictures and themes are made by `tools/themes.py`.
 
-Discord needs [Vencord](https://vencord.dev) or Vesktop with QuickCSS on. Spotify needs [Spicetify](https://spicetify.app) and "Turn it on" in the Media tab. Both keep their own look in KDE. The Discord colours are based on [Catppuccin for Discord](https://github.com/catppuccin/discord) (MIT).
+Discord needs [Vencord](https://vencord.dev) or Vesktop with QuickCSS on. Spotify needs [Spicetify](https://spicetify.app) and "Turn it on" in the Media tab. Firefox needs the [Pywalfox](https://addons.mozilla.org/firefox/addon/pywalfox/) add-on, nothing else to set up. KDE apps need nothing, open ones change too. In KDE all of them keep their own look. The Discord colours are based on [Catppuccin for Discord](https://github.com/catppuccin/discord) (MIT).
 
 ![Themes](pictures/themes.jpg)
 

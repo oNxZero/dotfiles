@@ -1,9 +1,9 @@
 diff --git a/assets/agents.py b/assets/agents.py
 new file mode 100644
-index 0000000..cd03413
+index 0000000..e9b696a
 --- /dev/null
 +++ b/assets/agents.py
-@@ -0,0 +1,518 @@
+@@ -0,0 +1,566 @@
 +"""Reads and controls Claude Code and Codex chats for the Agents tab.
 +
 +agents.py chat claude|codex <id>      prints the chat as one JSON line whenever it changes
@@ -14,7 +14,7 @@ index 0000000..cd03413
 +agents.py screen <socket> <win>       prints the question that kitty window shows
 +agents.py stop codex <id>             stops the running turn through Codex's own server
 +"""
-+import base64, glob, json, os, re, select, sqlite3, subprocess, sys, time
++import base64, glob, hashlib, json, os, re, select, sqlite3, subprocess, sys, time
 +
 +HOME = os.path.expanduser("~")
 +CODEX = os.path.join(HOME, ".codex")
@@ -23,6 +23,8 @@ index 0000000..cd03413
 +KEEP = 80            # chat entries shown
 +CHUNK = 4 << 20      # read long logs backwards in steps of this size
 +LIMIT = 48 << 20     # and no further than this
++PICS = os.path.join(os.environ.get("XDG_CACHE_HOME") or HOME + "/.cache", "caelestia/agents")
++KINDS = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
 +
 +
 +def plural(n, one, many=None):
@@ -45,10 +47,12 @@ index 0000000..cd03413
 +    def __init__(self):
 +        self.items = []
 +
-+    def say(self, key, who, text):
++    def say(self, key, who, text, pics=()):
++        if pics:
++            text = re.sub(r"\[Image #\d+\] ?", "", text)
 +        text = text.strip()
-+        if text:
-+            self.items.append({"id": key, "who": who, "text": text[:8000] + ("\n\n..." if len(text) > 8000 else "")})
++        if text or pics:
++            self.items.append({"id": key, "who": who, "text": text[:8000] + ("\n\n..." if len(text) > 8000 else ""), "pics": list(pics)})
 +
 +    def tool(self, key, kind, detail):
 +        if not self.items or self.items[-1]["who"] != "tools":
@@ -83,8 +87,45 @@ index 0000000..cd03413
 +def words(content):
 +    if isinstance(content, str):
 +        return clean(content)
-+    parts = [clean(c.get("text", "")) if c.get("type") == "text" else "[picture]" if c.get("type") == "image" else "" for c in content or []]
++    parts = [clean(c.get("text", "")) if c.get("type") == "text" else "[picture]" if "mage" in c.get("type", "") and not picture(c) else "" for c in content or []]
 +    return "\n".join(p for p in parts if p.strip())
++
++
++def picture(c):
++    """The file of a picture in a message, or nothing when it is gone. Claude keeps pictures inside the chat log, so those are written to the cache."""
++    path = c.get("path") or c.get("savedPath")
++    if path:
++        return path if os.path.isfile(path) else ""
++    source, link = c.get("source") or {}, re.match(r"data:(image/\w+);base64,", str(c.get("url") or c.get("image_url") or "")[:60])
++    kind, data = (link[1], (c.get("url") or c["image_url"])[link.end():]) if link else (source.get("media_type"), source.get("data"))
++    if kind not in KINDS or not data:
++        return ""
++    path = f"{PICS}/{hashlib.sha1(data.encode()).hexdigest()}.{KINDS[kind]}"
++    try:
++        if os.path.exists(path):
++            os.utime(path)
++        else:
++            os.makedirs(PICS, mode=0o700, exist_ok=True)
++            with open(f"{path}.{os.getpid()}", "wb") as f:
++                f.write(base64.b64decode(data))
++            os.rename(f.name, path)
++        return path
++    except (OSError, ValueError):
++        return ""
++
++
++def pictures(content):
++    return [] if isinstance(content, str) else [p for p in map(picture, content or []) if p]
++
++
++def forget():
++    """Pictures nobody looked at for a month."""
++    for path in glob.glob(PICS + "/*"):
++        try:
++            if os.path.getmtime(path) < time.time() - 30 * 86400:
++                os.remove(path)
++        except OSError:
++            continue
 +
 +
 +class Claude(Chat):
@@ -110,10 +151,10 @@ index 0000000..cd03413
 +        if d.get("type") == "attachment":
 +            a = d.get("attachment") or {}
 +            if a.get("type") == "queued_command" and a.get("commandMode") == "prompt" and (a.get("origin") or {}).get("kind", "human") == "human":
-+                self.say(key, "you", words(a.get("prompt")))
++                self.say(key, "you", words(a.get("prompt")), pictures(a.get("prompt")))
 +        elif d.get("type") == "user":
 +            if (d.get("origin") or {}).get("kind", "human") == "human":
-+                self.say(key, "you", words(msg.get("content")))
++                self.say(key, "you", words(msg.get("content")), pictures(msg.get("content")))
 +        elif d.get("type") == "assistant":
 +            if not str(msg.get("model", "<")).startswith("<"):
 +                self.model = msg["model"]
@@ -192,9 +233,11 @@ index 0000000..cd03413
 +        for key, kind, raw in reversed(rows):
 +            d = json.loads(raw)
 +            if kind == "userMessage":
-+                self.say(key, "you", words(d.get("content")))
++                self.say(key, "you", words(d.get("content")), pictures(d.get("content")))
 +            elif kind == "agentMessage":
 +                self.say(key, "agent", d.get("text") or "")
++            elif kind == "imageGeneration" and picture(d):
++                self.say(key, "agent", "", [picture(d)])
 +            elif CODEX_TOOLS.get(kind):
 +                files = [os.path.basename(c.get("path", "")) for c in d.get("changes") or []]
 +                self.tool(key, CODEX_TOOLS[kind], ", ".join(files) or d.get("command") or d.get("query") or d.get("tool"))
@@ -217,7 +260,11 @@ index 0000000..cd03413
 +            if b'"user_message"' in line[:300] or b'"agent_message"' in line[:300]:
 +                try:
 +                    d = json.loads(line)["payload"]
-+                    self.say(f"{start}-{n}", "you" if d["type"] == "user_message" else "agent", words(d.get("message")) if d["type"] == "user_message" else str(d.get("message") or ""))
++                    if d["type"] == "user_message":
++                        found = [{"path": p} for p in d.get("local_images") or []] + [{"url": u} for u in d.get("images") or []]
++                        self.say(f"{start}-{n}", "you", words(d.get("message")), pictures(found))
++                    else:
++                        self.say(f"{start}-{n}", "agent", str(d.get("message") or ""))
 +                except (ValueError, KeyError, TypeError):
 +                    continue
 +        return True
@@ -316,6 +363,7 @@ index 0000000..cd03413
 +
 +
 +def chat(kind, ident):
++    forget()
 +    c = Claude(ident) if kind == "claude" else Codex(ident)
 +    parent = os.getppid()
 +    first = True
@@ -843,12 +891,88 @@ index 0000000..bece4b0
 +
 +if __name__ == "__main__":
 +    print(json.dumps({"folder": folder(), "files": newest()}))
+diff --git a/assets/firefox.py b/assets/firefox.py
+new file mode 100644
+index 0000000..c5ccec4
+--- /dev/null
++++ b/assets/firefox.py
+@@ -0,0 +1,70 @@
++#!/usr/bin/python3 -B
++"""Gives Firefox the colours of the wallpaper through the Pywalfox add-on, which starts this file by itself.
++Says nothing in KDE and with your own Catppuccin Macchiato, so Firefox keeps the theme you picked there."""
++import json, os, select, struct, sys, time
++
++SCHEME = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "caelestia/scheme.json")
++HERE = bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")) and "Hyprland" in os.environ.get("XDG_CURRENT_DESKTOP", "Hyprland")
++
++
++def say(action, data):
++    text = json.dumps({"action": action, "success": True, "data": data}).encode()
++    sys.stdout.buffer.write(struct.pack("@I", len(text)) + text)
++    sys.stdout.buffer.flush()
++
++
++def scheme():
++    try:
++        with open(SCHEME) as f:
++            s = json.load(f)
++        return s["flavour"], s["mode"], s["colours"]
++    except (OSError, ValueError, KeyError):
++        return None
++
++
++def palette(flavour, mode, c):
++    """Pywalfox takes 16 colours and makes its own shades: the toolbar is number 0 times 2.25, the frame is number 0.
++    So number 0 is chosen for the toolbar to be right. In light themes that number is the text, and 7 is the frame"""
++    def part(h):
++        return "#" + "".join("%02x" % round(int(h[i:i + 2], 16) / 2.25) for i in (0, 2, 4))
++    main = "#" + (c["lavender"] if flavour == "macchiato" else c["primary"])
++    out = [part(c["text"] if mode == "light" else c["base"])] + ["#" + c["text"]] * 15
++    out[3], out[5], out[10], out[13] = main, main, main, main
++    if mode == "light":
++        out[7] = "#" + c["crust"]
++    return out
++
++
++def ask(n):
++    data = b""
++    while len(data) < n:
++        more = os.read(0, n - len(data))
++        if not more:
++            sys.exit()  # Firefox is gone
++        data += more
++    return data
++
++
++def main():
++    seen, painted, ready = None, False, False
++    while True:
++        while select.select([0], [], [], 0.5)[0]:
++            wish = json.loads(ask(struct.unpack("@I", ask(4))[0])).get("action")
++            if wish == "debug:version":
++                say(wish, "2.9.0")
++                ready = True
++            elif wish == "action:colors":
++                seen = None  # Send them again
++            else:
++                say("debug:output", "This is made for the wallpaper colours only")
++        now = scheme() if HERE and ready else None
++        if now and now != seen:
++            seen = now
++            if painted or now[0] != "macchiato":
++                painted = True
++                say("theme:mode", now[1])
++                time.sleep(0.2)
++                say("action:colors", {"colors": palette(*now), "wallpaper": None})
++
++
++main()
 diff --git a/assets/gameid.py b/assets/gameid.py
 new file mode 100644
-index 0000000..61534c6
+index 0000000..54c2452
 --- /dev/null
 +++ b/assets/gameid.py
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,79 @@
 +"""gameid.py PID CLASS TITLE: which game a window belongs to, and how its sound is called. Prints one JSON line. Only reads."""
 +import json, os, re, sqlite3, sys
 +
@@ -883,6 +1007,11 @@ index 0000000..61534c6
 +    return path
 +
 +
++try:  # Games you added yourself, see status.py
++    mine = json.loads(read(os.path.join(os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config", "caelestia/games.json")) or "[]")
++except ValueError:
++    mine = []
++
 +pid, cls, title = int(sys.argv[1] or 0), sys.argv[2], sys.argv[3]
 +game, names, pids = "", set(), []
 +
@@ -911,6 +1040,8 @@ index 0000000..61534c6
 +        game = "prism-" + (env.get("INST_ID") or prism[1])
 +    elif modr:
 +        game = "modrinth-" + modrinth(modr[1])
++    else:
++        game = next((g["id"] for g in mine if g.get("folder") and g["folder"] in line), "")
 +    if game:
 +        break
 +    p = parent(p)
@@ -1786,13 +1917,13 @@ index 0000000..7a871c2
 +        stop(c.get("path"))
 diff --git a/assets/spotify-extension.js b/assets/spotify-extension.js
 new file mode 100644
-index 0000000..6f12e20
+index 0000000..f82e69c
 --- /dev/null
 +++ b/assets/spotify-extension.js
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,136 @@
 +// Runs inside Spotify through Spicetify. Gives the bar the queue and the like button, and takes the colours of the wallpaper from it.
 +// It only talks to this PC, and only knows the songs, never your login.
-+(async () => {
++(() => {
 +    // What Spicetify calls the colours, and what the bar calls them
 +    const names = {
 +        "text": "text", "subtext": "subtext1", "main": "base", "main-elevated": "surface0", "highlight": "surface0", "highlight-elevated": "surface1",
@@ -1834,32 +1965,36 @@ index 0000000..6f12e20
 +                "background-base": `#${c.primary}`, "background-highlight": `#${c.primary}`, "background-press": `#${c.primary}`
 +            }))
 +        ].join("\n");
++        const wrong = `.encore-internal-color-text-subdued,#Desktop_LeftSidebar_Id [role="search"] button{color:#${c.subtext0}!important}`; // White on every theme
 +        const style = old ?? document.head.appendChild(Object.assign(document.createElement("style"), { id: "caelestia-colours" }));
-+        style.textContent = css;
++        style.textContent = `${css}\n${wrong}`;
 +    }
 +
-+    while (!globalThis.Spicetify?.Platform?.LibraryAPI || !Spicetify.Platform.PlayerAPI || !Spicetify.Player?.origin)
-+        await new Promise(r => setTimeout(r, 300));
-+
-+    const { LibraryAPI, PlayerAPI } = Spicetify.Platform;
++    // Asked for every time: the colours must not wait for them, and Spicetify's own player does not work in every Spotify
++    const library = () => globalThis.Spicetify?.Platform?.LibraryAPI;
++    const player = () => globalThis.Spicetify?.Platform?.PlayerAPI;
 +    let bar = null;
 +    let sent = "";
 +    let asked = "";
 +    let liked = null;
 +
-+    const song = () => Spicetify.Player.data?.item?.uri ?? "";
-+    const next = () => (Spicetify.Queue?.nextTracks ?? []).map(t => t.contextTrack).filter(t => t?.uri && !t.uri.startsWith("spotify:delimiter") && t.metadata?.hidden !== "true");
-+    const picture = m => (m.image_small_url || m.image_url || "").replace(/^spotify:image:/, "https://i.scdn.co/image/");
++    const song = () => player()?.getState?.()?.item?.uri ?? "";
++    const picture = t => (t.images ?? t.album?.images ?? []).map(i => i.url ?? "").find(u => u)?.replace(/^spotify:image:/, "https://i.scdn.co/image/") ?? "";
++
++    async function next() {
++        const q = await player()?.getQueue?.();
++        return [...(q?.queued ?? []), ...(q?.nextUp ?? [])].filter(t => t?.uri && t.name && !t.uri.startsWith("spotify:delimiter"));
++    }
 +
 +    async function tell() {
-+        if (bar?.readyState !== 1)
++        if (bar?.readyState !== 1 || !library() || !player())
 +            return;
 +        const track = song();
 +        if (track !== asked) {
 +            asked = track;
 +            liked = null;
 +            if (/^spotify:(track|episode):/.test(track))
-+                LibraryAPI.contains(track).then(([on]) => {
++                library().contains(track).then(([on]) => {
 +                    if (track === asked) {
 +                        liked = on;
 +                        tell();
@@ -1867,17 +2002,17 @@ index 0000000..6f12e20
 +                }).catch(() => {});
 +        } else if (liked !== null) {
 +            // Follows a like that you gave in Spotify itself
-+            liked = LibraryAPI.containsSync?.(track) ?? liked;
++            liked = library().containsSync?.(track) ?? liked;
 +        }
-+        const queue = next().slice(0, 20).map(t => ({
++        const queue = (await next()).slice(0, 20).map(t => ({
 +            uri: t.uri,
 +            uid: t.uid ?? "",
-+            title: t.metadata?.title ?? "",
-+            artist: t.metadata?.artist_name ?? "",
-+            art: picture(t.metadata ?? {})
-+        })).filter(t => t.title);
++            title: t.name,
++            artist: (t.artists ?? []).map(a => a.name).join(", ") || (t.show?.name ?? ""),
++            art: picture(t)
++        }));
 +        const news = JSON.stringify({ track, liked, queue });
-+        if (news !== sent) {
++        if (news !== sent && bar?.readyState === 1) {
 +            sent = news;
 +            bar.send(news);
 +        }
@@ -1889,12 +2024,12 @@ index 0000000..6f12e20
 +            return;
 +        }
 +        if (order.do === "like" && order.track === song()) {
-+            await LibraryAPI[order.on ? "add" : "remove"]({ uris: [order.track] });
++            await library()[order.on ? "add" : "remove"]({ uris: [order.track] });
 +            liked = order.on;
 +        } else if (order.do === "skip") {
-+            const to = next().find(t => t.uri === order.uri && (t.uid ?? "") === order.uid);
++            const to = (await next()).find(t => t.uri === order.uri && (t.uid ?? "") === order.uid);
 +            if (to)
-+                await PlayerAPI.skipTo({ uri: to.uri, uid: to.uid });
++                await player().skipTo({ uri: to.uri, uid: to.uid });
 +        }
 +        tell();
 +    }
@@ -1920,8 +2055,7 @@ index 0000000..6f12e20
 +    }
 +
 +    connect();
-+    Spicetify.Player.addEventListener("songchange", tell);
-+    setInterval(tell, 1000);
++    setInterval(() => tell().catch(() => {}), 1000);
 +})();
 diff --git a/assets/spotify.py b/assets/spotify.py
 new file mode 100644
@@ -2070,10 +2204,10 @@ index 0000000..3333b15
 +asyncio.run(main())
 diff --git a/assets/status.py b/assets/status.py
 new file mode 100644
-index 0000000..d8b5af4
+index 0000000..164538b
 --- /dev/null
 +++ b/assets/status.py
-@@ -0,0 +1,360 @@
+@@ -0,0 +1,352 @@
 +"""Prints one JSON line every 2 s: Claude Code and Codex sessions, recorder state and Steam games.
 +
 +"status.py watch" is the light version behind the popups: only the chats when one changes, and new clips.
@@ -2186,10 +2320,25 @@ index 0000000..d8b5af4
 +    return None
 +
 +
++def claude_limit():
++    """What Claude Code last saw. It only looks this up when somebody opens /usage, so it says when that was."""
++    with open(HOME + "/.claude.json", "rb") as f:
++        seen = json.load(f).get("cachedUsageUtilization") or {}
++    best = None
++    for name, window in (("seven_day", "weekly"), ("five_hour", "5h")):
++        w = (seen.get("utilization") or {}).get(name)
++        if not w or w.get("utilization") is None or not w.get("resets_at"):
++            continue
++        resets = datetime.datetime.fromisoformat(w["resets_at"]).timestamp()
++        if resets > time.time() and (best is None or w["utilization"] > best["used"]):
++            best = {"used": w["utilization"], "resets": resets, "window": window, "at": seen.get("fetchedAtMs") or 0}
++    return best
++
++
 +def safe(fn, old):
 +    try:
 +        return fn()
-+    except (sqlite3.Error, OSError):
++    except (sqlite3.Error, OSError, ValueError, TypeError, AttributeError):
 +        return old
 +
 +
@@ -2234,41 +2383,18 @@ index 0000000..d8b5af4
 +                         "run": ["xdg-open", f"heroic://launch?appName={quote(app)}&runner={quote(g['runner'])}"]}
 +
 +
-+def prism():
-+    base = HOME + "/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"
-+    start = ["flatpak", "run", "org.prismlauncher.PrismLauncher"]
-+    if not os.path.isdir(base):
-+        base, start = HOME + "/.local/share/PrismLauncher", ["prismlauncher"]
-+    for path in glob.glob(base + "/instances/*/instance.cfg"):
-+        cfg = configparser.RawConfigParser(strict=False)
-+        cfg.optionxform = str
-+        cfg.read_string(read(path) if read(path).startswith("[") else "[General]\n" + read(path))
-+        info = cfg["General"]
-+        folder_name = os.path.basename(os.path.dirname(path))
-+        yield int(info.get("lastLaunchTime") or 0) / 1000, {"id": "prism-" + folder_name, "name": info.get("name") or folder_name, "art": "",
-+                                                            "icon": "org.prismlauncher.PrismLauncher", "run": start + ["--launch", folder_name]}
-+
-+
-+def modrinth():
-+    base = HOME + "/.var/app/com.modrinth.ModrinthApp/data/ModrinthApp"
-+    if not os.path.isdir(base):
-+        base = HOME + "/.local/share/ModrinthApp"
-+    if not os.path.exists(base + "/app.db"):
-+        return
-+    con = sqlite3.connect(f"file:{base}/app.db?mode=ro", uri=True, timeout=0.5)
-+    try:
-+        rows = con.execute("select id, name, icon_path, last_played from instances where install_stage = 'installed'").fetchall()
-+    finally:
-+        con.close()
-+    for i, name, icon, last in rows:
-+        last = last or 0
-+        yield last / 1000 if last > 1e11 else last, {"id": "modrinth-" + i, "name": name, "art": icon if icon and os.path.exists(icon) else "",
-+                                                     "icon": "com.modrinth.ModrinthApp", "run": ["xdg-open", "modrinth://launch/instance/" + quote(i)]}
++def mine():
++    """Games you added yourself in ~/.config/caelestia/games.json: [{"id", "name", "icon", "run": [...], "used": a file that changes when you play}]"""
++    path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config", "caelestia/games.json")
++    for g in json.loads(read(path) or "[]"):
++        used = os.path.expanduser(g.get("used", ""))
++        yield os.path.getmtime(used) if os.path.exists(used) else 0, {
++            "id": g["id"], "name": g["name"], "art": os.path.expanduser(g.get("art", "")), "icon": g.get("icon", ""), "run": [os.path.expanduser(a) for a in g["run"]]}
 +
 +
 +def games():
 +    out = []
-+    for others in (heroic, prism, modrinth):
++    for others in (heroic, mine):
 +        try:
 +            out += list(others())
 +        except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, configparser.Error):
@@ -2421,17 +2547,17 @@ index 0000000..d8b5af4
 +    watch()
 +    sys.exit()
 +
-+tick, codex, limit, rec, library = 0, [], None, [], []
++tick, codex, limit, climit, rec, library = 0, [], None, None, [], []
 +order = {"waiting": 0, "working": 1, "failed": 2, "ready": 3}
 +while True:
 +    codex = safe(codex_agents, codex)
 +    if tick % 15 == 0:
-+        limit = safe(codex_limit, limit)
++        limit, climit = safe(codex_limit, limit), safe(claude_limit, climit)
 +    rec = recording()
 +    if tick % 150 == 0:
 +        library = safe(games, library)
 +    agents = sorted(claude_agents() + codex, key=lambda a: (order[a["state"]], -a["since"]))
-+    print(json.dumps({"agents": agents, "codexLimit": limit, "recording": rec, "games": library}), flush=True)
++    print(json.dumps({"agents": agents, "codexLimit": limit, "claudeLimit": climit, "recording": rec, "games": library}), flush=True)
 +    tick += 1
 +    time.sleep(2)
 diff --git a/assets/streams.py b/assets/streams.py
@@ -2467,16 +2593,18 @@ index 0000000..8e83b0d
 +print(json.dumps(res))
 diff --git a/assets/theme.py b/assets/theme.py
 new file mode 100644
-index 0000000..99e888d
+index 0000000..77c7ece
 --- /dev/null
 +++ b/assets/theme.py
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,255 @@
 +#!/usr/bin/env python3
 +"""Colour themes that belong to wallpapers.
 +
 +theme.py list          all themes with their colours, as JSON
 +theme.py guess FILE    the theme that fits a picture best
 +theme.py use THEME     "picture" makes the colours from the wallpaper that is set
++theme.py start         what runs when the bar starts: Discord, KDE programs and Firefox
++theme.py kde           KDE programs in the colours that are set
 +theme.py discord on    Discord in the colours that are set, "off" is how you had it (for KDE)
 +"""
 +import colorsys
@@ -2618,11 +2746,83 @@ index 0000000..99e888d
 +            file.write_text(new)  # Into the same file, Discord watches that one
 +
 +
++def settings(path):
++    """A KDE settings file as {group: {key: value}}"""
++    found, group = {}, ""
++    try:
++        for line in path.read_text(errors="replace").splitlines():
++            if line.startswith("["):
++                group = line.strip()
++            elif "=" in line:
++                key, _, value = line.partition("=")
++                found.setdefault(group, {})[key.strip()] = value.strip()
++    except OSError:
++        pass
++    return found
++
++
++def kde():
++    """Dolphin and other KDE programs that were started from Hyprland. Your files in ~/.config stay as they are: Hyprland gives
++    these programs one more folder with settings (XDG_CONFIG_DIRS in env.lua), and "$i" makes them win. KDE does not know that folder"""
++    scheme, out = json.loads((STATE / "scheme.json").read_text()), STATE / "kde"
++    conf, c = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"), scheme["colours"]
++    mine = settings(conf / "kdeglobals")
++    files = {}
++    # Your own Catppuccin Macchiato is the real one already
++    if scheme.get("flavour") != "macchiato" or mine.get("[Colors:Window]", {}).get("BackgroundNormal") != "36,39,58":
++        rgb = lambda name: ",".join(str(int(c[name][i:i + 2], 16)) for i in (0, 2, 4))
++        text = {"ForegroundNormal": "text", "ForegroundInactive": "subtext0", "ForegroundActive": "primary", "ForegroundLink": "blue", "ForegroundVisited": "mauve",
++                "ForegroundNegative": "red", "ForegroundNeutral": "yellow", "ForegroundPositive": "green", "DecorationFocus": "primary", "DecorationHover": "primary"}
++        on = {k: "onPrimary" for k in text if k.startswith("Foreground")}
++        groups = {"Window": ("base", "mantle"), "View": ("mantle", "crust"), "Button": ("surface0", "surface1"), "Tooltip": ("surface0", "surface1"),
++                  "Complementary": ("crust", "mantle"), "Header": ("base", "mantle"), "Selection": ("primary", "primary")}
++        if scheme.get("mode") == "light":  # The lists are the bright part there
++            groups["Window"] = groups["Header"] = ("mantle", "crust")
++            groups["View"] = ("base", "mantle")
++        lines = []
++        for group, (normal, other) in groups.items():
++            lines += [f"[Colors:{group}][$i]", f"BackgroundNormal={rgb(normal)}", f"BackgroundAlternate={rgb(other)}"]
++            lines += [f"{k}={rgb(v)}" for k, v in (text | (on if group == "Selection" else {})).items()] + [""]
++        icons = mine.get("[Icons]", {}).get("Theme", "")
++        fit = re.sub("dark", "Light", icons, flags=re.I) if scheme.get("mode") == "light" else icons
++        if fit != icons and any((Path(d) / "icons" / fit).is_dir() for d in (Path.home() / ".local/share", "/usr/share")):
++            lines += ["[Icons][$i]", f"Theme={fit}", ""]
++        files["kdeglobals"] = "\n".join(lines)
++        # Programs where you picked colours in their own menu
++        for file in conf.glob("*rc"):
++            if file.is_file() and settings(file).get("[UiSettings]", {}).get("ColorScheme"):
++                files[file.name] = "[UiSettings][$i]\nColorScheme=\n"
++    out.mkdir(parents=True, exist_ok=True)
++    for old in out.iterdir():
++        if old.name not in files:
++            old.unlink()
++    for name, new in files.items():
++        (out / name).write_text(new)
++    for what in ("0", "4"):  # Colours, icons: open windows look again
++        subprocess.run(["gdbus", "emit", "--session", "--object-path", "/KGlobalSettings", "--signal", "org.kde.KGlobalSettings.notifyChange", what, "0"], capture_output=True)
++
++
++def firefox():
++    """Lets the Pywalfox add-on start firefox.py. Without the add-on this does nothing"""
++    home, script = Path.home() / ".mozilla", Path(__file__).parent / "firefox.py"
++    if os.environ.get("CAELESTIA_TEST") or not home.is_dir():
++        return
++    file = home / "native-messaging-hosts/pywalfox.json"
++    new = json.dumps({"name": "pywalfox", "description": "Colours of the wallpaper", "path": str(script), "type": "stdio", "allowed_extensions": ["pywalfox@frewacom.org"]}, indent=2)
++    if file.exists() and "caelestia" not in file.read_text():
++        return  # The real Pywalfox is installed
++    script.chmod(0o755)
++    if not file.exists() or file.read_text() != new:
++        file.parent.mkdir(exist_ok=True)
++        file.write_text(new)
++
++
 +def use(theme):
 +    if theme == "picture":
 +        subprocess.run([CLI, "scheme", "set", "-n", "dynamic"], check=True)
 +        terminals(json.loads((STATE / "scheme.json").read_text())["colours"])
 +        discord(True)
++        kde()
 +        return
 +    mode = THEMES[theme][1]
 +    there = schemes() / theme / f"{mode}.txt"
@@ -2632,6 +2832,7 @@ index 0000000..99e888d
 +    subprocess.run([CLI, "scheme", "set", "-n", "kitty", "-f", theme, "-m", mode], check=True)
 +    terminals(None if theme == "macchiato" else colours(theme))
 +    discord(True)
++    kde()
 +
 +
 +what, *rest = sys.argv[1:] or ["list"]
@@ -2643,6 +2844,14 @@ index 0000000..99e888d
 +    use(rest[0])
 +elif what == "discord":
 +    discord(rest[0] == "on")
++elif what == "kde":
++    kde()
++elif what == "start":
++    for step in (lambda: discord(True), kde, firefox):
++        try:
++            step()
++        except (OSError, ValueError, KeyError) as e:  # One of them must not stop the others
++            print(e, file=sys.stderr)
 diff --git a/assets/themes/black/dark.txt b/assets/themes/black/dark.txt
 new file mode 100644
 index 0000000..222a006
@@ -5064,10 +5273,10 @@ index e729427..f33dd35 100644
                  }
              }
 diff --git a/modules/bar/Bar.qml b/modules/bar/Bar.qml
-index 060b4e4..664caa4 100644
+index 060b4e4..7b0f387 100644
 --- a/modules/bar/Bar.qml
 +++ b/modules/bar/Bar.qml
-@@ -1,204 +1,273 @@
+@@ -1,204 +1,283 @@
  pragma ComponentBehavior: Bound
  
 +// Workspaces on the left, clock in the middle, tray and status icons on the right.
@@ -5322,7 +5531,17 @@ index 060b4e4..664caa4 100644
 +        }
 +    }
 +
++    StyledRect {
++        anchors.centerIn: parent
++        implicitWidth: clockRow.implicitWidth + Tokens.padding.large * 2
++        implicitHeight: root.pillHeight
++        color: Colours.tPalette.m3surfaceContainer
++        radius: Tokens.rounding.full
++    }
++
 +    Row {
++        id: clockRow
++
 +        anchors.centerIn: parent
 +        spacing: Tokens.spacing.medium
 +
@@ -5602,7 +5821,7 @@ index 1ae18a6..e587c16 100644
  }
 diff --git a/modules/bar/components/TopWorkspaces.qml b/modules/bar/components/TopWorkspaces.qml
 new file mode 100644
-index 0000000..828b34c
+index 0000000..f5504d9
 --- /dev/null
 +++ b/modules/bar/components/TopWorkspaces.qml
 @@ -0,0 +1,73 @@
@@ -5621,7 +5840,7 @@ index 0000000..828b34c
 +
 +    required property HyprlandMonitor monitor
 +
-+    readonly property string activeAddress: monitor?.activeWorkspace?.address ?? ""
++    readonly property string activeAddress: Hypr.deskOf(monitor)
 +    readonly property list<string> addresses: Hypr.workspaces.values.filter(w => Number(w.address) > 0 && w.monitor === monitor).map(w => w.address).sort((a, b) => Number(a) - Number(b))
 +
 +    readonly property int dotSize: 10
@@ -10756,7 +10975,7 @@ index 0000000..2b9a1dd
 +}
 diff --git a/modules/clipboard/Keys.qml b/modules/clipboard/Keys.qml
 new file mode 100644
-index 0000000..2638254
+index 0000000..b6f14f1
 --- /dev/null
 +++ b/modules/clipboard/Keys.qml
 @@ -0,0 +1,301 @@
@@ -10802,7 +11021,7 @@ index 0000000..2638254
 +            {
 +                title: "Windows",
 +                icon: "select_window",
-+                rows: [["Alt+Tab", "Switch windows"], ["Alt+Key left of 1", "Switch windows of this app", "8 code:49"], ["Super+W", "Close"], ["Super+A", "Minimize"], ["Super+Shift+A", "Bring the last one back"], ["Super+D", "Maximize"], ["Super+F", "Fullscreen"], ["Super+T", "Float or tile"], ["Super+P", "Keep on top"], ["Super+Shift+P", "Pin a video in the corner"], ["Super+Arrows", "Move", "64 left"], ["Super+Shift+Arrows", "Go to a neighbour", "65 left"], ["Super+Alt+Arrows", "Resize", "72 left"], ["Super+Left mouse", "Drag", "64 mouse:272"], ["Super+Right mouse", "Resize", "64 mouse:273"], ["Ctrl+Super+Esc", "Kill what you click", "68 escape"]]
++                rows: [["Alt+Tab", "Switch windows"], ["Alt+Key left of 1", "Switch windows of this app", "8 code:49"], ["Super+W", "Close"], ["Super+A", "Minimize"], ["Super+Shift+A", "Bring the last one back"], ["Super+S", "Hide all windows, and back"], ["Super+D", "Maximize"], ["Super+F", "Fullscreen"], ["Super+T", "Float or tile"], ["Super+P", "Keep on top"], ["Super+Shift+P", "Pin a video in the corner"], ["Super+Arrows", "Move", "64 left"], ["Super+Shift+Arrows", "Go to a neighbour", "65 left"], ["Super+Alt+Arrows", "Resize", "72 left"], ["Super+Left mouse", "Drag", "64 mouse:272"], ["Super+Right mouse", "Resize", "64 mouse:273"], ["Ctrl+Super+Esc", "Kill what you click", "68 escape"]]
 +            }
 +        ],
 +        [
@@ -11457,10 +11676,10 @@ index 0000000..b84f38d
 +}
 diff --git a/modules/dashboard/AgentsTab.qml b/modules/dashboard/AgentsTab.qml
 new file mode 100644
-index 0000000..bc24ac6
+index 0000000..d59f760
 --- /dev/null
 +++ b/modules/dashboard/AgentsTab.qml
-@@ -0,0 +1,448 @@
+@@ -0,0 +1,474 @@
 +pragma ComponentBehavior: Bound
 +
 +// Claude Code and Codex: the chats on the left, the open one on the right with a box to answer in.
@@ -11484,7 +11703,9 @@ index 0000000..bc24ac6
 +    readonly property var current: agents.find(a => a.key === Extra.agentKey) ?? (Extra.oldChat?.key === Extra.agentKey ? Extra.oldChat : null) ?? agents[0] ?? null
 +    readonly property bool searching: search.text.trim() !== ""
 +    property var found: []
-+    readonly property var limit: Extra.status.codexLimit
++    readonly property var limits: [["Claude", Extra.status.claudeLimit], ["Codex", Extra.status.codexLimit]].filter(l => l[1]).map(l => Object.assign({
++            name: l[0]
++        }, l[1]))
 +    property real now: Date.now()
 +
 +    function age(since: real): string {
@@ -11602,7 +11823,7 @@ index 0000000..bc24ac6
 +        y: search.height + Tokens.spacing.medium
 +        visible: !root.searching
 +        width: 300
-+        height: parent.height - y - (root.limit ? limitBar.height + 20 : 0)
++        height: parent.height - y - (root.limits.length ? limitBar.height + 20 : 0)
 +        contentHeight: railCol.implicitHeight
 +        clip: true
 +        boundsBehavior: Flickable.StopAtBounds
@@ -11641,31 +11862,55 @@ index 0000000..bc24ac6
 +        width: rail.width - 24
 +        anchors.bottom: parent.bottom
 +        anchors.bottomMargin: 6
-+        spacing: 6
-+        visible: !!root.limit && !root.searching
++        spacing: 12
++        visible: root.limits.length > 0 && !root.searching
 +
-+        StyledText {
-+            text: root.limit ? `Codex: ${Math.round(root.limit.used)}% used, resets ${Qt.formatDateTime(new Date(root.limit.resets * 1000), "ddd HH:mm")}` : ""
-+            font: Tokens.font.label.medium
-+            color: root.limit?.used >= 90 ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
-+        }
++        Repeater {
++            model: root.limits
 +
-+        StyledRect {
-+            width: parent.width
-+            height: 4
-+            radius: 2
-+            color: Colours.palette.m3surfaceContainerHighest
++            Column {
++                id: use
 +
-+            StyledRect {
-+                width: parent.width * Math.min(1, (root.limit?.used ?? 0) / 100)
++                required property var modelData
++                readonly property color colour: modelData.used >= 90 ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
 +
-+                Behavior on width {
-+                    Anim {}
++                width: limitBar.width
++                spacing: 6
++
++                Item {
++                    width: parent.width
++                    height: used.implicitHeight
++
++                    StyledText {
++                        id: used
++
++                        // Claude only looks this up when somebody opens /usage
++                        text: `${use.modelData.name} ${Math.round(use.modelData.used)}%${use.modelData.at && root.now - use.modelData.at > 600000 ? `, ${root.age(use.modelData.at)} ago` : ""}`
++                        font: Tokens.font.label.medium
++                        color: use.colour
++                    }
++
++                    StyledText {
++                        anchors.right: parent.right
++                        text: `resets ${Qt.formatDateTime(new Date(use.modelData.resets * 1000), "ddd HH:mm")}`
++                        font: Tokens.font.label.medium
++                        color: use.colour
++                    }
 +                }
 +
-+                height: 4
-+                radius: 2
-+                color: root.limit?.used >= 90 ? Colours.palette.m3error : Colours.palette.m3primary
++                StyledRect {
++                    width: parent.width
++                    height: 4
++                    radius: 2
++                    color: Colours.palette.m3surfaceContainerHighest
++
++                    StyledRect {
++                        width: parent.width * Math.min(1, use.modelData.used / 100)
++                        height: 4
++                        radius: 2
++                        color: use.modelData.used >= 90 ? Colours.palette.m3error : Colours.palette.m3primary
++                    }
++                }
 +            }
 +        }
 +    }
@@ -11978,13 +12223,13 @@ index b5abdbb..5b8ee70 100644
  
 diff --git a/modules/dashboard/GamesTab.qml b/modules/dashboard/GamesTab.qml
 new file mode 100644
-index 0000000..247823b
+index 0000000..cd12ba2
 --- /dev/null
 +++ b/modules/dashboard/GamesTab.qml
 @@ -0,0 +1,616 @@
 +pragma ComponentBehavior: Bound
 +
-+// Recent games from Steam, Heroic, Prism and Modrinth, their launchers and GPU Screen Recorder.
++// Recent games from Steam and Heroic and the ones in ~/.config/caelestia/games.json, the launchers and GPU Screen Recorder.
 +import QtQuick
 +import Quickshell
 +import Quickshell.Widgets
@@ -13260,16 +13505,17 @@ index 20420c4..861721c 100644
  }
 diff --git a/modules/dashboard/agents/AgentChat.qml b/modules/dashboard/agents/AgentChat.qml
 new file mode 100644
-index 0000000..3541629
+index 0000000..20653ed
 --- /dev/null
 +++ b/modules/dashboard/agents/AgentChat.qml
-@@ -0,0 +1,519 @@
+@@ -0,0 +1,573 @@
 +pragma ComponentBehavior: Bound
 +
 +// One chat: title and actions, the messages, and a box to answer in.
 +import QtQuick
 +import Quickshell
 +import Quickshell.Io
++import Quickshell.Widgets
 +import Caelestia.Config
 +import qs.components
 +import qs.components.controls
@@ -13737,8 +13983,8 @@ index 0000000..3541629
 +
 +            visible: !msg.tools
 +            x: msg.you ? msg.width - width : 0
-+            width: msg.you ? Math.min(Math.ceil(measure.implicitWidth) + 30, msg.width * 0.78) : msg.width
-+            height: body.contentHeight + (msg.you ? 20 : 0)
++            width: msg.you ? Math.min(Math.max(body.text ? Math.ceil(measure.implicitWidth) + 30 : 0, pics.wanted + 28), msg.width * 0.78) : msg.width
++            height: (body.text ? body.contentHeight : 0) + (pics.count ? pics.height + (body.text ? 10 : 0) : 0) + (msg.you ? 20 : 0)
 +            radius: 18
 +            color: msg.you ? Colours.palette.m3surfaceContainerHighest : "transparent"
 +
@@ -13751,12 +13997,65 @@ index 0000000..3541629
 +                font: body.font
 +            }
 +
++            // Attached pictures. A click opens one in the picture viewer
++            Flow {
++                id: pics
++
++                readonly property int count: msg.info?.pics?.length ?? 0
++                readonly property real wanted: {
++                    let w = 0;
++                    for (const c of children)
++                        w += c.isPicture ? c.width + (w ? spacing : 0) : 0;
++                    return w;
++                }
++
++                x: msg.you ? 14 : 0
++                y: msg.you ? 10 : 0
++                width: (msg.you ? msg.width * 0.78 - 28 : msg.width)
++                spacing: 8
++
++                Repeater {
++                    model: msg.info?.pics ?? []
++
++                    ClippingRectangle {
++                        id: pic
++
++                        required property string modelData
++                        readonly property bool isPicture: true
++                        readonly property real scaling: Math.min(1, 180 / Math.max(1, shot.implicitHeight), pics.width / Math.max(1, shot.implicitWidth))
++
++                        width: shot.status === Image.Ready ? shot.implicitWidth * scaling : 120
++                        height: shot.status === Image.Ready ? shot.implicitHeight * scaling : 80
++                        radius: 10
++                        color: Colours.palette.m3surfaceContainer
++
++                        Image {
++                            id: shot
++
++                            anchors.fill: parent
++                            source: `file://${pic.modelData.split("/").map(encodeURIComponent).join("/")}`
++                            sourceSize.height: 540
++                            asynchronous: true
++                        }
++
++                        StateLayer {
++                            onClicked: {
++                                Extra.run("xdg-open", pic.modelData);
++                                Extra.typing = false;
++                                root.screenState.dashboard = false;
++                            }
++                        }
++                    }
++                }
++            }
++
 +            // Selectable, so text can be copied
 +            TextEdit {
 +                id: body
 +
 +                x: msg.you ? 14 : 0
-+                y: msg.you ? 10 : 0
++                y: (msg.you ? 10 : 0) + (pics.count ? pics.height + 10 : 0)
++                visible: text !== ""
 +                width: parent.width - x * 2
 +                readOnly: true
 +                selectByMouse: true
@@ -17068,7 +17367,7 @@ index b79bbfb..976dc5f 100644
  
 diff --git a/modules/overview/Overview.qml b/modules/overview/Overview.qml
 new file mode 100644
-index 0000000..fc159da
+index 0000000..6182cd7
 --- /dev/null
 +++ b/modules/overview/Overview.qml
 @@ -0,0 +1,463 @@
@@ -17099,7 +17398,7 @@ index 0000000..fc159da
 +    function toggle(): void {
 +        if (!open) {
 +            Hyprland.refreshToplevels();
-+            const now = Number(monitor?.activeWorkspace?.address);
++            const now = Number(Hypr.deskOf(monitor));
 +            picked = now >= 1 && now <= 4 ? now : 1; // The other monitors are always on the same one
 +        }
 +        open = !open;
@@ -18541,10 +18840,10 @@ index 0000000..3b40413
 +}
 diff --git a/services/Extra.qml b/services/Extra.qml
 new file mode 100644
-index 0000000..d6447e7
+index 0000000..c454e63
 --- /dev/null
 +++ b/services/Extra.qml
-@@ -0,0 +1,817 @@
+@@ -0,0 +1,818 @@
 +pragma Singleton
 +pragma ComponentBehavior: Bound
 +
@@ -18565,6 +18864,7 @@ index 0000000..d6447e7
 +    property var status: ({
 +            agents: [],
 +            codexLimit: null,
++            claudeLimit: null,
 +            recording: [],
 +            games: []
 +        })
@@ -18590,7 +18890,7 @@ index 0000000..d6447e7
 +    // Windows on the desktops you can see plus minimized ones, grouped by app
 +    readonly property var groups: {
 +        DesktopEntries.applications.values; // Look apps up again when the list changes
-+        const visible = Hypr.monitors.values.map(m => m.activeWorkspace?.address);
++        const visible = Hypr.monitors.values.map(m => Hypr.deskOf(m));
 +        const out = {};
 +        for (const t of Hypr.toplevels.values) {
 +            const cls = classOf(t);
@@ -18977,8 +19277,8 @@ index 0000000..d6447e7
 +    function focusWindow(t: HyprlandToplevel): void {
 +        const full = wasFull[t.address];
 +        if (isMinimized(t)) {
-+            const ws = Hypr.workspaceByAddress("1")?.monitor?.activeWorkspace ?? Hypr.focusedWorkspace;
-+            Hypr.dispatch(`hl.dsp.window.move({ window = "address:0x${t.address}", workspace = "${ws.address}", follow = false })`);
++            const ws = Hypr.deskOf(Hypr.workspaceByAddress("1")?.monitor ?? Hypr.focusedMonitor);
++            Hypr.dispatch(`hl.dsp.window.move({ window = "address:0x${t.address}", workspace = "${ws}", follow = false })`);
 +        }
 +        for (const o of Hypr.toplevels.values)
 +            if (o !== t && o.lastIpcObject.fullscreen > 0 && !isMinimized(o))
@@ -19831,7 +20131,7 @@ index 0000000..c365c81
 +    }
 +}
 diff --git a/services/Hypr.qml b/services/Hypr.qml
-index fa4a99c..0fa0b9e 100644
+index fa4a99c..a2201a1 100644
 --- a/services/Hypr.qml
 +++ b/services/Hypr.qml
 @@ -11,7 +11,10 @@ import qs.components.misc
@@ -19846,20 +20146,26 @@ index fa4a99c..0fa0b9e 100644
      readonly property var workspaces: Hyprland.workspaces
      readonly property var monitors: Hyprland.monitors
  
-@@ -48,6 +51,12 @@ Singleton {
+@@ -48,6 +51,18 @@ Singleton {
          return ws ? workspaces.values.find(w => w.address === ws) ?? null : null;
      }
  
++    // The desktop a monitor is on, also while Super+S hides its windows (it shows the empty "hidden-1" then)
++    function deskOf(mon: HyprlandMonitor): string {
++        const ws = mon?.activeWorkspace;
++        return ws?.name?.match(/^hidden-(\d+)$/)?.[1] ?? ws?.address ?? "";
++    }
++
 +    // Every desktop has a half on each monitor: 1 to 4 on the main one, 11 to 14 on the next. This is the number before the first
 +    function desktopBase(mon: HyprlandMonitor): int {
-+        const n = Number(mon?.activeWorkspace?.address);
++        const n = Number(deskOf(mon));
 +        return n > 0 ? Math.floor((n - 1) / 10) * 10 : 0;
 +    }
 +
      function isSpecialWorkspace(ws: HyprlandWorkspace): bool {
          return ws?.lastIpcObject.type === "special";
      }
-@@ -57,7 +66,8 @@ Singleton {
+@@ -57,7 +72,8 @@ Singleton {
      }
  
      function hasFullscreenWindowOnWs(ws: HyprlandWorkspace): bool {
@@ -19869,7 +20175,7 @@ index fa4a99c..0fa0b9e 100644
      }
  
      function hasFullscreenWindow(mon: HyprlandMonitor): bool {
-@@ -79,7 +89,7 @@ Singleton {
+@@ -79,7 +95,7 @@ Singleton {
      }
  
      function cycleSpecialWorkspace(direction: string): void {
@@ -20098,7 +20404,7 @@ index 0000000..803a948
 +    }
 +}
 diff --git a/services/NotifData.qml b/services/NotifData.qml
-index 6f5a860..e36558c 100644
+index 6f5a860..44e5516 100644
 --- a/services/NotifData.qml
 +++ b/services/NotifData.qml
 @@ -52,6 +52,9 @@ QtObject {
@@ -20111,7 +20417,46 @@ index 6f5a860..e36558c 100644
  
      readonly property bool hasFullscreen: {
          const monitor = Hypr.focusedMonitor;
-@@ -218,7 +221,7 @@ QtObject {
+@@ -135,7 +138,7 @@ QtObject {
+         }
+ 
+         function onAppIconChanged(): void {
+-            notif.appIcon = notif.notification.appIcon;
++            notif.appIcon = notif.knownIcon(notif.notification.appIcon);
+         }
+ 
+         function onAppNameChanged(): void {
+@@ -143,7 +146,7 @@ QtObject {
+         }
+ 
+         function onImageChanged(): void {
+-            notif.image = notif.notification.image;
++            notif.image = notif.known(notif.notification.image);
+             notif.maybeTriggerDummyImageLoader();
+         }
+ 
+@@ -198,6 +201,20 @@ QtObject {
+         }
+     }
+ 
++    // Apps ask for icons the icon set does not have, which would show as a pink and black square
++    function known(source: string): string {
++        if (!source.startsWith("image://icon/"))
++            return source;
++        const name = source.slice(13).split("?")[0];
++        if (name.startsWith("/") || Quickshell.iconPath(name, true))
++            return source;
++        return Extra.iconFiles[name] ? `file://${Extra.iconFiles[name]}` : "";
++    }
++
++    function knownIcon(name: string): string {
++        return !name || name.startsWith("/") || name.startsWith("file:") || Quickshell.iconPath(name, true) ? name : "";
++    }
++
+     function maybeTriggerDummyImageLoader(): void {
+         if (image && !image.startsWith("image://icon/") && !image.startsWith(Paths.notifimagecache))
+             dummyImageLoader.active = true;
+@@ -218,20 +235,22 @@ QtObject {
          if (locks.size === 0 && Notifs.list.includes(this)) {
              Notifs.list = Notifs.list.filter(n => n !== this);
              notification?.dismiss();
@@ -20120,6 +20465,24 @@ index 6f5a860..e36558c 100644
          }
      }
  
+     Component.onCompleted: {
+-        if (!notification)
++        if (!notification) {
++            image = known(image);
+             return;
++        }
+ 
+         notificationId = notification.id;
+         summary = notification.summary;
+         body = notification.body;
+-        appIcon = notification.appIcon;
++        appIcon = knownIcon(notification.appIcon);
+         appName = notification.appName;
+-        image = notification.image;
++        image = known(notification.image);
+         maybeTriggerDummyImageLoader();
+         expireTimeout = notification.expireTimeout;
+         hints = notification.hints;
 diff --git a/services/Notifs.qml b/services/Notifs.qml
 index cc17da2..01df04d 100644
 --- a/services/Notifs.qml
@@ -20682,7 +21045,7 @@ index 0000000..1774c59
 +}
 diff --git a/services/Themes.qml b/services/Themes.qml
 new file mode 100644
-index 0000000..3710643
+index 0000000..ed89d87
 --- /dev/null
 +++ b/services/Themes.qml
 @@ -0,0 +1,158 @@
@@ -20773,10 +21136,10 @@ index 0000000..3710643
 +        onExited: Qt.callLater(go)
 +    }
 +
-+    // Discord goes back to its own colours when you log out, so KDE has it like always
++    // Discord, KDE apps and Firefox. They have their own colours again when you log out, so KDE looks like always
 +    Process {
 +        running: true
-+        command: ["python3", root.script, "discord", "on"]
++        command: ["python3", root.script, "start"]
 +    }
 +
 +    function preview(path: string): bool {

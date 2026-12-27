@@ -4,6 +4,12 @@ local vars = require("variables")
 hl.env("PATH", os.getenv("HOME") .. "/.local/bin:" .. (os.getenv("PATH") or "/usr/local/bin:/usr/bin"))
 hl.env("QT_QPA_PLATFORMTHEME", "kde") -- keeps KDE apps looking like they do in KDE
 hl.env("XDG_MENU_PREFIX", "plasma-")
+-- Dolphin and other KDE apps get the colours of the wallpaper from here (assets/theme.py). KDE itself never looks there
+local mine = (os.getenv("XDG_STATE_HOME") or os.getenv("HOME") .. "/.local/state") .. "/caelestia/kde"
+local dirs = os.getenv("XDG_CONFIG_DIRS") or ""
+if dirs == "" then dirs = "/etc/xdg" end
+if not (":" .. dirs .. ":"):find(":" .. mine .. ":", 1, true) then dirs = mine .. ":" .. dirs end
+hl.env("XDG_CONFIG_DIRS", dirs)
 hl.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
 hl.env("QT_AUTO_SCREEN_SCALE_FACTOR", "1")
 hl.env("XCURSOR_THEME", vars.cursorTheme)

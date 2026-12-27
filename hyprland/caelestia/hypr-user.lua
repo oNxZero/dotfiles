@@ -53,10 +53,47 @@ hl.on("workspace.active", function(ws)
     end
 end)
 
--- Discord and Spotify open on workspace 2
-hl.window_rule({ match = { class = "discord|com.discordapp.Discord" }, workspace = "2 silent" })
-hl.window_rule({ match = { class = "[Ss]potify|com.spotify.Client" }, workspace = "2 silent" })
-hl.window_rule({ match = { initial_title = "Spotify|Spotify Free|Spotify Premium" }, workspace = "2 silent" })
+-- Super+S: hides all windows of this desktop on both monitors, again brings them back exactly as they were.
+-- They stay where they are: every monitor only shows an empty desktop that knows which one belongs back
+local function put_away(ws) return ws and tonumber((ws.name or ""):match("^hidden%-(%d+)$")) end
+local function bring_back()
+    local found = false
+    for _, m in ipairs(hl.get_monitors()) do
+        local id = put_away(m.active_workspace)
+        if id then
+            found = true
+            m:set_workspace(id)
+        end
+    end
+    return found
+end
+hl.bind("SUPER + S", function()
+    if bring_back() then return end
+    local desks, full = {}, {}
+    for _, w in ipairs(hl.get_windows()) do
+        if w.workspace and w.workspace.id then full[w.workspace.id] = true end
+    end
+    local any = false
+    for _, m in ipairs(hl.get_monitors()) do
+        local ws = m.active_workspace
+        if halves[m.name] and ws and (ws.id or 0) > 0 then
+            desks[#desks + 1] = { m, ws.id }
+            any = any or full[ws.id]
+        end
+    end
+    if not any then return end
+    for _, d in ipairs(desks) do d[1]:set_workspace("name:hidden-" .. d[2]) end
+end)
+-- A window that opens while everything is hidden, or comes back from being minimized, belongs to the real desktop
+local function not_here(win)
+    local id = win and put_away(win.workspace)
+    if not id then return end
+    hl.dispatch(hl.dsp.window.move({ workspace = id, window = "address:" .. win.address, follow = false }))
+    bring_back()
+    hl.dispatch(hl.dsp.focus({ window = "address:" .. win.address }))
+end
+hl.on("window.open", not_here)
+hl.on("window.move_to_workspace", not_here)
 
 -- Minimize: Super+A hides a window, Super+Shift+A brings the last hidden one back
 local hidden = {}
@@ -79,7 +116,9 @@ hl.bind("SUPER + SHIFT + A", function()
     address = address or next(open) -- still works after a config reload
     local ws = hl.get_active_workspace()
     if address and ws then
-        hl.dispatch(hl.dsp.window.move({ workspace = ws.id, window = "address:" .. address }))
+        local desk = put_away(ws) or ws.id
+        bring_back()
+        hl.dispatch(hl.dsp.window.move({ workspace = desk, window = "address:" .. address }))
         hl.dispatch(hl.dsp.focus({ window = "address:" .. address }))
     end
 end)

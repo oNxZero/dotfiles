@@ -27,9 +27,10 @@ return {
     kbWindowDecreaseHeight = "SUPER + ALT + Up",
     kbWindowIncreaseHeight = "SUPER + ALT + Down",
 
-    -- Off: Discord and Spotify live on workspace 2; recording stays with GPU Screen Recorder
+    -- Off: Discord and Spotify are normal windows; recording stays with GPU Screen Recorder. Super+S is in hypr-user.lua
     kbCommunicationWs = "",
     kbMusicWs = "",
+    kbSpecialWs = "",
     kbTodoWs = "",
     kbRecord = "",
     kbRecordSound = "",
