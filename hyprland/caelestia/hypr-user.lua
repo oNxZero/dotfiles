@@ -254,6 +254,9 @@ hl.bind("SUPER + XF86AudioMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_
 -- Copy text from the screen: drag over it, and it is in the clipboard
 hl.bind("SUPER + SHIFT + T", hl.dsp.global("caelestia:screenshotText"))
 
+-- Record a part of the screen, the same key again stops it
+hl.bind("SUPER + SHIFT + R", hl.dsp.global("caelestia:record"))
+
 -- Click a window to kill it
 hl.bind("CTRL + SUPER + Escape", hl.dsp.exec_cmd("hyprctl kill"))
 

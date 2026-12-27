@@ -72,6 +72,7 @@ You do not need most of them: the tools button in the bar has every small menu a
 | Super + V | clipboard history |
 | Super + . | emojis |
 | Super + Shift + S | screenshot: copy, save, draw on it or copy the text |
+| Super + Shift + R | record a part of the screen, with or without sound. Again stops it |
 | Super + Shift + T | copy text out of the screen |
 | Super + A | minimize, with Shift bring it back |
 | Super + S | hide all windows of this desktop, again brings them back as they were. It stays hidden while you are on another one |

@@ -1675,6 +1675,73 @@ index 0000000..c676c81
 +    end(signal.SIGTERM if sys.argv[1] == "stop" else signal.SIGKILL, sys.argv[2:])
 +else:
 +    sys.exit("Use: procs.py watch | stop pid:start | kill pid:start")
+diff --git a/assets/record.sh b/assets/record.sh
+new file mode 100644
+index 0000000..0120197
+--- /dev/null
++++ b/assets/record.sh
+@@ -0,0 +1,61 @@
++#!/bin/bash
++# Records a part of the screen with GPU Screen Recorder.
++#   record.sh start WxH+X+Y yes|no   yes: with the sound of the PC
++#   record.sh stop                   stops only this recording, never a replay that runs next to it
++#   record.sh check                  forgets a recording that is not there any more
++state="${XDG_STATE_HOME:-$HOME/.local/state}/caelestia/recording.txt" # "start file" while it records, else empty
++
++recorder() { # The process that records into this file
++    local p
++    for p in $(pgrep -x gpu-screen-reco); do
++        tr '\0' '\n' <"/proc/$p/cmdline" 2>/dev/null | grep -qxF -- "$1" && echo "$p"
++    done
++}
++
++read -r _ file 2>/dev/null <"$state"
++case "$1" in
++start)
++    [ -n "$file" ] && [ -n "$(recorder "$file")" ] && exit
++    if command -v gpu-screen-recorder >/dev/null; then
++        cmd=(gpu-screen-recorder)
++    elif flatpak info com.dec05eba.gpu_screen_recorder >/dev/null 2>&1; then
++        cmd=(flatpak run --command=gpu-screen-recorder com.dec05eba.gpu_screen_recorder)
++    else
++        notify-send -a Recording "Recording needs GPU Screen Recorder" "You find it in Discover"
++        exit 1
++    fi
++    dir="$(xdg-user-dir VIDEOS)/Screencasts"
++    file="$dir/$(date '+%Y-%m-%d_%H-%M-%S').mp4"
++    mkdir -p "$dir" "${state%/*}"
++    sound=()
++    [ "$3" = yes ] && sound=(-a default_output -ac aac)
++    "${cmd[@]}" -w "$2" -f 60 -c mp4 -k h264 -q very_high -cursor yes -v no "${sound[@]}" -o "$file" >"${state%.txt}.log" 2>&1 &
++    job=$!
++    for _ in $(seq 50); do # Counts from when it really records
++        [ -s "$file" ] && break
++        kill -0 $job 2>/dev/null || break
++        sleep 0.1
++    done
++    kill -0 $job 2>/dev/null && printf '%s %s' "$(date +%s)" "$file" >"$state"
++    wait $job
++    : >"$state"
++    if [ ! -s "$file" ]; then
++        rm -f "$file"
++        notify-send -a Recording "The recording did not work" "Details are in ${state%.txt}.log"
++        exit 1
++    fi
++    printf 'file://%s\r\n' "$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$file")" | wl-copy -t text/uri-list
++    case "$(notify-send -a Recording -A default="Play it" -A folder="Show in folder" "Recording saved" "In Videos/Screencasts, and copied too")" in
++    default) xdg-open "$file" ;;
++    folder) dolphin --select "$file" ;;
++    esac
++    ;;
++stop)
++    for p in $(recorder "$file"); do kill -INT "$p"; done
++    ;;
++check)
++    [ -n "$file" ] && [ -z "$(recorder "$file")" ] && : >"$state"
++    [ -e "$state" ] || { mkdir -p "${state%/*}" && : >"$state"; }
++    ;;
++esac
++exit 0
 diff --git a/assets/share.py b/assets/share.py
 new file mode 100644
 index 0000000..9c21cde
@@ -4383,7 +4450,7 @@ index 5ddd9e4..09e7c06 100644
      CustomShortcut {
          // qmllint enable unresolved-type
 diff --git a/modules/areapicker/AreaPicker.qml b/modules/areapicker/AreaPicker.qml
-index 76cc103..3c5952a 100644
+index 76cc103..0907c06 100644
 --- a/modules/areapicker/AreaPicker.qml
 +++ b/modules/areapicker/AreaPicker.qml
 @@ -14,6 +14,8 @@ Scope {
@@ -4462,12 +4529,31 @@ index 76cc103..3c5952a 100644
              root.activeAsync = true;
          }
      }
-@@ -126,7 +142,24 @@ Scope {
+@@ -126,7 +142,43 @@ Scope {
          onPressed: {
              root.freeze = true;
              root.closing = false;
 +            root.owner = "";
              root.clipboardOnly = true;
++            root.textOnly = false;
++            root.activeAsync = true;
++        }
++    }
++
++    // qmllint disable unresolved-type
++    CustomShortcut {
++        // qmllint enable unresolved-type
++        name: "record"
++        description: "Record a part of the screen, or stop recording"
++        onPressed: {
++            if (ScreenRec.running) {
++                ScreenRec.stop();
++                return;
++            }
++            root.freeze = false;
++            root.closing = false;
++            root.owner = "";
++            root.clipboardOnly = false;
 +            root.textOnly = false;
 +            root.activeAsync = true;
 +        }
@@ -4488,7 +4574,7 @@ index 76cc103..3c5952a 100644
          }
      }
 diff --git a/modules/areapicker/Picker.qml b/modules/areapicker/Picker.qml
-index e7773b7..2d63936 100644
+index e7773b7..5472526 100644
 --- a/modules/areapicker/Picker.qml
 +++ b/modules/areapicker/Picker.qml
 @@ -1,12 +1,14 @@
@@ -4547,7 +4633,7 @@ index e7773b7..2d63936 100644
  
      property list<var> clients: {
          const mon = Hypr.monitorFor(screen);
-@@ -53,51 +57,96 @@ MouseArea {
+@@ -53,51 +57,105 @@ MouseArea {
          });
      }
  
@@ -4606,9 +4692,18 @@ index e7773b7..2d63936 100644
 +    }
 +
 +    function finish(what: string): void {
-+        if (closeAnim.running || action || !mine || (!chosen && !quick) || area.width < 1 || area.height < 1)
++        if (closeAnim.running || action || (what === "record" && ScreenRec.running) || !mine || (!chosen && !quick) || area.width < 1 || area.height < 1)
 +            return;
 +        action = what;
++        if (what === "record") {
++            const l = Math.round(area.x);
++            const t = Math.round(area.y);
++            const w = Math.round(area.x + area.width) - l;
++            const h = Math.round(area.y + area.height) - t;
++            ScreenRec.start(screen.x + l, screen.y + t, w - w % 2, h - h % 2); // Videos need even sizes
++            closeAnim.start();
++            return;
++        }
 +        if (loader.freeze) {
 +            save();
 +        } else {
@@ -4671,7 +4766,7 @@ index e7773b7..2d63936 100644
  
      Component.onCompleted: {
          Hypr.extras.refreshOptions();
-@@ -107,59 +156,97 @@ MouseArea {
+@@ -107,59 +165,98 @@ MouseArea {
              clients = clients;
  
          opacity = 1;
@@ -4785,7 +4880,8 @@ index e7773b7..2d63936 100644
 +            [Qt.Key_C]: "copy",
 +            [Qt.Key_S]: "save",
 +            [Qt.Key_E]: "edit",
-+            [Qt.Key_T]: "text"
++            [Qt.Key_T]: "text",
++            [Qt.Key_R]: "record"
 +        };
 +        const step = event.modifiers & Qt.ShiftModifier ? 10 : 1;
 +        const move = {
@@ -4807,7 +4903,7 @@ index e7773b7..2d63936 100644
  
      SequentialAnimation {
          id: closeAnim
-@@ -169,28 +256,11 @@ MouseArea {
+@@ -169,28 +266,11 @@ MouseArea {
              property: "closing"
              value: true
          }
@@ -4841,7 +4937,7 @@ index e7773b7..2d63936 100644
          }
          PropertyAction {
              target: root.loader
-@@ -205,7 +275,12 @@ MouseArea {
+@@ -205,7 +285,12 @@ MouseArea {
          stdout: StdioCollector {
              onStreamFinished: {
                  const pos = JSON.parse(text);
@@ -4855,7 +4951,7 @@ index e7773b7..2d63936 100644
              }
          }
      }
-@@ -222,91 +297,242 @@ MouseArea {
+@@ -222,91 +307,258 @@ MouseArea {
              captureSource: root.screen
  
              onHasContentChanged: {
@@ -5004,11 +5100,7 @@ index e7773b7..2d63936 100644
 +                    type: Anim.FastSpatial
 +                }
 +            }
- 
--        color: "transparent"
--        radius: root.realRounding > 0 ? root.realRounding + root.realBorderWidth : 0
--        border.width: root.realBorderWidth
--        border.color: Colours.palette.m3primary
++
 +            MouseArea {
 +                anchors.fill: parent // Clicks between the buttons do not start a new selection
 +                hoverEnabled: true
@@ -5016,16 +5108,10 @@ index e7773b7..2d63936 100644
 +
 +            Row {
 +                id: actions
- 
--        x: selectionRect.x - root.realBorderWidth
--        y: selectionRect.y - root.realBorderWidth
--        implicitWidth: selectionRect.implicitWidth + root.realBorderWidth * 2
--        implicitHeight: selectionRect.implicitHeight + root.realBorderWidth * 2
++
 +                anchors.centerIn: parent
 +                spacing: 4
- 
--        Behavior on border.color {
--            CAnim {}
++
 +                Act {
 +                    what: "copy"
 +                    text: "Copy"
@@ -5044,11 +5130,37 @@ index e7773b7..2d63936 100644
 +                    text: "Draw on it"
 +                    icon: "draw"
 +                }
-+
+ 
+-        color: "transparent"
+-        radius: root.realRounding > 0 ? root.realRounding + root.realBorderWidth : 0
+-        border.width: root.realBorderWidth
+-        border.color: Colours.palette.m3primary
 +                Act {
 +                    what: "text"
 +                    text: "Copy text"
 +                    icon: "match_case"
++                }
+ 
+-        x: selectionRect.x - root.realBorderWidth
+-        y: selectionRect.y - root.realBorderWidth
+-        implicitWidth: selectionRect.implicitWidth + root.realBorderWidth * 2
+-        implicitHeight: selectionRect.implicitHeight + root.realBorderWidth * 2
++                Act {
++                    visible: !ScreenRec.running
++                    what: "record"
++                    text: "Record"
++                    icon: "videocam"
++                }
+ 
+-        Behavior on border.color {
+-            CAnim {}
++                IconButton {
++                    anchors.verticalCenter: parent.verticalCenter
++                    visible: !ScreenRec.running
++                    type: IconButton.Text
++                    icon: ScreenRec.sound ? "volume_up" : "volume_off" // Whether the recording has the sound of the PC
++                    inactiveOnColour: Colours.palette.m3onSurfaceVariant
++                    onClicked: ScreenRec.sound = !ScreenRec.sound
 +                }
 +
 +                IconButton {
@@ -5273,10 +5385,10 @@ index e729427..f33dd35 100644
                  }
              }
 diff --git a/modules/bar/Bar.qml b/modules/bar/Bar.qml
-index 060b4e4..7b0f387 100644
+index 060b4e4..3f72675 100644
 --- a/modules/bar/Bar.qml
 +++ b/modules/bar/Bar.qml
-@@ -1,204 +1,283 @@
+@@ -1,204 +1,320 @@
  pragma ComponentBehavior: Bound
  
 +// Workspaces on the left, clock in the middle, tray and status icons on the right.
@@ -5504,28 +5616,6 @@ index 060b4e4..7b0f387 100644
 -                        monitor: Brightness.getMonitorForScreen(root.screen)
 -                    }
 -                }
--            }
--            DelegateChoice {
--                roleValue: "tray"
--                delegate: EntryWrapper {
--                    Tray {
--                        objectName: "taskbarTray"
--                    }
--                }
--            }
--            DelegateChoice {
--                roleValue: "clock"
--                delegate: EntryWrapper {
--                    Clock {
--                        objectName: "taskbarClock"
--                    }
--                }
--            }
--            DelegateChoice {
--                roleValue: "statusIcons"
--                delegate: EntryWrapper {
--                    StatusIcons {
--                        objectName: "taskbarStatusIcons"
 +            implicitHeight: root.pillHeight
 +            monitor: root.mainMonitor
 +        }
@@ -5574,6 +5664,61 @@ index 060b4e4..7b0f387 100644
 +        anchors.rightMargin: Tokens.padding.large
 +        anchors.verticalCenter: parent.verticalCenter
 +        spacing: Tokens.spacing.medium
++
++        // Records right now. A click stops it
++        StyledRect {
++            visible: ScreenRec.running
++            implicitWidth: recRow.implicitWidth + Tokens.padding.medium * 2
++            implicitHeight: root.pillHeight
++            color: Colours.palette.m3error
++            radius: Tokens.rounding.full
++
++            StateLayer {
++                radius: parent.radius
++                color: Colours.palette.m3onError
++                onClicked: ScreenRec.stop()
+             }
+-            DelegateChoice {
+-                roleValue: "tray"
+-                delegate: EntryWrapper {
+-                    Tray {
+-                        objectName: "taskbarTray"
+-                    }
++
++            Row {
++                id: recRow
++
++                anchors.centerIn: parent
++                spacing: Tokens.spacing.small
++
++                MaterialIcon {
++                    anchors.verticalCenter: parent.verticalCenter
++                    text: "stop_circle"
++                    fill: 1
++                    color: Colours.palette.m3onError
++                    fontStyle: Tokens.font.icon.medium
+                 }
+-            }
+-            DelegateChoice {
+-                roleValue: "clock"
+-                delegate: EntryWrapper {
+-                    Clock {
+-                        objectName: "taskbarClock"
+-                    }
++
++                StyledText {
++                    anchors.verticalCenter: parent.verticalCenter
++                    text: ScreenRec.clock
++                    font: Tokens.font.mono.builders.medium.weight(Font.Bold).build()
++                    color: Colours.palette.m3onError
+                 }
+             }
+-            DelegateChoice {
+-                roleValue: "statusIcons"
+-                delegate: EntryWrapper {
+-                    StatusIcons {
+-                        objectName: "taskbarStatusIcons"
++        }
 +
 +        StyledRect {
 +            id: tray
@@ -11323,7 +11468,7 @@ index 0000000..2b9a1dd
 +}
 diff --git a/modules/clipboard/Keys.qml b/modules/clipboard/Keys.qml
 new file mode 100644
-index 0000000..b6f14f1
+index 0000000..d33a862
 --- /dev/null
 +++ b/modules/clipboard/Keys.qml
 @@ -0,0 +1,301 @@
@@ -11381,7 +11526,7 @@ index 0000000..b6f14f1
 +            {
 +                title: "Screen",
 +                icon: "screenshot_region",
-+                rows: [["Super+Shift+S", "Screenshot of a part"], ["Print", "Screenshot of everything"], ["Super+Shift+T", "Copy text from the screen"], ["Super+Shift+C", "Pick a colour"], ["Super+Plus", "Zoom in"], ["Super+Minus", "Zoom out"]]
++                rows: [["Super+Shift+S", "Screenshot of a part"], ["Super+Shift+R", "Record a part, again to stop"], ["Print", "Screenshot of everything"], ["Super+Shift+T", "Copy text from the screen"], ["Super+Shift+C", "Pick a colour"], ["Super+Plus", "Zoom in"], ["Super+Minus", "Zoom out"]]
 +            },
 +            {
 +                title: "Sound",
@@ -21229,6 +21374,57 @@ index 0000000..ff0f871
 +        }
 +
 +        target: "pin"
++    }
++}
+diff --git a/services/ScreenRec.qml b/services/ScreenRec.qml
+new file mode 100644
+index 0000000..c5ecdc2
+--- /dev/null
++++ b/services/ScreenRec.qml
+@@ -0,0 +1,45 @@
++// Records a part of the screen, started from the screenshot tool. The work happens in assets/record.sh
++pragma Singleton
++
++import QtQuick
++import Quickshell
++import Quickshell.Io
++import qs.services
++import qs.utils
++
++Singleton {
++    id: root
++
++    property real since // When it started, in seconds. 0: nothing records
++    readonly property bool running: since > 0
++    property bool sound: true
++    readonly property string clock: {
++        const s = Math.max(0, Math.floor(Time.date.getTime() / 1000 - since));
++        return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
++    }
++
++    function start(x: int, y: int, w: int, h: int): void {
++        Quickshell.execDetached(["bash", Quickshell.shellPath("assets/record.sh"), "start", `${w}x${h}+${x}+${y}`, sound ? "yes" : "no"]);
++    }
++
++    function stop(): void {
++        Quickshell.execDetached(["bash", Quickshell.shellPath("assets/record.sh"), "stop"]);
++    }
++
++    FileView {
++        id: state
++
++        path: `${Paths.state}/recording.txt`
++        printErrors: false
++        watchChanges: true
++        onFileChanged: reload()
++        onLoaded: root.since = Number(text().split(" ")[0]) || 0
++    }
++
++    // After a restart: is it still recording?
++    Process {
++        running: true
++        command: ["bash", Quickshell.shellPath("assets/record.sh"), "check"]
++        onExited: state.reload()
 +    }
 +}
 diff --git a/services/Share.qml b/services/Share.qml
