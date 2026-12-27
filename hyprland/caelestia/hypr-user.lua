@@ -220,6 +220,8 @@ hl.bind("ALT + TAB", hl.dsp.global("caelestia:switchNext"), { repeating = true }
 hl.bind("ALT + SHIFT + TAB", hl.dsp.global("caelestia:switchPrev"), { repeating = true })
 -- The key left of 1: only windows of the app you are in
 hl.bind("ALT + code:49", hl.dsp.global("caelestia:switchApp"), { repeating = true })
+-- By the key itself: "ALT_L" stays silent when Alt is up before Tab, and the list would stay open
+hl.bind("code:64", hl.dsp.global("caelestia:switchDone"), { release = true, transparent = true, non_consuming = true, ignore_mods = true })
 hl.bind("ALT + ALT_L", hl.dsp.global("caelestia:switchDone"), { release = true, transparent = true, non_consuming = true })
 hl.bind("ALT + SHIFT + ALT_L", hl.dsp.global("caelestia:switchDone"), { release = true, transparent = true, non_consuming = true })
 
