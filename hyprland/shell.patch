@@ -613,10 +613,10 @@ index 0000000..480c2d4
 +esac
 diff --git a/assets/clips.py b/assets/clips.py
 new file mode 100644
-index 0000000..129d130
+index 0000000..4faa3a0
 --- /dev/null
 +++ b/assets/clips.py
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,229 @@
 +"""Your newest recordings and replays: cuts them, makes them small enough for Discord or turns them into a GIF. The original always stays."""
 +import os, shutil, subprocess, tempfile, threading, urllib.parse
 +import json
@@ -673,6 +673,27 @@ index 0000000..129d130
 +    to = os.path.join(tmp, name)
 +    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{at:.3f}", "-i", path, "-frames:v", "1", "-vf", f"scale=-2:{height}", "-q:v", "4", to], capture_output=True, timeout=30)
 +    return to if os.path.exists(to) else ""
++
++
++def rename(path, name):
++    """Your own name for a clip. It stays in its folder, and nothing gets overwritten."""
++    name = "".join(c for c in name if c.isprintable() and c not in '/\\').strip().lstrip(".").strip()
++    while len(name.encode()) > 200:
++        name = name[:-1]
++    stem, ending = os.path.splitext(path)
++    if not name or name == os.path.basename(stem):
++        return
++    to, n = os.path.join(os.path.dirname(path), name + ending), 1
++    while os.path.exists(to):
++        n += 1
++        to = os.path.join(os.path.dirname(path), f"{name} {n}{ending}")
++    try:
++        os.rename(path, to)
++    except OSError:
++        return tell(error="It could not be renamed")
++    result = state["result"]
++    tell(open={**state["open"], "path": to, "was": path} if state["open"] and state["open"]["path"] == path else state["open"],
++         result={**result, "path": to, "name": os.path.basename(to)} if result and result["path"] == path else result, clips=newest(), error="")
 +
 +
 +count = 0
@@ -815,6 +836,8 @@ index 0000000..129d130
 +    elif c["do"] == "open":
 +        wanted = None
 +        show(c["path"])
++    elif c["do"] == "rename" and not state["work"]:
++        rename(c["path"], c["name"])
 +    elif c["do"] == "make" and not state["work"]:
 +        job["stopped"] = False
 +        tell(work={"kind": c["kind"], "done": 0}, result=None, error="")
@@ -2003,6 +2026,285 @@ index 0000000..a11dcc4
 +EOF
 +chmod +x "$state/recorder/gsr-notify"
 +exec flatpak run --env=PATH="$state/recorder:/app/bin:/usr/bin" com.dec05eba.gpu_screen_recorder gsr-ui
+diff --git a/assets/session.py b/assets/session.py
+new file mode 100644
+index 0000000..04f7f4d
+--- /dev/null
++++ b/assets/session.py
+@@ -0,0 +1,273 @@
++#!/usr/bin/env python3
++"""Puts your windows back after a restart: which apps were open, and on which desktop.
++
++session.py start   opens the apps from last time, puts them where they were, then remembers
++session.py watch   only remembers
++Runs inside Hyprland and ends with it. What it knows stays on this PC, in ~/.local/state/caelestia/windows.json"""
++import difflib, fcntl, glob, json, os, re, select, socket, subprocess, sys, time
++
++HOME = os.path.expanduser("~")
++STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state", "caelestia")
++FILE = os.path.join(STATE, "windows.json")
++TERMINAL = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config", "caelestia/terminal")
++HYPR = os.path.join(os.environ["XDG_RUNTIME_DIR"], "hypr", os.environ["HYPRLAND_INSTANCE_SIGNATURE"])
++CALM = 20  # Seconds without a closed window before it counts. Logging out closes them too, and that must not be remembered
++PATIENCE = 90  # So long an app may take to open
++STARTED_ELSEWHERE = {"steam", "nextcloud", "easyeffects", "seafile-applet"}  # Often started at login anyway, never start them twice
++
++
++def ask(what):
++    with socket.socket(socket.AF_UNIX) as s:
++        s.settimeout(5)
++        s.connect(HYPR + "/.socket.sock")
++        s.sendall(what.encode())
++        out = b""
++        while part := s.recv(65536):
++            out += part
++    return out.decode(errors="replace")
++
++
++def do(lua):
++    return ask("/dispatch " + lua)
++
++
++def clients():
++    return json.loads(ask("j/clients"))
++
++
++def text(value):
++    return json.dumps(value, ensure_ascii=False)  # Also right for Lua: no control characters get here
++
++
++def apps():
++    """Which start menu entry belongs to a window, by its class."""
++    found = {}
++    dirs = [os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share", *(os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":"),
++            HOME + "/.local/share/flatpak/exports/share", "/var/lib/flatpak/exports/share"]
++    for d in dirs:
++        for path in glob.glob(d + "/applications/*.desktop"):
++            try:
++                with open(path, errors="replace") as f:
++                    lines = f.read().split("\n[Desktop Action")[0].splitlines()
++            except OSError:
++                continue
++            entry = dict(l.split("=", 1) for l in lines if "=" in l)
++            if not entry.get("Exec"):
++                continue
++            words = [w for w in entry["Exec"].split() if "=" not in w and w != "env"]
++            entry = {"id": os.path.basename(path)[:-8], "game": "Game" in entry.get("Categories", "").split(";"), "program": os.path.basename(words[0].strip('"')) if words else "", "class": entry.get("StartupWMClass", "")}
++            for key in (entry["class"], entry["id"]):
++                if key:
++                    found.setdefault(key.lower(), entry)
++    return found
++
++
++def folder(pid):
++    """Where the shell in a terminal is."""
++    try:
++        with open(f"/proc/{pid}/task/{pid}/children") as f:
++            kids = f.read().split()
++        for kid in kids:
++            with open(f"/proc/{kid}/comm") as f:
++                if f.read().strip() in ("bash", "zsh", "fish", "sh"):
++                    return os.readlink(f"/proc/{kid}/cwd")
++    except OSError:
++        pass
++    return ""
++
++
++def snapshot():
++    known = apps()
++    out = []
++    for c in clients():
++        app = known.get((c["class"] or "").lower())
++        if not app or not c["mapped"] or c["class"] == "org.quickshell" or (app["game"] and app["program"] != "steam"):
++            continue  # Games and small helpers do not come back
++        ws = c["workspace"]
++        where = ws.get("id") if (ws.get("id") or 0) > 0 else ws["name"] if ws["name"] == "special:minimized" else None
++        if where is None:
++            continue
++        one = {"class": c["class"], "title": c["title"], "app": app["id"], "program": app["program"], "pid": c["pid"], "desktop": where, "at": c["at"], "size": c["size"], "floating": c["floating"]}
++        if c["class"] == "kitty":
++            one["folder"] = folder(c["pid"])
++        out.append(one)
++    return sorted(out, key=lambda o: (str(o["desktop"]), o["at"], o["class"]))
++
++
++def save(windows):
++    os.makedirs(STATE, exist_ok=True)
++    with open(os.open(FILE + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
++        json.dump(windows, f, ensure_ascii=False)
++    os.replace(FILE + ".new", FILE)
++
++
++class Events:
++    def __init__(self):
++        self.s = socket.socket(socket.AF_UNIX)
++        self.s.connect(HYPR + "/.socket2.sock")
++        self.rest = b""
++
++    def wait(self, seconds):
++        """What happened, as (name, data). Ends the program when Hyprland is gone."""
++        if not select.select([self.s], [], [], max(0, seconds))[0]:
++            return []
++        part = self.s.recv(65536)
++        if not part:
++            sys.exit()
++        *lines, self.rest = (self.rest + part).split(b"\n")
++        return [l.decode(errors="replace").split(">>", 1) for l in lines if b">>" in l]
++
++
++def running(program):
++    return subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", rf"(^|/){re.escape(program)}( |$)"], stdout=subprocess.DEVNULL).returncode == 0
++
++
++def launch(entry):
++    if entry["class"] == "kitty":
++        cmd = [TERMINAL if os.access(TERMINAL, os.X_OK) else "kitty"]
++        if os.path.isdir(entry.get("folder") or ""):
++            cmd += ["--directory", entry["folder"]]
++    else:
++        cmd = ["gtk-launch", entry["app"]]
++    do(f"hl.dsp.exec_cmd({text(' '.join(chr(39) + c.replace(chr(39), chr(39) + chr(92) + chr(39) * 2) + chr(39) for c in cmd))})")
++
++
++def like(entry, win):
++    score = difflib.SequenceMatcher(None, entry["title"], win["title"]).ratio()
++    if entry.get("folder") and folder(win["pid"]) == entry["folder"]:
++        score += 1
++    return score
++
++
++def put(entry, win):
++    """One window goes to its desktop, without taking you along."""
++    window = text("address:" + win["address"])
++    if entry["desktop"] != (win["workspace"].get("id") if isinstance(entry["desktop"], int) else win["workspace"]["name"]):
++        do(f"hl.dsp.window.move({{ workspace = {text(entry['desktop'])}, window = {window}, follow = false }})")
++    if entry["floating"]:
++        do(f"hl.dsp.window.float({{ action = \"on\", window = {window} }})")
++        do(f"hl.dsp.window.resize({{ x = {entry['size'][0]}, y = {entry['size'][1]}, relative = false, window = {window} }})")
++        do(f"hl.dsp.window.move({{ x = {entry['at'][0]}, y = {entry['at'][1]}, relative = false, window = {window} }})")
++
++
++def far(a, b):
++    return abs(a["at"][0] + a["size"][0] / 2 - b["at"][0] - b["size"][0] / 2) + abs(a["at"][1] + a["size"][1] / 2 - b["at"][1] - b["size"][1] / 2)
++
++
++def arrange(filled):
++    """Left stays left and right stays right, and as wide as before."""
++    for desktop in {e["desktop"] for e, _ in filled if isinstance(e["desktop"], int)}:
++        pairs = [(e, a) for e, a in filled if e["desktop"] == desktop and not e["floating"]]
++        for _ in range(len(pairs)):
++            now = {c["address"]: c for c in clients()}
++            here = [(e, now[a]) for e, a in pairs if a in now and now[a]["workspace"].get("id") == desktop and not now[a]["floating"]]
++            wrong = next(((a, b) for i, (e, a) in enumerate(here) for f, b in here[i + 1:] if far(e, b) + far(f, a) + 20 < far(e, a) + far(f, b)), None)
++            if not wrong:
++                break
++            do(f"hl.dsp.window.swap({{ target = {text('address:' + wrong[1]['address'])}, window = {text('address:' + wrong[0]['address'])} }})")
++        if len(here) == 2:
++            entry, win = here[0]
++            if max(abs(entry["size"][i] - win["size"][i]) for i in (0, 1)) > 30:
++                do(f"hl.dsp.window.resize({{ x = {entry['size'][0]}, y = {entry['size'][1]}, relative = false, window = {text('address:' + win['address'])} }})")
++
++
++def restore(events):
++    try:
++        with open(FILE) as f:
++            wanted = json.load(f)
++    except (OSError, ValueError):
++        return
++    if not wanted:
++        return
++    before = {c["address"] for c in clients()}
++    began = time.time()
++    later, seen = [], set()
++    time.sleep(2)  # The bar and the settings for other programs come first
++    for entry in wanted:
++        if entry["pid"] in seen:
++            continue  # One program with several windows, like Firefox, opens them all itself
++        seen.add(entry["pid"])
++        if entry["program"] in STARTED_ELSEWHERE:
++            later.append(entry)
++        else:
++            launch(entry)
++            time.sleep(0.3)
++    free, filled, first = list(wanted), [], {}
++    last = began  # When all are there, look a little longer: a loading screen may still make way for the real window
++    while time.time() - began < PATIENCE and (free or later or time.time() - last < 20):
++        closed = {"0x" + data.strip() for name, data in events.wait(0.5) if name == "closewindow"}  # A new window can get the address of a closed one
++        time.sleep(0.1)
++        for address in closed:
++            first.pop(address, None)
++            before.discard(address)
++        now = time.time()
++        if later and now - began > 15:
++            for entry in later:
++                if not running(entry["program"]):
++                    launch(entry)
++            later = []
++        windows = {c["address"]: c for c in clients() if c["address"] not in before and c["mapped"]}
++        for entry, address in list(filled):
++            if address in closed or address not in windows:  # Only a splash screen, the real window is still to come
++                filled.remove((entry, address))
++                free.append(entry)
++        taken = {a for _, a in filled}
++        changed = False
++        for address, win in windows.items():
++            if address in taken:
++                continue
++            first.setdefault(address, now)
++            fits = [e for e in free if e["class"] == win["class"]]
++            if not fits:
++                continue
++            best = max(fits, key=lambda e: like(e, win))
++            # Several windows of one app: their titles say which is which, as soon as they are loaded
++            if len({str(e["desktop"]) for e in fits}) > 1 and like(best, win) < 0.75 and now - first[address] < 12:
++                continue
++            put(best, win)
++            free.remove(best)
++            filled.append((best, address))
++            taken.add(address)
++            changed = True
++        if changed:
++            last = now
++            time.sleep(0.4)
++            arrange(filled)
++    time.sleep(1)
++    arrange(filled)
++
++
++def watch(events):
++    closed, last = time.time(), None
++    tick = 0
++    while True:
++        for name, _ in events.wait(max(0.2, tick - time.time())):
++            if name in ("closewindow", "closewindowv2"):
++                closed = time.time()
++        if time.time() < tick:
++            continue
++        tick = time.time() + 10
++        if time.time() - closed < CALM:
++            continue
++        try:
++            now = snapshot()
++        except (OSError, ValueError):
++            continue
++        if now != last and time.time() - closed >= CALM:
++            save(now)
++            last = now
++
++
++if __name__ == "__main__":
++    lock = open(os.path.join(HYPR, "caelestia-session.lock"), "w")
++    try:
++        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
++    except OSError:
++        sys.exit()  # Runs already
++    events = Events()
++    if sys.argv[1:] == ["start"]:
++        try:
++            restore(events)
++        except (OSError, ValueError, KeyError) as e:
++            print("Could not put the windows back:", e, file=sys.stderr)
++    watch(events)
 diff --git a/assets/share.py b/assets/share.py
 new file mode 100644
 index 0000000..9c21cde
@@ -7842,10 +8144,10 @@ index 9978521..913ab27 100644
  }
 diff --git a/modules/bar/popouts/ClipsMenu.qml b/modules/bar/popouts/ClipsMenu.qml
 new file mode 100644
-index 0000000..bb0b4e8
+index 0000000..8cea007
 --- /dev/null
 +++ b/modules/bar/popouts/ClipsMenu.qml
-@@ -0,0 +1,459 @@
+@@ -0,0 +1,514 @@
 +pragma ComponentBehavior: Bound
 +
 +// Cut a recording or replay, make it small enough for Discord or turn it into a GIF.
@@ -7868,6 +8170,21 @@ index 0000000..bb0b4e8
 +    property real to: 1
 +    readonly property bool cut: from > 0 || to < 1
 +    readonly property bool busy: !!status.work
++    readonly property string fileName: (video?.path ?? "").split("/").pop().replace(/\.[^.]*$/, "")
++
++    function rename(): void {
++        const name = nameField.text.trim();
++        nameField.focus = false;
++        if (!name || name === fileName) {
++            nameField.text = fileName; // Nothing typed: it keeps its name
++            return;
++        }
++        Clips.send({
++            do: "rename",
++            path: video.path,
++            name: name
++        });
++    }
 +
 +    function clock(s: real): string {
 +        return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
@@ -7914,7 +8231,11 @@ index 0000000..bb0b4e8
 +        function onVideoChanged(): void {
 +            if (root.video?.path === root.last)
 +                return;
++            const renamed = !!root.last && root.video?.was === root.last;
 +            root.last = root.video?.path ?? "";
++            nameField.text = root.fileName;
++            if (renamed)
++                return; // Still the same clip, so your cut stays
 +            root.from = 0;
 +            root.to = 1;
 +        }
@@ -7956,6 +8277,12 @@ index 0000000..bb0b4e8
 +                Extra.run("dolphin", "--select", root.video.path);
 +            }
 +        }
++
++        IconButton {
++            type: IconButton.Text
++            icon: "close"
++            onClicked: root.popouts.hasCurrent = false
++        }
 +    }
 +
 +    StyledText {
@@ -7965,6 +8292,36 @@ index 0000000..bb0b4e8
 +        text: "Nothing here yet. Super+Shift+R records a part of the screen, F9 saves a replay."
 +        wrapMode: Text.Wrap
 +        color: Colours.palette.m3onSurfaceVariant
++    }
++
++    // The name it has. Click it and type another one
++    RowLayout {
++        Layout.fillWidth: true
++        visible: !!root.video && !root.busy && !ScreenRec.running
++        spacing: 6
++
++        StyledTextField {
++            id: nameField
++
++            Layout.fillWidth: true
++            verticalPadding: 10
++            placeholderText: "Name"
++            onPressed: root.popouts.pinned = true
++            onActiveFocusChanged: {
++                if (activeFocus)
++                    Qt.callLater(selectAll); // So typing replaces it
++                else if (!text.trim())
++                    text = root.fileName;
++            }
++            onAccepted: root.rename()
++        }
++
++        IconTextButton {
++            visible: nameField.text.trim() !== "" && nameField.text.trim() !== root.fileName
++            text: "Save"
++            icon: "check"
++            onClicked: root.rename()
++        }
 +    }
 +
 +    // The picture where you drag
@@ -18605,7 +18962,7 @@ index fe72730..4005613 100644
  
      ExclusionZone {
 diff --git a/modules/drawers/Interactions.qml b/modules/drawers/Interactions.qml
-index 0636ba8..0374da1 100644
+index 0636ba8..d731243 100644
 --- a/modules/drawers/Interactions.qml
 +++ b/modules/drawers/Interactions.qml
 @@ -4,6 +4,8 @@ import Quickshell
@@ -18650,7 +19007,7 @@ index 0636ba8..0374da1 100644
      }
  
      function inBottomPanel(panel: Item, x: real, y: real, isCorner = false): bool {
-@@ -55,8 +57,21 @@ CustomMouseArea {
+@@ -55,8 +57,22 @@ CustomMouseArea {
      function onWheel(event: WheelEvent): void {
          if (fullscreen)
              return;
@@ -18662,7 +19019,8 @@ index 0636ba8..0374da1 100644
 +    }
 +
 +    property real lastY
-+    property bool offered // The menu opened by itself, and the mouse is still on its way there, maybe from another monitor
++    property bool offered // The menu opened by itself: moving the mouse away does not close it, only time does
++    property bool visited // The mouse was in it
 +
 +    Timer {
 +        id: settle
@@ -18674,7 +19032,7 @@ index 0636ba8..0374da1 100644
          }
      }
  
-@@ -64,24 +79,35 @@ CustomMouseArea {
+@@ -64,24 +80,37 @@ CustomMouseArea {
      acceptedButtons: fullscreen ? Qt.NoButton : Qt.AllButtons
      hoverEnabled: true
  
@@ -18692,6 +19050,8 @@ index 0636ba8..0374da1 100644
 +    }
      onContainsMouseChanged: {
 -        if (!containsMouse) {
++        if (!containsMouse && offered)
++            offer.restart(); // The time counts from when you leave
 +        if (!containsMouse && !Extra.dragging) {
              // Only hide if not activated by shortcut
              if (!osdShortcutActive) {
@@ -18715,7 +19075,7 @@ index 0636ba8..0374da1 100644
              }
  
              if (Config.bar.showOnHover)
-@@ -93,7 +119,7 @@ CustomMouseArea {
+@@ -93,7 +122,7 @@ CustomMouseArea {
      }
  
      onPositionChanged: event => {
@@ -18724,7 +19084,7 @@ index 0636ba8..0374da1 100644
              return;
  
          const x = event.x;
-@@ -107,14 +133,14 @@ CustomMouseArea {
+@@ -107,14 +136,14 @@ CustomMouseArea {
          }
  
          // Show bar in non-exclusive mode on hover
@@ -18743,7 +19103,7 @@ index 0636ba8..0374da1 100644
                  screenState.bar = false;
          }
  
-@@ -133,12 +159,12 @@ CustomMouseArea {
+@@ -133,12 +162,12 @@ CustomMouseArea {
                  root.panels.osd.hovered = true;
              }
  
@@ -18758,7 +19118,7 @@ index 0636ba8..0374da1 100644
                  if (showSidebarHover && !screenState.sidebar)
                      screenState.sidebar = true;
              }
-@@ -184,7 +210,7 @@ CustomMouseArea {
+@@ -184,7 +213,7 @@ CustomMouseArea {
              // Show/hide sidebar on hover
              if (Config.sidebar.showOnHover && Config.sidebar.enabled && !pressed) {
                  const sidebarTriggerY = Math.max(Config.sidebar.minHoverThreshold, panels.notifications.y + panels.notifications.height + borderThickness);
@@ -18767,7 +19127,7 @@ index 0636ba8..0374da1 100644
                  if (showSidebarHover && !screenState.sidebar) {
                      screenState.sidebar = true;
                  } else if (!sidebarShortcutActive) {
-@@ -202,6 +228,9 @@ CustomMouseArea {
+@@ -202,6 +231,9 @@ CustomMouseArea {
                  screenState.sidebar = false;
          }
  
@@ -18777,7 +19137,7 @@ index 0636ba8..0374da1 100644
          // Show launcher on hover, or show/hide on drag if hover is disabled
          if (Config.launcher.showOnHover) {
              if (!screenState.launcher && inBottomPanel(panels.launcher, x, y))
-@@ -213,12 +242,12 @@ CustomMouseArea {
+@@ -213,12 +245,12 @@ CustomMouseArea {
                  screenState.launcher = false;
          }
  
@@ -18793,7 +19153,7 @@ index 0636ba8..0374da1 100644
          } else if (showDashboard) {
              // If hovering over dashboard area while in shortcut mode, transition to hover control
              dashboardShortcutActive = false;
-@@ -244,11 +273,117 @@ CustomMouseArea {
+@@ -244,11 +276,118 @@ CustomMouseArea {
          }
  
          // Show popouts on hover
@@ -18806,9 +19166,9 @@ index 0636ba8..0374da1 100644
 +                settle.restart();
 +                return;
 +            }
-+            if (!inPopout(panels.popoutsWrapper, x, y))
-+                return;
-+            offered = false; // Arrived. From here on it is like every other menu
++            if (inPopout(panels.popoutsWrapper, x, y))
++                visited = true;
++            return;
 +        }
 +
 +        if (popouts.pinned) {
@@ -18846,6 +19206,7 @@ index 0636ba8..0374da1 100644
 +                return;
 +            root.bar.openNamed(name);
 +            root.offered = true;
++            root.visited = false;
 +            offer.name = name;
 +            offer.restart();
 +        }
@@ -18859,7 +19220,7 @@ index 0636ba8..0374da1 100644
 +
 +        property string name
 +
-+        interval: 8000
++        interval: root.visited ? 25000 : 8000 // You had a look at it, so you may come back
 +        onTriggered: {
 +            if (root.popouts.pinned || !root.popouts.hasCurrent || root.popouts.currentName !== name)
 +                return;
@@ -18915,7 +19276,7 @@ index 0636ba8..0374da1 100644
          }
      }
  
-@@ -269,6 +404,9 @@ CustomMouseArea {
+@@ -269,6 +408,9 @@ CustomMouseArea {
                  if (!inDashboardArea) {
                      root.screenState.dashboard = false;
                  }

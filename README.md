@@ -72,7 +72,7 @@ You do not need most of them: the tools button in the bar has every small menu a
 | Super + V | clipboard history |
 | Super + . | emojis |
 | Super + Shift + S | screenshot: copy, save, draw on it or copy the text |
-| Super + Shift + R | record a part of the screen, with the sound of the PC, your voice or neither. Again stops it. Then the clip menu opens: copy it, cut it, make it fit into Discord or turn it into a GIF |
+| Super + Shift + R | record a part of the screen, with the sound of the PC, your voice or neither. Again stops it. Then the clip menu opens: name it, copy it, cut it, make it fit into Discord or turn it into a GIF |
 | your own | sounds from the soundboard. Right-click one in its menu, then press the keys you want. Its icon changes there too |
 | Super + Shift + T | copy text out of the screen |
 | Super + A | minimize, with Shift bring it back |
@@ -99,6 +99,10 @@ An icon only shows up while it matters. All of them are also below the tools but
 | **GitHub** | new issues, pull requests and failed builds of your repos. Uses the `gh` program and the account you signed in there |
 | **Agents** | your Claude Code and Codex chats with their pictures, to read and answer, and how much of the limits is used |
 | **Games** | the last games from Steam and Heroic in one row, with buttons for the launchers. Add others in `~/.config/caelestia/games.json`. Each can have its own volume, sound device and input lag setting, they come with the game and go when you close it |
+
+## After a restart
+
+Your apps open again on the desktops they were on, next to each other like before, and terminals in the folder they were in. Games do not come back. What was open stays on your PC, in `~/.local/state/caelestia/windows.json`. To turn it off, put `restoreWindows = false,` into `~/.config/caelestia/hypr-vars.lua`.
 
 ## Wallpapers and colours
 

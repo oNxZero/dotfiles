@@ -22,6 +22,13 @@ if not os.getenv("CAELESTIA_TEST") then
     end)
 end
 
+-- After a restart your windows come back to where they were. Off with restoreWindows = false in hypr-vars.lua
+if not os.getenv("CAELESTIA_TEST") and require("variables").restoreWindows ~= false then
+    hl.on("hyprland.start", function()
+        hl.exec_cmd("python3 $HOME/.config/quickshell/caelestia/assets/session.py start")
+    end)
+end
+
 -- On French and Belgian keyboards the digits need Shift, so the desktops use the keys themselves there
 if ({ fr = true, be = true })[(pc.keyboard or {}).layout or ""] then
     local vars, fn = require("variables"), require("utils.functions")
