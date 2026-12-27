@@ -180,6 +180,9 @@ hl.window_rule({ match = { class = "ueberzugpp_.*" }, float = true, no_initial_f
 -- Autodesk Fusion 360
 hl.window_rule({ match = { class = "fusion360.exe", title = "Fusion360|(Marking Menu)" }, no_blur = true })
 
+-- Password prompts: in the middle, everything else gets darker. The shell closes its menus for them (services/Extra.qml)
+hl.window_rule({ match = { class = "org.kde.polkit-kde-authentication-agent-1" }, float = true, center = true, dim_around = true })
+
 -- Minecraft launcher consoles
 tagged_rule(float_tag, {
     { class = "com-atlauncher-App", title = "ATLauncher Console" },

@@ -19651,7 +19651,7 @@ index 0000000..fe555ec
 +    }
 +}
 diff --git a/modules/drawers/ContentWindow.qml b/modules/drawers/ContentWindow.qml
-index 3ca0014..0713d6b 100644
+index 3ca0014..0d5b571 100644
 --- a/modules/drawers/ContentWindow.qml
 +++ b/modules/drawers/ContentWindow.qml
 @@ -25,7 +25,9 @@ StyledWindow {
@@ -19688,8 +19688,8 @@ index 3ca0014..0713d6b 100644
 +        panels.dock.close();
 +        if (overGame)
 +            screenState.utilities = false;
-     }
- 
++    }
++
 +    // Hyprland hides this window behind a game and then stops drawing it, so it could never ask to come to the front. A new window can
 +    property bool reopening
 +
@@ -19698,8 +19698,8 @@ index 3ca0014..0713d6b 100644
 +            return;
 +        reopening = true;
 +        reopen.start();
-+    }
-+
+     }
+ 
 +    Timer {
 +        id: reopen
 +
@@ -19735,7 +19735,19 @@ index 3ca0014..0713d6b 100644
              width: panels.osdWrapper.width * (1 - panels.osd.offsetScale) + root.borderThickness
              height: panels.osd.height
          }
-@@ -105,10 +137,20 @@ StyledWindow {
+@@ -101,14 +133,32 @@ StyledWindow {
+         win: root
+     }
+ 
++    Connections {
++        function onPasswordAsked(): void {
++            root.closeAll();
++        }
++
++        target: Extra
++    }
++
+     HyprlandFocusGrab {
          id: focusGrab
  
          active: {
@@ -19756,7 +19768,7 @@ index 3ca0014..0713d6b 100644
              if (!conf.dashboard.showOnHover && s.dashboard && conf.dashboard.enabled)
                  return true;
              if (panels.popouts.currentName.startsWith("traymenu") && (panels.popouts.current as StackView)?.depth > 1)
-@@ -117,12 +159,9 @@ StyledWindow {
+@@ -117,12 +167,9 @@ StyledWindow {
          }
          windows: [root]
          onCleared: {
@@ -19772,7 +19784,7 @@ index 3ca0014..0713d6b 100644
          }
      }
  
-@@ -160,9 +199,9 @@ StyledWindow {
+@@ -160,9 +207,9 @@ StyledWindow {
              anchors.margins: -50 // Make border thicker to smooth out bulge from closed drawers
              group: blobGroup
              radius: Config.border.rounding * root.roundingScale
@@ -19784,7 +19796,7 @@ index 3ca0014..0713d6b 100644
              borderBottom: root.borderThickness - anchors.margins - root.sdfBorderOffset
          }
  
-@@ -173,6 +212,23 @@ StyledWindow {
+@@ -173,6 +220,23 @@ StyledWindow {
              deformAmount: 0.1
          }
  
@@ -19808,7 +19820,7 @@ index 3ca0014..0713d6b 100644
          PanelBg {
              id: launcherBg
  
-@@ -185,7 +241,7 @@ StyledWindow {
+@@ -185,7 +249,7 @@ StyledWindow {
  
              panel: panels.sessionWrapper
              deformAmount: 0.2
@@ -19817,7 +19829,7 @@ index 3ca0014..0713d6b 100644
              implicitWidth: panels.session.width
          }
  
-@@ -204,7 +260,7 @@ StyledWindow {
+@@ -204,7 +268,7 @@ StyledWindow {
  
              panel: panels.osdWrapper
              deformAmount: 0.25
@@ -19826,7 +19838,7 @@ index 3ca0014..0713d6b 100644
              implicitWidth: panels.osd.width
          }
  
-@@ -212,6 +268,8 @@ StyledWindow {
+@@ -212,6 +276,8 @@ StyledWindow {
              id: notifsBg
  
              panel: panels.notifications
@@ -19835,7 +19847,7 @@ index 3ca0014..0713d6b 100644
          }
  
          PanelBg {
-@@ -226,15 +284,15 @@ StyledWindow {
+@@ -226,15 +292,15 @@ StyledWindow {
          PanelBg {
              id: popoutBg
  
@@ -19856,7 +19868,7 @@ index 3ca0014..0713d6b 100644
                  Anim {}
              }
          }
-@@ -258,6 +316,7 @@ StyledWindow {
+@@ -258,6 +324,7 @@ StyledWindow {
              screenState: root.screenState
              bar: bar
              borderThickness: root.borderThickness
@@ -19864,7 +19876,7 @@ index 3ca0014..0713d6b 100644
  
              utilities.horizontalStretch: (sidebarBg.rawDeformMatrix.m11 - 1) / 2 + 1
              utilities.deformMatrix: utilsBg.rawDeformMatrix
-@@ -291,8 +350,9 @@ StyledWindow {
+@@ -291,8 +358,9 @@ StyledWindow {
          BarWrapper {
              id: bar
  
@@ -19875,7 +19887,7 @@ index 3ca0014..0713d6b 100644
  
              screen: root.screen
              screenState: root.screenState
-@@ -341,8 +401,8 @@ StyledWindow {
+@@ -341,8 +409,8 @@ StyledWindow {
          property real deformAmount: 0.15
  
          group: blobGroup
@@ -23644,10 +23656,10 @@ index 0000000..ba566f7
 +}
 diff --git a/services/Extra.qml b/services/Extra.qml
 new file mode 100644
-index 0000000..a456702
+index 0000000..8d69328
 --- /dev/null
 +++ b/services/Extra.qml
-@@ -0,0 +1,785 @@
+@@ -0,0 +1,813 @@
 +pragma Singleton
 +pragma ComponentBehavior: Bound
 +
@@ -23718,6 +23730,34 @@ index 0000000..a456702
 +            Hyprland.refreshWorkspaces();
 +            Hyprland.refreshToplevels();
 +        }
++    }
++
++    // The menus are above all windows, so a password prompt would open below them
++    signal passwordAsked
++
++    Connections {
++        function onRawEvent(event: HyprlandEvent): void {
++            if (event.name !== "openwindow")
++                return;
++            const [address, , cls] = event.data.split(",");
++            if (!/polkit.*agent|pinentry|kwallet|ksecretd|askpass/i.test(cls))
++                return;
++            root.passwordAsked();
++            askFocus.address = address;
++            askFocus.restart();
++        }
++
++        target: Hyprland
++    }
++
++    // A menu that just closed still gives its keyboard back to the window before
++    Timer {
++        id: askFocus
++
++        property string address
++
++        interval: 120
++        onTriggered: Hypr.dispatch(`hl.dsp.focus({ window = "address:0x${address}" })`)
 +    }
 +
 +    signal startMenuRequested
