@@ -1,0 +1,150 @@
+#!/bin/bash
+# When something about the desktop broke. Works without the shell too: Ctrl+Super+Alt+Z.
+#   caelestia-fix ask       asks what to do
+#   caelestia-fix restart   starts the shell again
+#   caelestia-fix back      goes to the last version that worked, "undo" takes that back
+#   caelestia-fix report    writes down what is going on and prints where
+#   caelestia-fix good      keeps the version that runs now (the shell does this by itself after a few minutes)
+shell="${CAELESTIA_FIX_SHELL:-$HOME/.local/share/caelestia-app/etc/xdg/quickshell/caelestia}"
+conf="${CAELESTIA_FIX_CONF:-$HOME/.config}"
+state="${CAELESTIA_FIX_STATE:-$HOME/.local/state/dotfiles}"
+good="$state/good" undo="$state/undo"
+umask 077
+mkdir -p "$good" "$undo" "$state/reports"
+
+say() { hyprctl notify "${2:-1}" "${3:-8000}" 0 "fontsize:18 $1" >/dev/null 2>&1; }
+alive() { [ "$(timeout 5 "$HOME/.local/bin/caelestia" shell fix ping 2>/dev/null | tail -n 1)" = yes ]; }
+newest() { ls -1 "$1" 2>/dev/null | sort -r; }
+built() { cut -d' ' -f1 "$HOME/.local/share/caelestia-app/built" 2>/dev/null; }
+
+# One short word for everything that can break: the menus, the Hyprland config and the settings
+sum() {
+    ( for d in "$1" "$2/hypr" "$2/caelestia"; do
+        cd "$d" 2>/dev/null && find . -type f ! -path '*/__pycache__/*' ! -name top-bar.patch ! -path './scheme/current.lua' -print0 | sort -z | xargs -0 -r sha256sum
+    done ) | sha256sum | cut -c1-16
+}
+
+keep() { # keep FOLDER: copies what is there now into it
+    local tmp="$1/.new.$$" to
+    to="$1/$(date +%Y%m%d-%H%M%S)-$(sum "$shell" "$conf")"
+    rm -rf "$tmp"
+    mkdir -p "$tmp/conf" && cp -a --reflink=auto "$shell" "$tmp/shell" && cp -a "$conf/hypr" "$conf/caelestia" "$tmp/conf/" || { rm -rf "$tmp"; return 1; }
+    rm -f "$tmp/conf/caelestia/top-bar.patch"
+    find "$tmp" -name __pycache__ -prune -exec rm -rf {} +
+    built >"$tmp/built"
+    mv -T "$tmp" "$to" 2>/dev/null || rm -rf "$tmp"
+    newest "$1" | tail -n +4 | while read -r old; do rm -rf "${1:?}/$old"; done
+}
+
+use() { # use VERSION: first a full copy next to the old one, then both change places
+    local v="$1" d
+    [ -f "$v/shell/shell.qml" ] && [ -d "$v/conf/hypr" ] && [ -d "$v/conf/caelestia" ] || return 1
+    rm -rf "$shell.new" "$conf/hypr.new" "$conf/caelestia.new"
+    cp -a "$v/shell" "$shell.new" && cp -a "$v/conf/hypr" "$conf/hypr.new" && cp -a "$v/conf/caelestia" "$conf/caelestia.new" || { rm -rf "$shell.new" "$conf/hypr.new" "$conf/caelestia.new"; return 1; }
+    [ -f "$conf/caelestia/top-bar.patch" ] && cp -a "$conf/caelestia/top-bar.patch" "$conf/caelestia.new/"
+    [ -f "$conf/hypr/scheme/current.lua" ] && cp -a "$conf/hypr/scheme/current.lua" "$conf/hypr.new/scheme/current.lua"
+    for d in "$shell" "$conf/hypr" "$conf/caelestia"; do
+        rm -rf "$d.old"
+        mv -T "$d" "$d.old" && mv -T "$d.new" "$d" || { [ -e "$d" ] || mv -T "$d.old" "$d"; return 1; }
+        rm -rf "$d.old"
+    done
+}
+
+target() { # The newest kept version that is not the one from now and fits the installed engine
+    local now v
+    now="$(sum "$shell" "$conf")"
+    for v in $(newest "$good"); do
+        [ "${v##*-}" != "$now" ] && [ "$(cat "$good/$v/built" 2>/dev/null)" = "$(built)" ] && { echo "$v"; return; }
+    done
+}
+
+when() { [ -n "$1" ] && date -d "${1:0:8} ${1:9:2}:${1:11:2}:${1:13:2}" '+%a %-d %b, %H:%M'; }
+
+restart() {
+    [ -n "$CAELESTIA_FIX_DRY" ] && return
+    hyprctl reload >/dev/null 2>&1
+    "$HOME/.local/bin/caelestia" shell -r -d >/dev/null 2>&1
+}
+
+exec 8>"$state/fix.lock"
+
+case "$1" in
+good)
+    flock -n 8 || exit 0
+    [ -z "$(hyprctl configerrors 2>/dev/null | grep -v '^no errors$' | tr -d '[:space:]')" ] || exit 0
+    case "$(newest "$good" | head -n 1)" in *-"$(sum "$shell" "$conf")") exit 0 ;; esac
+    keep "$good"
+    ;;
+back)
+    flock -n 8 || exit 0
+    v="$(target)"
+    [ -n "$v" ] || { say "There is no other version that worked yet" 0; echo "Nothing to go back to"; exit 1; }
+    now="$(sum "$shell" "$conf")"
+    keep "$undo" && use "$good/$v" || { say "Going back did not work. Nothing was changed" 3; exit 1; }
+    for old in $(newest "$good"); do # The one that broke is no good version any more. It waits in undo
+        [ "${old##*-}" = "$now" ] && rm -rf "${good:?}/$old"
+    done
+    say "Back to the version from $(when "$v")" 5
+    restart 8>&-
+    ;;
+undo)
+    flock -n 8 || exit 0
+    v="$(newest "$undo" | head -n 1)"
+    [ -n "$v" ] || { echo "Nothing to undo"; exit 1; }
+    use "$undo/$v" || { say "That did not work. Nothing was changed" 3; exit 1; }
+    rm -rf "${undo:?}/$v"
+    say "The newer version is back" 5
+    restart 8>&-
+    ;;
+restart)
+    restart 8>&-
+    ;;
+status)
+    printf '{"back":"%s","undo":"%s"}\n' "$(when "$(target)")" "$(when "$(newest "$undo" | head -n 1)")"
+    ;;
+report)
+    f="$state/reports/$(date +%Y-%m-%d-%H%M%S).txt"
+    log="$(ls -t "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"/quickshell/by-id/*/log.log 2>/dev/null | head -n 1)"
+    {
+        echo "Desktop report, $(date)"
+        echo; echo "== Versions"
+        . /etc/os-release; echo "$PRETTY_NAME, Linux $(uname -r)"
+        hyprctl version 2>/dev/null | head -n 1
+        rpm -q qt6-qtdeclarative pipewire wireplumber 2>/dev/null
+        echo "engine: $(cat "$HOME/.local/share/caelestia-engine/built" 2>/dev/null)"
+        echo "shell: $(built)"
+        echo "runs: $(alive && echo yes || echo no)"
+        echo; echo "== Hyprland config errors"; hyprctl configerrors 2>/dev/null
+        echo; echo "== Monitors"; hyprctl monitors 2>/dev/null | grep -vE 'serial|description'
+        echo; echo "== Programs that crashed in the last day"; coredumpctl list --since -1day --no-pager --no-legend 2>/dev/null | tail -n 15
+        echo; echo "== Changed since the last version that worked"
+        v="$(target)"
+        if [ -n "$v" ]; then diff -rq -x __pycache__ "$good/$v/shell" "$shell"; diff -rq -x top-bar.patch -x current.lua "$good/$v/conf/hypr" "$conf/hypr"; diff -rq -x top-bar.patch "$good/$v/conf/caelestia" "$conf/caelestia"; else echo "No other version is kept"; fi
+        echo; echo "== Shell log, warnings and errors"; [ -n "$log" ] && grep -aE 'WARN|ERROR|FATAL|CRIT' "$log" | tail -n 150
+        echo; echo "== Shell log, last lines"; [ -n "$log" ] && tail -n 60 "$log"
+    } 2>&1 | sed "s|$HOME|~|g" >"$f"
+    newest "$state/reports" | tail -n +11 | while read -r old; do rm -f "${state:?}/reports/$old"; done
+    echo "$f"
+    ;;
+watch) # From the launcher: does the shell come up?
+    sleep 25
+    pgrep -u "$(id -u)" -x Hyprland >/dev/null || exit 0
+    alive || { sleep 15; alive; } || say "The bar did not start. Press Ctrl + Super + Alt + Z to repair it" 3 60000
+    ;;
+ask|"")
+    if alive; then
+        exec "$HOME/.local/bin/caelestia" shell fix open
+    fi
+    back="$(when "$(target)")" undone="$(when "$(newest "$undo" | head -n 1)")"
+    pick="$( { echo "Restart the bar and menus"; [ -n "$back" ] && echo "Go back to the version from $back"; [ -n "$undone" ] && echo "Undo going back"; echo "Save a report"; } | fuzzel --dmenu --lines 4 --width 48 --prompt 'What should I do?  ')"
+    case "$pick" in
+    Restart*) exec "$0" restart ;;
+    "Go back"*) exec "$0" back ;;
+    Undo*) exec "$0" undo ;;
+    Save*) f="$("$0" report)"; say "Saved in ${f/#$HOME/\~}" 5 15000 ;;
+    esac
+    ;;
+*)
+    sed -n '2,7s/^# \{0,1\}//p' "$0"
+    ;;
+esac

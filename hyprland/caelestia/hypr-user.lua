@@ -76,6 +76,11 @@ hl.bind("SUPER + Escape", hl.dsp.global("caelestia:usage"))
 -- Super+O: quick toggles, also with the mouse in the bottom right corner
 hl.bind("SUPER + O", hl.dsp.global("caelestia:utilities"))
 
+-- Super+Shift+P: the video that plays goes small into the corner, and back
+hl.bind("SUPER + SHIFT + P", hl.dsp.exec_cmd("caelestia shell pin toggle"))
+-- Something broke: works without the shell too
+hl.bind("CTRL + SUPER + ALT + Z", hl.dsp.exec_cmd("$HOME/.local/bin/caelestia-fix ask"), { locked = false })
+
 -- Super+G: all four desktops, like the grid view in KDE
 hl.bind("SUPER + G", hl.dsp.global("caelestia:overview"))
 

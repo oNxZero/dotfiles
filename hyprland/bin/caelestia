@@ -23,6 +23,11 @@ if [ "$1" = shell ] && [ "$2" = -d ] && [ -f "$state/repo" ] && [ "$(cut -d' ' -
     ) &
 fi
 
+# Tells you what to do when the shell does not come up
+if [ "$1" = shell ] && [ "${!#}" = -d ] && [ -x "$HOME/.local/bin/caelestia-fix" ]; then
+    setsid -f "$HOME/.local/bin/caelestia-fix" watch >/dev/null 2>&1 </dev/null
+fi
+
 export PATH="$engine:$PATH"
 export CAELESTIA_LIB_DIR="$app/usr/lib64/caelestia"
 export QML_IMPORT_PATH="$app/usr/lib64/qt6/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"

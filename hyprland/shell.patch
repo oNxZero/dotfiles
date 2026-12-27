@@ -563,6 +563,273 @@ index 0000000..480c2d4
 +    put "$2"
 +    ;;
 +esac
+diff --git a/assets/downloads.py b/assets/downloads.py
+new file mode 100644
+index 0000000..bece4b0
+--- /dev/null
++++ b/assets/downloads.py
+@@ -0,0 +1,100 @@
++"""What is in your download folder. Alone it prints the newest files, status.py uses it to notice new ones. Only looks, never changes anything."""
++import json, mimetypes, os, re, subprocess
++
++HALF = re.compile(r"\.(part|partial|crdownload|download|opdownload|tmp|temp|aria2|ytdl|!qb)$", re.I)
++
++
++def folder():
++    if os.environ.get("CAELESTIA_TEST_DOWNLOADS"):  # Only for trying it out
++        return os.environ["CAELESTIA_TEST_DOWNLOADS"]
++    try:
++        path = subprocess.run(["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True, timeout=5).stdout.strip()
++    except (OSError, subprocess.SubprocessError):
++        path = ""
++    home = os.path.expanduser("~")
++    return path if path and os.path.realpath(path) != os.path.realpath(home) else os.path.join(home, "Downloads")
++
++
++def wanted(entry):
++    return not entry.name.startswith(".") and not HALF.search(entry.name) and entry.is_file()
++
++
++def describe(path):
++    st = os.stat(path)
++    kind = mimetypes.guess_type(path)[0] or ""
++    size = st.st_size
++    for unit in ("B", "kB", "MB", "GB"):
++        if size < 1000 or unit == "GB":
++            break
++        size /= 1000
++    return {"path": path, "name": os.path.basename(path), "at": st.st_mtime, "icon": kind.replace("/", "-") or "text-x-generic", "generic": kind.split("/")[0] + "-x-generic",
++            "size": f"{size:.1f} {unit}" if unit in ("MB", "GB") and size < 10 else f"{size:.0f} {unit}",
++            "picture": kind in ("image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp") and st.st_size < 30_000_000}
++
++
++def newest(count=5):
++    out = []
++    try:
++        for e in os.scandir(folder()):
++            try:
++                if wanted(e) and e.stat().st_size:
++                    out.append((e.stat().st_mtime, e.path))
++            except OSError:
++                continue
++    except OSError:
++        return []
++    files = []
++    for _, path in sorted(out, reverse=True)[:count]:
++        try:
++            files.append(describe(path))
++        except OSError:
++            continue
++    return files
++
++
++class Finished:
++    """New files, once they are completely there."""
++
++    def __init__(self):
++        self.dir, self.mark, self.known, self.growing = folder(), None, set(), {}
++        self.known = set(self.scan())
++
++    def scan(self):
++        try:
++            mark = os.stat(self.dir).st_mtime_ns
++            if mark == self.mark:
++                return []
++            self.mark = mark
++            return [e.path for e in os.scandir(self.dir) if wanted(e) and e.path not in self.known]
++        except OSError:
++            return []
++
++    def poll(self):
++        for p in self.scan():
++            self.known.add(p)
++            self.growing[p] = -1
++        done = []
++        for p, before in list(self.growing.items()):
++            try:
++                size = os.path.getsize(p)
++            except OSError:
++                del self.growing[p]
++                self.known.discard(p)
++                continue
++            self.growing[p] = size
++            if size and size == before:  # A browser keeps an empty file there while it loads
++                del self.growing[p]
++                done.append(p)
++        if len(done) > 3:
++            return [{"many": len(done), "path": self.dir}]  # Somebody unpacked something
++        out = []
++        for p in done:
++            try:
++                out.append(describe(p))
++            except OSError:
++                continue
++        return out
++
++
++if __name__ == "__main__":
++    print(json.dumps({"folder": folder(), "files": newest()}))
+diff --git a/assets/gameid.py b/assets/gameid.py
+new file mode 100644
+index 0000000..61534c6
+--- /dev/null
++++ b/assets/gameid.py
+@@ -0,0 +1,72 @@
++"""gameid.py PID CLASS TITLE: which game a window belongs to, and how its sound is called. Prints one JSON line. Only reads."""
++import json, os, re, sqlite3, sys
++
++HOME = os.path.expanduser("~")
++
++
++def read(path):
++    try:
++        with open(path, "rb") as f:
++            return f.read().decode(errors="replace")
++    except OSError:
++        return ""
++
++
++def parent(pid):
++    stat = read(f"/proc/{pid}/stat").rpartition(")")[2].split()
++    return int(stat[1]) if len(stat) > 1 else 0
++
++
++def modrinth(path):
++    for base in (HOME + "/.var/app/com.modrinth.ModrinthApp/data/ModrinthApp", HOME + "/.local/share/ModrinthApp"):
++        try:
++            con = sqlite3.connect(f"file:{base}/app.db?mode=ro", uri=True, timeout=0.5)
++            try:
++                row = con.execute("select id from instances where path = ?", (path,)).fetchone()
++            finally:
++                con.close()
++            if row:
++                return str(row[0])
++        except sqlite3.Error:
++            continue
++    return path
++
++
++pid, cls, title = int(sys.argv[1] or 0), sys.argv[2], sys.argv[3]
++game, names, pids = "", set(), []
++
++args = [a for a in read(f"/proc/{pid}/cmdline").split("\0") if a]
++names.add(read(f"/proc/{pid}/comm").strip())
++for a in args[:1] + [a for a in args if a.lower().endswith(".exe")]:
++    names.add(re.split(r"[\\/]", a)[-1])
++
++p = pid
++while p > 1 and len(pids) < 12:
++    pids.append(p)
++    env = dict(e.split("=", 1) for e in read(f"/proc/{p}/environ").split("\0") if e.startswith(("SteamAppId=", "SteamGameId=", "HEROIC_APP_NAME=", "INST_ID=")))
++    steam = env.get("SteamAppId") or env.get("SteamGameId") or ""
++    try:
++        cwd = os.readlink(f"/proc/{p}/cwd")
++    except OSError:
++        cwd = ""
++    line = cwd + "/ " + read(f"/proc/{p}/cmdline").replace("\0", " ")
++    prism = re.search(r"/PrismLauncher/instances/([^/]+)/", line)
++    modr = re.search(r"/ModrinthApp/profiles/([^/]+?)/", line)
++    if steam.isdigit() and 0 < int(steam) < 1 << 31:
++        game = steam  # Bigger ones are your own shortcuts in Steam
++    elif env.get("HEROIC_APP_NAME"):
++        game = "heroic-" + env["HEROIC_APP_NAME"]
++    elif env.get("INST_ID") or prism:
++        game = "prism-" + (env.get("INST_ID") or prism[1])
++    elif modr:
++        game = "modrinth-" + modrinth(modr[1])
++    if game:
++        break
++    p = parent(p)
++
++steam = re.match(r"steam_app_(\d+)$", cls)
++if steam and steam[1] != "0":
++    game = steam[1]
++if not game:
++    game = "class-" + re.sub(r"[*\s]*\d+(\.\d+)+.*$", "", cls).strip().lower()
++print(json.dumps({"id": game, "title": title, "names": sorted(n.lower() for n in names if n and not re.match(r"(bash|sh|python3?|steam|bwrap|wine(64)?(-preloader)?)$", n)), "pids": pids}))
+diff --git a/assets/github.py b/assets/github.py
+new file mode 100644
+index 0000000..b121d8c
+--- /dev/null
++++ b/assets/github.py
+@@ -0,0 +1,77 @@
++"""What waits for you on GitHub: open issues and pull requests in your own repos, failed builds, and where others ask for you.
++
++Uses the "gh" program and the account you signed in there. Only reads. Prints one JSON line.
++"""
++import json, os, subprocess, sys
++
++FAKE = os.environ.get("CAELESTIA_TEST_GITHUB")  # Only for trying it out
++QUERY = """{ viewer { login repositories(first: 40, ownerAffiliations: OWNER, isArchived: false, orderBy: {field: PUSHED_AT, direction: DESC}) { nodes {
++  name isFork url
++  issues(first: 10, states: OPEN, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { id title url createdAt author { login } } }
++  pullRequests(first: 20, states: OPEN, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { id title url createdAt author { login __typename } } }
++  defaultBranchRef { name target { ... on Commit { oid committedDate messageHeadline statusCheckRollup { state } } } }
++} } } }"""
++
++
++def done(state, **more):
++    print(json.dumps({"state": state, "me": "", "items": [], **more}))
++    sys.exit()
++
++
++def gh(*args):
++    return subprocess.run(["gh", *args], capture_output=True, text=True, timeout=40, env={**os.environ, "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"})
++
++
++if FAKE:
++    with open(FAKE) as f:
++        print(json.dumps(json.load(f)))
++    sys.exit()
++
++try:
++    r = gh("api", "graphql", "-f", "query=" + QUERY)
++except FileNotFoundError:
++    done("missing")
++except subprocess.SubprocessError:
++    done("offline")
++if r.returncode:
++    try:
++        signed = gh("auth", "token").returncode == 0
++    except subprocess.SubprocessError:
++        signed = True
++    done("offline" if signed and "401" not in r.stderr else "signin")
++
++try:
++    viewer = json.loads(r.stdout)["data"]["viewer"]
++    me, items = viewer["login"], []
++    for repo in viewer["repositories"]["nodes"]:
++        tip = (repo.get("defaultBranchRef") or {}).get("target") or {}
++        if (tip.get("statusCheckRollup") or {}).get("state") in ("FAILURE", "ERROR") and not repo["isFork"]:
++            items.append({"id": "build-" + tip["oid"], "kind": "build", "title": tip["messageHeadline"], "repo": repo["name"], "url": f"{repo['url']}/commit/{tip['oid']}/checks", "at": tip["committedDate"], "who": "", "mine": False})
++        bots = [i for i in repo["pullRequests"]["nodes"] if (i.get("author") or {}).get("__typename") == "Bot"]
++        repo["pullRequests"]["nodes"] = [i for i in repo["pullRequests"]["nodes"] if i not in bots]
++        if bots:  # Dependabot and friends: one line for all of them, and no popups
++            items.append({"id": "bots-" + repo["name"], "kind": "bots", "title": f"{len(bots)} from a bot" if len(bots) > 1 else bots[0]["title"], "repo": repo["name"], "url": repo["url"] + "/pulls", "at": bots[0]["createdAt"], "who": "", "mine": True})
++        for kind, key in (("pr", "pullRequests"), ("issue", "issues")):
++            for i in repo[key]["nodes"]:
++                who = (i.get("author") or {}).get("login") or "somebody"
++                items.append({"id": i["id"], "kind": kind, "title": i["title"], "repo": repo["name"], "url": i["url"], "at": i["createdAt"], "who": who, "mine": who == me})
++except (ValueError, KeyError, TypeError):
++    done("offline")
++
++# Other people's repos: only where you are asked for something
++try:
++    r = gh("api", "notifications?per_page=30")
++    for n in json.loads(r.stdout) if r.returncode == 0 else []:
++        if n["reason"] not in ("mention", "team_mention", "review_requested", "assign") or n["repository"]["owner"]["login"] == me:
++            continue
++        api = n["subject"].get("url") or ""
++        url = api.replace("https://api.github.com/repos/", "https://github.com/").replace("/pulls/", "/pull/")
++        items.append({"id": f"note-{n['id']}-{n['updated_at']}", "kind": "mention", "title": n["subject"]["title"], "repo": n["repository"]["full_name"], "url": url if url.startswith("https://github.com/") else n["repository"]["html_url"],
++                      "at": n["updated_at"], "who": "", "mine": False})
++except (ValueError, KeyError, TypeError, subprocess.SubprocessError):
++    pass  # The rest is still good
++
++order = {"build": 0, "mention": 1, "pr": 2, "issue": 3, "bots": 4}
++items.sort(key=lambda i: i["at"], reverse=True)
++items.sort(key=lambda i: order[i["kind"]])
++done("ready", me=me, items=items)
 diff --git a/assets/icons.py b/assets/icons.py
 new file mode 100644
 index 0000000..e3e55d3
@@ -1546,10 +1813,10 @@ index 0000000..149f3b5
 +asyncio.run(main())
 diff --git a/assets/status.py b/assets/status.py
 new file mode 100644
-index 0000000..a72e103
+index 0000000..d8b5af4
 --- /dev/null
 +++ b/assets/status.py
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,360 @@
 +"""Prints one JSON line every 2 s: Claude Code and Codex sessions, recorder state and Steam games.
 +
 +"status.py watch" is the light version behind the popups: only the chats when one changes, and new clips.
@@ -1557,6 +1824,8 @@ index 0000000..a72e103
 +"""
 +import configparser, datetime, glob, hashlib, json, os, re, select, sqlite3, subprocess, sys, time
 +from urllib.parse import quote
++
++from downloads import Finished
 +
 +HOME = os.path.expanduser("~")
 +CLAUDE = os.path.join(HOME, ".claude/sessions/*.json")
@@ -1859,7 +2128,7 @@ index 0000000..a72e103
 +
 +def watch():
 +    """Always on, for the popups: prints the chats only when one changes state."""
-+    parent, last, mark, codex, tick, clips, disks, plugged = os.getppid(), None, None, [], 0, Clips(), None, None
++    parent, last, mark, codex, tick, clips, disks, plugged, loads = os.getppid(), None, None, [], 0, Clips(), None, None, Finished()
 +    # After a crash the shell restarts under the same number, so also stop when nobody reads this any more
 +    gone = select.poll()
 +    gone.register(1, 0)
@@ -1885,6 +2154,8 @@ index 0000000..a72e103
 +                print(json.dumps({"drives": plugged}), flush=True)
 +        for clip in clips.poll():
 +            print(json.dumps({"clip": clip}), flush=True)
++        for file in loads.poll():
++            print(json.dumps({"download": file}), flush=True)
 +        tick += 1
 +        time.sleep(2)
 +
@@ -3258,7 +3529,7 @@ index 0000000..436c6e1
 +    }
 +}
 diff --git a/daemons/GameMode.qml b/daemons/GameMode.qml
-index d9c8d5c..9f34263 100644
+index d9c8d5c..d8c0569 100644
 --- a/daemons/GameMode.qml
 +++ b/daemons/GameMode.qml
 @@ -26,7 +26,48 @@ Scope {
@@ -3291,7 +3562,7 @@ index d9c8d5c..9f34263 100644
 +
 +    function applyTearing(): void {
 +        Hypr.extras.applyOptions({
-+            "general:allow_tearing": Extra.tearing ? 1 : 0
++            "general:allow_tearing": Games.tearing ? 1 : 0
 +        });
 +    }
 +
@@ -3300,12 +3571,12 @@ index d9c8d5c..9f34263 100644
 +            root.applyTearing();
 +        }
 +
-+        target: Extra
++        target: Games
 +    }
 +
 +    Component.onCompleted: {
 +        syncState(false);
-+        if (Extra.tearing)
++        if (Games.tearing)
 +            applyTearing();
 +    }
  
@@ -3318,7 +3589,7 @@ index d9c8d5c..9f34263 100644
 +            // A reload would switch these on again
 +            for (const m of Extra.offMonitors)
 +                Extra.run("hyprctl", "eval", `hl.monitor({ output = ${Hypr.luaString(m)}, disabled = true })`);
-+            if (Extra.tearing)
++            if (Games.tearing)
 +                root.applyTearing();
              if (RuntimeState.gameMode)
                  root.applyGameMode();
@@ -4409,10 +4680,10 @@ index e729427..f33dd35 100644
                  }
              }
 diff --git a/modules/bar/Bar.qml b/modules/bar/Bar.qml
-index 060b4e4..dee4fae 100644
+index 060b4e4..664caa4 100644
 --- a/modules/bar/Bar.qml
 +++ b/modules/bar/Bar.qml
-@@ -1,204 +1,269 @@
+@@ -1,204 +1,273 @@
  pragma ComponentBehavior: Bound
  
 +// Workspaces on the left, clock in the middle, tray and status icons on the right.
@@ -4458,7 +4729,7 @@ index 060b4e4..dee4fae 100644
 +            enabled: true
 +        })
 +    // Apps, each only there while it matters
-+    readonly property var appIcons: ["call", "obs", "phone"].map(id => ({
++    readonly property var appIcons: ["call", "obs", "phone", "downloads", "github"].map(id => ({
 +                id: id,
 +                enabled: true
 +            }))
@@ -4776,7 +5047,7 @@ index 060b4e4..dee4fae 100644
 -        Layout.bottomMargin: index === repeater.count - 1 ? root.vPadding : 0
 -        Layout.alignment: Qt.AlignHCenter
 +        // On air, or a phone that is nearly empty
-+        readonly property bool hot: modelData.id === "obs" ? Obs.status.recording > 0 || Obs.status.live > 0 : modelData.id === "phone" && !!Phone.phone && Phone.phone.charge >= 0 && Phone.phone.charge <= 15 && !Phone.phone.charging
++        readonly property bool hot: modelData.id === "github" ? Github.broken : modelData.id === "obs" ? Obs.status.recording > 0 || Obs.status.live > 0 : modelData.id === "phone" && !!Phone.phone && Phone.phone.charge >= 0 && Phone.phone.charge <= 15 && !Phone.phone.charging
  
 -        implicitWidth: item?.implicitWidth ?? 0
 -        implicitHeight: item?.implicitHeight ?? 0
@@ -4797,6 +5068,10 @@ index 060b4e4..dee4fae 100644
 +                return !Obs.shown ? "" : Obs.status.live > 0 ? "sensors" : Obs.status.recording > 0 ? "radio_button_checked" : "videocam";
 +            case "phone":
 +                return Phone.phone ? "smartphone" : "";
++            case "downloads":
++                return Downloads.fresh ? "download_done" : "";
++            case "github":
++                return Github.shown ? "code" : "";
 +            case "tools":
 +                return "widgets";
 +            case "notes":
@@ -6279,7 +6554,7 @@ index 9978521..41015a6 100644
      }
  }
 diff --git a/modules/bar/popouts/Content.qml b/modules/bar/popouts/Content.qml
-index 86ec53f..c80c803 100644
+index 86ec53f..3d87519 100644
 --- a/modules/bar/popouts/Content.qml
 +++ b/modules/bar/popouts/Content.qml
 @@ -15,10 +15,8 @@ Item {
@@ -6295,7 +6570,7 @@ index 86ec53f..c80c803 100644
  
      implicitWidth: currentPopout ? currentPopout.implicitWidth + Tokens.padding.large * 2 : 0
      implicitHeight: currentPopout ? currentPopout.implicitHeight + Tokens.padding.large * 2 : 0
-@@ -114,6 +112,79 @@ Item {
+@@ -114,6 +112,100 @@ Item {
              }
          }
  
@@ -6349,6 +6624,27 @@ index 86ec53f..c80c803 100644
 +        }
 +
 +        Popout {
++            name: "github"
++            sourceComponent: GithubMenu {
++                popouts: root.popouts
++            }
++        }
++
++        Popout {
++            name: "welcome"
++            sourceComponent: WelcomeMenu {
++                popouts: root.popouts
++            }
++        }
++
++        Popout {
++            name: "fix"
++            sourceComponent: FixMenu {
++                popouts: root.popouts
++            }
++        }
++
++        Popout {
 +            name: "displays"
 +            sourceComponent: Card {
 +                name: "displays"
@@ -6375,7 +6671,7 @@ index 86ec53f..c80c803 100644
          Popout {
              name: "kblayout"
              sourceComponent: KbLayout {}
-@@ -134,7 +205,7 @@ Item {
+@@ -134,7 +226,7 @@ Item {
  
                  required property SystemTrayItem modelData
  
@@ -6384,7 +6680,7 @@ index 86ec53f..c80c803 100644
                  sourceComponent: trayMenuComp
  
                  Connections {
-@@ -160,6 +231,28 @@ Item {
+@@ -160,6 +252,28 @@ Item {
          }
      }
  
@@ -6415,16 +6711,17 @@ index 86ec53f..c80c803 100644
  
 diff --git a/modules/bar/popouts/DownloadsMenu.qml b/modules/bar/popouts/DownloadsMenu.qml
 new file mode 100644
-index 0000000..9e5253c
+index 0000000..788fbfa
 --- /dev/null
 +++ b/modules/bar/popouts/DownloadsMenu.qml
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,246 @@
 +pragma ComponentBehavior: Bound
 +
-+// Give Parabolic a video link.
++// Your newest downloads, to open or drag somewhere, and saving a video from its link.
 +import QtQuick
 +import QtQuick.Layouts
 +import Quickshell
++import Quickshell.Widgets
 +import Caelestia.Config
 +import qs.components
 +import qs.components.containers
@@ -6443,12 +6740,60 @@ index 0000000..9e5253c
 +        Extra.download(field.text.trim());
 +    }
 +
-+    width: 400
-+    spacing: 12
++    function ago(at: real): string {
++        const min = Math.max(0, Math.round((Date.now() / 1000 - at) / 60));
++        return min < 2 ? "just now" : min < 60 ? `${min} min ago` : min < 1440 ? `${Math.round(min / 60)} h ago` : min < 2880 ? "yesterday" : `${Math.round(min / 1440)} days ago`;
++    }
++
++    width: 420
++    spacing: 8
++    Component.onCompleted: Downloads.look()
++    Component.onDestruction: {
++        Downloads.fresh = false;
++        Extra.dragging = false;
++    }
++
++    RowLayout {
++        Layout.fillWidth: true
++        Layout.leftMargin: 6
++
++        StyledText {
++            Layout.fillWidth: true
++            text: "Downloads"
++            font: Tokens.font.title.builders.medium.weight(Font.Medium).build()
++        }
++
++        IconButton {
++            type: IconButton.Text
++            icon: "folder_open"
++            onClicked: {
++                root.popouts.hasCurrent = false;
++                Extra.run("xdg-open", Downloads.folder);
++            }
++        }
++    }
++
++    Repeater {
++        model: ScriptModel {
++            values: Downloads.files.map(f => f.path)
++        }
++
++        File {}
++    }
 +
 +    StyledText {
-+        text: "Download a video"
-+        font: Tokens.font.title.builders.medium.weight(Font.Medium).build()
++        Layout.fillWidth: true
++        Layout.leftMargin: 6
++        text: Downloads.files.length ? "Drag one into Discord or a folder" : "Nothing in your download folder"
++        font: Tokens.font.body.small
++        color: Colours.palette.m3outline
++    }
++
++    StyledText {
++        Layout.leftMargin: 6
++        Layout.topMargin: 10
++        text: "Save a video"
++        font: Tokens.font.title.builders.small.weight(Font.Medium).build()
 +    }
 +
 +    RowLayout {
@@ -6467,23 +6812,16 @@ index 0000000..9e5253c
 +        }
 +
 +        IconTextButton {
-+            text: "Download"
++            text: "Save"
 +            icon: "download"
 +            disabled: !/^https?:\/\/\S+$/.test(field.text.trim())
 +            onClicked: root.go()
 +        }
 +    }
 +
-+    StyledText {
-+        Layout.fillWidth: true
-+        text: "Parabolic opens with the link, there you choose video or only the sound."
-+        wrapMode: Text.Wrap
-+        font: Tokens.font.body.small
-+        color: Colours.palette.m3onSurfaceVariant
-+    }
-+
 +    RowLayout {
 +        Layout.fillWidth: true
++        Layout.leftMargin: 6
 +
 +        StyledText {
 +            Layout.fillWidth: true
@@ -6496,6 +6834,499 @@ index 0000000..9e5253c
 +                Extra.askDownload = checked;
 +                Extra.save();
 +            }
++        }
++    }
++
++    component File: StyledRect {
++        id: row
++
++        required property string modelData
++        readonly property var info: Downloads.files.find(f => f.path === modelData) ?? null
++
++        Layout.fillWidth: true
++        implicitHeight: 58
++        radius: Tokens.rounding.large
++        color: Colours.palette.m3surfaceContainer
++        opacity: drag.active ? 0.5 : 1
++
++        // What another program gets when you let go over it
++        Drag.active: drag.active
++        Drag.dragType: Drag.Automatic
++        Drag.supportedActions: Qt.CopyAction
++        Drag.proposedAction: Qt.CopyAction
++        Drag.mimeData: ({
++                "text/uri-list": Downloads.link(modelData) + "\r\n"
++            })
++        Drag.onDragFinished: {
++            Extra.dragging = false;
++            root.popouts.hasCurrent = false;
++        }
++
++        StateLayer {
++            radius: parent.radius
++            onClicked: {
++                root.popouts.hasCurrent = false;
++                Downloads.open(row.info);
++            }
++        }
++
++        DragHandler {
++            id: drag
++
++            target: null
++            grabPermissions: PointerHandler.CanTakeOverFromAnything
++            onActiveChanged: {
++                if (active)
++                    Extra.dragging = true; // The menu must not close under the file
++            }
++        }
++
++        RowLayout {
++            anchors.fill: parent
++            anchors.leftMargin: 10
++            anchors.rightMargin: 6
++            spacing: 12
++
++            Item {
++                id: face
++
++                implicitWidth: 40
++                implicitHeight: 40
++
++                IconImage {
++                    anchors.fill: parent
++                    visible: picture.status !== Image.Ready
++                    source: row.info ? Downloads.iconOf(row.info) : ""
++                }
++
++                ClippingRectangle {
++                    anchors.fill: parent
++                    visible: picture.status === Image.Ready
++                    radius: Tokens.rounding.small
++                    color: "transparent"
++
++                    Image {
++                        id: picture
++
++                        anchors.fill: parent
++                        source: row.info?.picture ? Downloads.link(row.modelData) : ""
++                        sourceSize.width: 160
++                        fillMode: Image.PreserveAspectCrop
++                        asynchronous: true
++                    }
++                }
++            }
++
++            ColumnLayout {
++                Layout.fillWidth: true
++                spacing: 0
++
++                StyledText {
++                    Layout.fillWidth: true
++                    text: row.info?.name ?? ""
++                    textFormat: Text.PlainText
++                    elide: Text.ElideMiddle
++                }
++
++                StyledText {
++                    text: row.info ? `${row.info.size}  ·  ${root.ago(row.info.at)}` : ""
++                    font: Tokens.font.body.small
++                    color: Colours.palette.m3onSurfaceVariant
++                }
++            }
++
++            IconButton {
++                type: IconButton.Text
++                icon: copied.running ? "check" : "content_copy"
++                onClicked: {
++                    Downloads.copy(row.info);
++                    copied.restart();
++                }
++
++                Timer {
++                    id: copied
++
++                    interval: 1500
++                }
++            }
++
++            IconButton {
++                type: IconButton.Text
++                icon: "folder"
++                onClicked: {
++                    root.popouts.hasCurrent = false;
++                    Downloads.show(row.modelData);
++                }
++            }
++        }
++    }
++}
+diff --git a/modules/bar/popouts/FixMenu.qml b/modules/bar/popouts/FixMenu.qml
+new file mode 100644
+index 0000000..055b886
+--- /dev/null
++++ b/modules/bar/popouts/FixMenu.qml
+@@ -0,0 +1,167 @@
++pragma ComponentBehavior: Bound
++
++// Something broke: restart, go back to the version that worked, or write down what happened.
++import QtQuick
++import QtQuick.Layouts
++import Quickshell
++import Caelestia.Config
++import qs.components
++import qs.components.controls
++import qs.services
++
++ColumnLayout {
++    id: root
++
++    required property PopoutState popouts
++    property string sure // The row that asks again
++
++    width: 400
++    spacing: 8
++    Component.onCompleted: Fix.look()
++
++    Timer {
++        id: unsure
++
++        interval: 4000
++        onTriggered: root.sure = ""
++    }
++
++    StyledText {
++        Layout.leftMargin: 6
++        Layout.bottomMargin: 2
++        text: "Something broke?"
++        font: Tokens.font.title.builders.medium.weight(Font.Medium).build()
++    }
++
++    Choice {
++        icon: "restart_alt"
++        title: "Restart the bar and menus"
++        line: "Your windows stay open"
++        onClicked: Fix.act("restart")
++    }
++
++    Choice {
++        icon: "history"
++        title: root.sure === "back" ? "Click again to be sure" : "Go back to what worked"
++        line: Fix.back ? `Menus and settings from ${Fix.back}` : "This version is the only one so far"
++        enabled: Fix.back !== ""
++        onClicked: root.ask("back")
++    }
++
++    Choice {
++        visible: Fix.undo !== ""
++        icon: "redo"
++        title: root.sure === "undo" ? "Click again to be sure" : "Undo going back"
++        line: `Menus and settings from ${Fix.undo}`
++        onClicked: root.ask("undo")
++    }
++
++    Choice {
++        icon: Fix.report ? "task_alt" : "description"
++        title: Fix.writing ? "Looking around" : Fix.report ? "Report saved" : "Save a report"
++        line: Fix.report ? "Stays on your PC until you share it" : "What went wrong, for whoever fixes it"
++        onClicked: {
++            if (!Fix.writing)
++                Fix.save();
++        }
++    }
++
++    RowLayout {
++        Layout.fillWidth: true
++        visible: Fix.report !== ""
++        spacing: 8
++
++        IconTextButton {
++            Layout.fillWidth: true
++            Layout.preferredWidth: 1
++            text: "Read it"
++            icon: "visibility"
++            inactiveColour: Colours.palette.m3surfaceContainerHigh
++            inactiveOnColour: Colours.palette.m3onSurface
++            onClicked: {
++                root.popouts.hasCurrent = false;
++                Extra.run("xdg-open", Fix.report);
++            }
++        }
++
++        IconTextButton {
++            Layout.fillWidth: true
++            Layout.preferredWidth: 1
++            text: "Ask Claude"
++            icon: "auto_fix_high"
++            onClicked: {
++                root.popouts.hasCurrent = false;
++                Extra.startChat("claude", Quickshell.env("HOME"), `Something in my Hyprland desktop broke. Read the report in ${Fix.report} and find out what it is. Tell me first, before you change anything.`);
++            }
++        }
++    }
++
++    StyledText {
++        Layout.fillWidth: true
++        Layout.margins: 6
++        text: "No bar at all? Ctrl + Super + Alt + Z does the same without it."
++        wrapMode: Text.Wrap
++        font: Tokens.font.body.small
++        color: Colours.palette.m3outline
++    }
++
++    function ask(what: string): void {
++        if (sure === what) {
++            Fix.act(what);
++            return;
++        }
++        sure = what;
++        unsure.restart();
++    }
++
++    component Choice: StyledRect {
++        id: choice
++
++        property string icon
++        property string title
++        property string line
++
++        signal clicked
++
++        Layout.fillWidth: true
++        implicitHeight: 64
++        radius: Tokens.rounding.large
++        color: Colours.palette.m3surfaceContainer
++        opacity: enabled ? 1 : 0.5
++
++        StateLayer {
++            radius: parent.radius
++            disabled: !choice.enabled
++            onClicked: choice.clicked()
++        }
++
++        RowLayout {
++            anchors.fill: parent
++            anchors.leftMargin: 16
++            anchors.rightMargin: 16
++            spacing: 14
++
++            MaterialIcon {
++                text: choice.icon
++                color: Colours.palette.m3primary
++            }
++
++            ColumnLayout {
++                Layout.fillWidth: true
++                spacing: 0
++
++                StyledText {
++                    text: choice.title
++                }
++
++                StyledText {
++                    Layout.fillWidth: true
++                    text: choice.line
++                    elide: Text.ElideRight
++                    font: Tokens.font.body.small
++                    color: Colours.palette.m3onSurfaceVariant
++                }
++            }
++        }
++    }
++}
+diff --git a/modules/bar/popouts/GithubMenu.qml b/modules/bar/popouts/GithubMenu.qml
+new file mode 100644
+index 0000000..36c351c
+--- /dev/null
++++ b/modules/bar/popouts/GithubMenu.qml
+@@ -0,0 +1,190 @@
++pragma ComponentBehavior: Bound
++
++// What waits for you on GitHub, newest things first.
++import QtQuick
++import QtQuick.Layouts
++import Quickshell
++import Caelestia.Config
++import qs.components
++import qs.components.containers
++import qs.components.controls
++import qs.services
++
++ColumnLayout {
++    id: root
++
++    required property PopoutState popouts
++    property var fresh: [] // What was new when you opened this
++
++    function ago(when: string): string {
++        const min = Math.max(0, Math.round((Date.now() - new Date(when).getTime()) / 60000));
++        return min < 60 ? `${Math.max(1, min)} min` : min < 1440 ? `${Math.round(min / 60)} h` : min < 86400 ? `${Math.round(min / 1440)} d` : `${Math.round(min / 43200)} mo`;
++    }
++
++    width: 420
++    spacing: 8
++
++    Component.onCompleted: {
++        fresh = Github.news.map(i => i.id);
++        Github.checkIfOld();
++    }
++    Component.onDestruction: Github.lookedAt()
++
++    RowLayout {
++        Layout.fillWidth: true
++        Layout.leftMargin: 6
++
++        ColumnLayout {
++            Layout.fillWidth: true
++            spacing: 0
++
++            StyledText {
++                text: "GitHub"
++                font: Tokens.font.title.builders.medium.weight(Font.Medium).build()
++            }
++
++            StyledText {
++                Layout.fillWidth: true
++                text: Github.checking && Github.state === "wait" ? "Looking" : Github.state === "offline" ? "Can not reach GitHub right now" : Github.me
++                textFormat: Text.PlainText
++                font: Tokens.font.body.small
++                color: Colours.palette.m3onSurfaceVariant
++            }
++        }
++
++        IconButton {
++            type: IconButton.Text
++            icon: "refresh"
++            disabled: Github.checking
++            onClicked: Github.check()
++        }
++
++        IconButton {
++            type: IconButton.Text
++            icon: "open_in_new"
++            visible: Github.me !== ""
++            onClicked: {
++                root.popouts.hasCurrent = false;
++                Qt.openUrlExternally(`https://github.com/${Github.me}?tab=repositories`);
++            }
++        }
++    }
++
++    StyledFlickable {
++        Layout.fillWidth: true
++        implicitHeight: Math.min(rows.implicitHeight, 58 * 6 + 6 * 5)
++        visible: Github.items.length > 0
++        contentHeight: rows.implicitHeight
++        clip: true
++
++        Column {
++            id: rows
++
++            width: parent.width
++            spacing: 6
++
++            Repeater {
++                model: ScriptModel {
++                    values: Github.items.map(i => i.id)
++                }
++
++                StyledRect {
++                    id: row
++
++                    required property string modelData
++                    readonly property var info: Github.items.find(i => i.id === modelData) ?? ({})
++                    readonly property bool bad: info.kind === "build"
++
++                    width: rows.width
++                    height: 58
++                    radius: Tokens.rounding.large
++                    color: Colours.palette.m3surfaceContainer
++
++                    StateLayer {
++                        radius: parent.radius
++                        onClicked: {
++                            root.popouts.hasCurrent = false;
++                            Qt.openUrlExternally(row.info.url);
++                        }
++                    }
++
++                    RowLayout {
++                        anchors.fill: parent
++                        anchors.leftMargin: 14
++                        anchors.rightMargin: 14
++                        spacing: 12
++
++                        MaterialIcon {
++                            text: ({
++                                    build: "error",
++                                    pr: "merge",
++                                    bots: "smart_toy",
++                                    issue: "adjust",
++                                    mention: "alternate_email"
++                                })[row.info.kind] ?? "code"
++                            color: row.bad ? Colours.palette.m3error : Colours.palette.m3primary
++                        }
++
++                        ColumnLayout {
++                            Layout.fillWidth: true
++                            spacing: 0
++
++                            StyledText {
++                                Layout.fillWidth: true
++                                text: row.info.title ?? ""
++                                textFormat: Text.PlainText
++                                elide: Text.ElideRight
++                            }
++
++                            StyledText {
++                                Layout.fillWidth: true
++                                text: [row.info.repo, row.bad ? "build failed" : row.info.mine ? "" : row.info.who].filter(t => t).join("  ·  ")
++                                textFormat: Text.PlainText
++                                elide: Text.ElideRight
++                                font: Tokens.font.body.small
++                                color: Colours.palette.m3onSurfaceVariant
++                            }
++                        }
++
++                        StyledText {
++                            text: row.info.at ? root.ago(row.info.at) : ""
++                            font: Tokens.font.body.small
++                            color: Colours.palette.m3outline
++                        }
++
++                        StyledRect {
++                            visible: root.fresh.includes(row.modelData)
++                            implicitWidth: 8
++                            implicitHeight: 8
++                            radius: 4
++                            color: Colours.palette.m3primary
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    StyledText {
++        Layout.fillWidth: true
++        Layout.margins: 6
++        visible: text !== ""
++        text: Github.state === "missing" ? "This needs the small program gh from GitHub." : Github.state === "signin" ? "Sign in to GitHub once. Your browser opens for it." : Github.state === "ready" && !Github.items.length ? "All quiet. No open issues, pull requests or failed builds." : ""
++        wrapMode: Text.Wrap
++        color: Colours.palette.m3onSurfaceVariant
++    }
++
++    IconTextButton {
++        Layout.fillWidth: true
++        visible: Github.state === "missing" || Github.state === "signin"
++        text: Github.state === "missing" ? "Install it" : "Sign in"
++        icon: Github.state === "missing" ? "download" : "login"
++        onClicked: {
++            root.popouts.hasCurrent = false;
++            if (Github.state === "missing")
++                Extra.terminalRun(Quickshell.env("HOME"), "sudo", "dnf", "install", "gh");
++            else
++                Extra.terminalRun(Quickshell.env("HOME"), "gh", "auth", "login", "--web", "--hostname", "github.com", "--git-protocol", "https");
 +        }
 +    }
 +}
@@ -7777,10 +8608,10 @@ index 0000000..8509ab2
 +}
 diff --git a/modules/bar/popouts/ToolsMenu.qml b/modules/bar/popouts/ToolsMenu.qml
 new file mode 100644
-index 0000000..40a05df
+index 0000000..d07b290
 --- /dev/null
 +++ b/modules/bar/popouts/ToolsMenu.qml
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,90 @@
 +pragma ComponentBehavior: Bound
 +
 +// All the small tools and switches in one place.
@@ -7797,12 +8628,12 @@ index 0000000..40a05df
 +
 +    required property PopoutState popouts
 +
-+    width: 428
++    width: 560
 +    spacing: 12
 +
 +    GridLayout {
 +        Layout.fillWidth: true
-+        columns: 4
++        columns: 5
 +        rowSpacing: 6
 +        columnSpacing: 6
 +
@@ -7815,7 +8646,7 @@ index 0000000..40a05df
 +
 +    GridLayout {
 +        Layout.fillWidth: true
-+        columns: 5
++        columns: 6
 +        rowSpacing: 6
 +        columnSpacing: 6
 +
@@ -7845,7 +8676,7 @@ index 0000000..40a05df
 +        StateLayer {
 +            radius: parent.radius
 +            onClicked: {
-+                if (!["notes", "displays", "usage"].includes(tile.modelData.id) && !tile.modelData.app) // Those replace this one
++                if (!["notes", "displays", "usage", "welcome", "fix"].includes(tile.modelData.id) && !tile.modelData.app) // Those replace this one
 +                    root.popouts.hasCurrent = false;
 +                Extra.openTool(tile.modelData.id);
 +            }
@@ -7858,13 +8689,14 @@ index 0000000..40a05df
 +            MaterialIcon {
 +                anchors.horizontalCenter: parent.horizontalCenter
 +                text: tile.modelData.icon
++                fill: tile.modelData.id === "pin" && Pin.on ? 1 : 0
 +                color: Colours.palette.m3primary
 +                fontStyle: Tokens.font.icon.large
 +            }
 +
 +            StyledText {
 +                anchors.horizontalCenter: parent.horizontalCenter
-+                text: tile.modelData.name
++                text: tile.modelData.id === "pin" && Pin.on ? "Unpin video" : tile.modelData.name
 +                font: Tokens.font.body.small
 +            }
 +        }
@@ -8152,6 +8984,361 @@ index 0000000..fac733e
 +                        }
 +                    }
 +                }
++            }
++        }
++    }
++}
+diff --git a/modules/bar/popouts/WelcomeMenu.qml b/modules/bar/popouts/WelcomeMenu.qml
+new file mode 100644
+index 0000000..d193e1f
+--- /dev/null
++++ b/modules/bar/popouts/WelcomeMenu.qml
+@@ -0,0 +1,349 @@
++pragma ComponentBehavior: Bound
++
++// The first thing you see: what you need to know, and whether everything works.
++import QtQuick
++import QtQuick.Layouts
++import Quickshell
++import Quickshell.Services.Pipewire
++import Caelestia.Config
++import qs.components
++import qs.components.controls
++import qs.services
++
++RowLayout {
++    id: root
++
++    required property PopoutState popouts
++    property bool heard // The microphone picked something up
++
++    width: 780
++    spacing: 28
++
++    Component.onCompleted: {
++        Obs.users++;
++        Phone.users++;
++        Spotify.users++;
++        Github.checkIfOld();
++    }
++    Component.onDestruction: {
++        Obs.users--;
++        Phone.users--;
++        Spotify.users--;
++    }
++
++    PwNodePeakMonitor {
++        id: mic
++
++        node: Audio.source
++        enabled: !!Audio.source
++        onPeakChanged: {
++            if (peak > 0.02)
++                root.heard = true;
++        }
++    }
++
++    ColumnLayout {
++        Layout.fillWidth: true
++        Layout.preferredWidth: 1
++        Layout.alignment: Qt.AlignTop
++        spacing: 14
++
++        StyledText {
++            text: "Welcome"
++            font: Tokens.font.title.builders.large.weight(Font.Medium).build()
++        }
++
++        Tip {
++            keys: ["Super"]
++            title: "Start menu"
++            line: "Finds apps, files, settings and every menu by name"
++        }
++
++        Tip {
++            keys: ["Super", "Q"]
++            title: "Terminal"
++            line: "And Super + W closes a window"
++        }
++
++        Tip {
++            keys: ["Alt", "Tab"]
++            title: "Switch windows"
++            line: "Super + G shows all four desktops"
++        }
++
++        Tip {
++            icon: "widgets"
++            title: "All the small tools"
++            line: "This button in the bar has everything else"
++        }
++
++        Tip {
++            keys: ["Super", "F1"]
++            title: "Every key on one page"
++            line: "So there is nothing to remember"
++        }
++
++        RowLayout {
++            Layout.topMargin: 4
++            spacing: 8
++
++            IconTextButton {
++                text: "Got it"
++                icon: "check"
++                onClicked: {
++                    Extra.welcomed();
++                    root.popouts.hasCurrent = false;
++                }
++            }
++
++            IconTextButton {
++                text: "All keys"
++                icon: "keyboard"
++                inactiveColour: Colours.palette.m3surfaceContainerHigh
++                inactiveOnColour: Colours.palette.m3onSurface
++                onClicked: {
++                    Extra.welcomed();
++                    root.popouts.hasCurrent = false;
++                    Extra.openTool("keys");
++                }
++            }
++        }
++    }
++
++    ColumnLayout {
++        Layout.fillWidth: true
++        Layout.preferredWidth: 1
++        Layout.alignment: Qt.AlignTop
++        spacing: 6
++
++        StyledText {
++            Layout.leftMargin: 6
++            Layout.bottomMargin: 6
++            text: "Does everything work?"
++            font: Tokens.font.title.builders.medium.weight(Font.Medium).build()
++        }
++
++        Check {
++            readonly property bool quiet: !Audio.muted && Audio.volume < 0.02
++
++            name: "Sound"
++            good: !!Audio.sink && !Audio.muted && !quiet
++            line: !Audio.sink ? "No device found" : Audio.muted ? "Muted" : quiet ? "Turned all the way down" : Audio.about(Audio.sink)[0]
++            button: !Audio.sink ? "" : Audio.muted || quiet ? "Turn it on" : "Play a sound"
++            onClicked: {
++                if (Audio.muted || quiet)
++                    Audio.setVolume(Math.max(0.3, Audio.volume));
++                else
++                    Extra.run("pw-play", "/usr/share/sounds/freedesktop/stereo/complete.oga");
++            }
++        }
++
++        Check {
++            name: "Microphone"
++            good: !!Audio.source && !Audio.sourceMuted && root.heard
++            maybe: !!Audio.source && !Audio.sourceMuted
++            line: !Audio.source ? "No microphone found" : Audio.sourceMuted ? "Muted" : root.heard ? `${Audio.about(Audio.source)[0]} hears you` : "Say something"
++            button: Audio.source && Audio.sourceMuted ? "Unmute" : "Choose"
++            onClicked: {
++                if (Audio.sourceMuted)
++                    Audio.source.audio.muted = false;
++                else
++                    Extra.popoutRequested("audio");
++            }
++        }
++
++        Check {
++            readonly property bool open: Hypr.toplevels.values.some(t => /discord/i.test(Extra.classOf(t)))
++
++            visible: !!Extra.entryFor("com.discordapp.Discord")
++            name: "Discord"
++            good: true
++            line: Discord.inCall ? "In a call, the bar shows it" : open ? "Open. In a call you can mute from the bar" : "Installed"
++            button: open ? "" : "Open"
++            onClicked: Extra.open("com.discordapp.Discord")
++        }
++
++        Check {
++            readonly property string state: Spotify.status.state
++
++            visible: !!Extra.entryFor("com.spotify.Client")
++            name: "Spotify"
++            good: state === "ready"
++            maybe: true
++            line: state === "ready" ? "Like button and queue work" : state === "setup" ? "The like button and queue are off" : state === "restart" ? "Needs a restart of Spotify" : state === "missing" ? "Needs Spicetify for likes and the queue" : "Open it once to check"
++            button: state === "ready" ? "" : state === "setup" ? "Turn it on" : state === "restart" ? "Restart it" : state === "missing" ? "Get it" : "Open"
++            onClicked: {
++                if (state === "setup" || state === "restart")
++                    Spotify.send({
++                        do: state === "setup" ? "add" : "restart"
++                    });
++                else if (state === "missing")
++                    Qt.openUrlExternally("https://spicetify.app");
++                else
++                    Extra.open("com.spotify.Client");
++            }
++        }
++
++        Check {
++            visible: !!Extra.entryFor("com.obsproject.Studio")
++            name: "OBS"
++            good: Obs.status.state === "ready"
++            maybe: true
++            line: good ? "Connected" : Obs.status.state === "setup" ? "Its remote control is off" : Obs.open ? "Connecting" : "Open it once to check"
++            button: good ? "" : Obs.status.state === "setup" ? "Turn it on" : Obs.open ? "" : "Open"
++            onClicked: {
++                if (Obs.status.state === "setup")
++                    Obs.send({
++                        do: "allow"
++                    });
++                else
++                    Extra.open("com.obsproject.Studio");
++            }
++        }
++
++        Check {
++            name: "Phone"
++            good: !!Phone.phone
++            maybe: true
++            line: good ? `${Phone.phone.name} is connected` : Phone.status.state === "missing" ? "Not set up" : "Not connected"
++            button: good ? "" : "Set up"
++            onClicked: Extra.popoutRequested("phone")
++        }
++
++        Check {
++            name: "GitHub"
++            good: Github.state === "ready"
++            maybe: true
++            line: good ? `Signed in as ${Github.me}` : Github.state === "wait" ? "Looking" : Github.state === "offline" ? "Can not reach it right now" : "Not signed in"
++            button: good || Github.state === "wait" || Github.state === "offline" ? "" : "Set up"
++            onClicked: Extra.popoutRequested("github")
++        }
++    }
++
++    component Tip: RowLayout {
++        id: tip
++
++        property var keys: []
++        property string icon
++        property string title
++        property string line
++
++        Layout.fillWidth: true
++        spacing: 14
++
++        Item {
++            implicitWidth: 104
++            implicitHeight: 34
++
++            Row {
++                anchors.verticalCenter: parent.verticalCenter
++                anchors.right: parent.right
++                spacing: 4
++
++                Repeater {
++                    model: tip.keys
++
++                    StyledRect {
++                        id: cap
++
++                        required property string modelData
++
++                        width: Math.max(32, capText.implicitWidth + 18)
++                        height: 32
++                        radius: 8
++                        color: Colours.palette.m3surfaceContainerHighest
++
++                        StyledText {
++                            id: capText
++
++                            anchors.centerIn: parent
++                            text: cap.modelData
++                            font: Tokens.font.label.large
++                        }
++                    }
++                }
++
++                MaterialIcon {
++                    visible: tip.icon !== ""
++                    text: tip.icon
++                    fill: 1
++                    color: Colours.palette.m3primary
++                    fontStyle: Tokens.font.icon.large
++                }
++            }
++        }
++
++        ColumnLayout {
++            Layout.fillWidth: true
++            spacing: 0
++
++            StyledText {
++                text: tip.title
++                font: Tokens.font.body.builders.large.weight(Font.Medium).build()
++            }
++
++            StyledText {
++                Layout.fillWidth: true
++                text: tip.line
++                wrapMode: Text.Wrap
++                font: Tokens.font.body.small
++                color: Colours.palette.m3onSurfaceVariant
++            }
++        }
++    }
++
++    component Check: StyledRect {
++        id: check
++
++        property string name
++        property string line
++        property string button
++        property bool good
++        property bool maybe // Not wrong, only not checked or set up
++
++        signal clicked
++
++        Layout.fillWidth: true
++        implicitHeight: 54
++        radius: Tokens.rounding.large
++        color: Colours.palette.m3surfaceContainer
++
++        RowLayout {
++            anchors.fill: parent
++            anchors.leftMargin: 14
++            anchors.rightMargin: 10
++            spacing: 12
++
++            MaterialIcon {
++                text: check.good ? "check_circle" : check.maybe ? "radio_button_unchecked" : "error"
++                color: check.good ? Colours.palette.m3primary : check.maybe ? Colours.palette.m3outline : Colours.palette.m3error
++            }
++
++            ColumnLayout {
++                Layout.fillWidth: true
++                spacing: 0
++
++                StyledText {
++                    text: check.name
++                }
++
++                StyledText {
++                    Layout.fillWidth: true
++                    text: check.line
++                    textFormat: Text.PlainText
++                    elide: Text.ElideRight
++                    font: Tokens.font.body.small
++                    color: Colours.palette.m3onSurfaceVariant
++                }
++            }
++
++            TextButton {
++                visible: check.button !== ""
++                text: check.button
++                inactiveColour: Colours.palette.m3surfaceContainerHighest
++                inactiveOnColour: Colours.palette.m3onSurface
++                onClicked: check.clicked()
 +            }
 +        }
 +    }
@@ -9185,7 +10372,7 @@ index 0000000..2b9a1dd
 +}
 diff --git a/modules/clipboard/Keys.qml b/modules/clipboard/Keys.qml
 new file mode 100644
-index 0000000..748302d
+index 0000000..5d63203
 --- /dev/null
 +++ b/modules/clipboard/Keys.qml
 @@ -0,0 +1,301 @@
@@ -9231,7 +10418,7 @@ index 0000000..748302d
 +            {
 +                title: "Windows",
 +                icon: "select_window",
-+                rows: [["Alt+Tab", "Switch windows"], ["Alt+Key left of 1", "Switch windows of this app", "8 code:49"], ["Super+W", "Close"], ["Super+A", "Minimize"], ["Super+Shift+A", "Bring the last one back"], ["Super+D", "Maximize"], ["Super+F", "Fullscreen"], ["Super+T", "Float or tile"], ["Super+P", "Keep on top"], ["Super+Arrows", "Move", "64 left"], ["Super+Shift+Arrows", "Go to a neighbour", "65 left"], ["Super+Alt+Arrows", "Resize", "72 left"], ["Super+Left mouse", "Drag", "64 mouse:272"], ["Super+Right mouse", "Resize", "64 mouse:273"], ["Ctrl+Super+Esc", "Kill what you click", "68 escape"]]
++                rows: [["Alt+Tab", "Switch windows"], ["Alt+Key left of 1", "Switch windows of this app", "8 code:49"], ["Super+W", "Close"], ["Super+A", "Minimize"], ["Super+Shift+A", "Bring the last one back"], ["Super+D", "Maximize"], ["Super+F", "Fullscreen"], ["Super+T", "Float or tile"], ["Super+P", "Keep on top"], ["Super+Shift+P", "Pin a video in the corner"], ["Super+Arrows", "Move", "64 left"], ["Super+Shift+Arrows", "Go to a neighbour", "65 left"], ["Super+Alt+Arrows", "Resize", "72 left"], ["Super+Left mouse", "Drag", "64 mouse:272"], ["Super+Right mouse", "Resize", "64 mouse:273"], ["Ctrl+Super+Esc", "Kill what you click", "68 escape"]]
 +            }
 +        ],
 +        [
@@ -9253,7 +10440,7 @@ index 0000000..748302d
 +            {
 +                title: "Help",
 +                icon: "help",
-+                rows: [["Ctrl+Super+Alt+R", "Restart the shell"]]
++                rows: [["Ctrl+Super+Alt+R", "Restart the shell"], ["Ctrl+Super+Alt+Z", "Something broke"]]
 +            }
 +        ]
 +    ]
@@ -10407,10 +11594,10 @@ index b5abdbb..5b8ee70 100644
  
 diff --git a/modules/dashboard/GamesTab.qml b/modules/dashboard/GamesTab.qml
 new file mode 100644
-index 0000000..ae9ae7a
+index 0000000..247823b
 --- /dev/null
 +++ b/modules/dashboard/GamesTab.qml
-@@ -0,0 +1,364 @@
+@@ -0,0 +1,616 @@
 +pragma ComponentBehavior: Bound
 +
 +// Recent games from Steam, Heroic, Prism and Modrinth, their launchers and GPU Screen Recorder.
@@ -10428,6 +11615,9 @@ index 0000000..ae9ae7a
 +    required property ScreenState screenState
 +
 +    readonly property var launchers: [["steam", "Steam"], ["org.vinegarhq.Sober", "Roblox"], ["com.heroicgameslauncher.hgl", "Heroic"], ["org.prismlauncher.PrismLauncher", "Prism"], ["com.modrinth.ModrinthApp", "Modrinth"], ["com.lunarclient.LunarClient", "Lunar"], ["dev.stormix.deadlock-mod-manager", "DL Mods"], ["Moonlight", "Moonlight"]].filter(l => Extra.entryFor(l[0]))
++    property var chosen: null // { id, name }: the game whose settings are open
++    readonly property string playing: Games.current ? Extra.status.games.find(g => g.id === Games.current.id)?.name ?? Games.saved[Games.current.id]?.name ?? Games.current.title : ""
++    readonly property var devices: Audio.sinks.filter(s => !s.name.startsWith("easyeffects") && !s.name.startsWith("alsa_output.hw_")).sort((a, b) => Audio.about(a)[0].localeCompare(Audio.about(b)[0]))
 +    readonly property var recording: Extra.status.recording
 +    readonly property bool replay: recording.includes("replay")
 +    readonly property int gap: Tokens.spacing.medium
@@ -10547,7 +11737,198 @@ index 0000000..ae9ae7a
 +            }
 +        }
 +
++        // The game that is open now, also when it is none of the above
 +        StyledRect {
++            width: parent.width
++            height: 56
++            visible: !!Games.current && !root.chosen
++            radius: Tokens.rounding.large
++            color: Colours.tPalette.m3surfaceContainer
++
++            StyledText {
++                anchors.left: parent.left
++                anchors.leftMargin: Tokens.padding.large
++                anchors.right: tune.left
++                anchors.rightMargin: Tokens.spacing.medium
++                anchors.verticalCenter: parent.verticalCenter
++                text: `Playing ${root.playing}`
++                textFormat: Text.PlainText
++                elide: Text.ElideRight
++                font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
++            }
++
++            IconTextButton {
++                id: tune
++
++                anchors.right: parent.right
++                anchors.rightMargin: Tokens.padding.medium
++                anchors.verticalCenter: parent.verticalCenter
++                verticalPadding: Tokens.padding.small
++                text: "Settings for this game"
++                icon: "tune"
++                inactiveColour: Colours.palette.m3surfaceContainerHighest
++                inactiveOnColour: Colours.palette.m3onSurface
++                onClicked: root.chosen = {
++                    id: Games.current.id,
++                    name: root.playing
++                }
++            }
++        }
++
++        // Settings for one game
++        StyledRect {
++            id: own
++
++            readonly property var set: Games.saved[root.chosen?.id] ?? ({})
++
++            function choose(key: string, value: var): void {
++                Games.choose(root.chosen.id, root.chosen.name, key, value);
++            }
++
++            width: parent.width
++            height: ownCol.implicitHeight + Tokens.padding.large * 2
++            visible: !!root.chosen
++            radius: Tokens.rounding.large
++            color: Colours.tPalette.m3surfaceContainer
++
++            Column {
++                id: ownCol
++
++                anchors.left: parent.left
++                anchors.right: parent.right
++                anchors.verticalCenter: parent.verticalCenter
++                anchors.margins: Tokens.padding.large
++                spacing: Tokens.spacing.medium
++
++                Item {
++                    width: parent.width
++                    height: 36
++
++                    StyledText {
++                        anchors.left: parent.left
++                        anchors.right: reset.left
++                        anchors.rightMargin: Tokens.spacing.medium
++                        anchors.verticalCenter: parent.verticalCenter
++                        text: root.chosen?.name ?? ""
++                        textFormat: Text.PlainText
++                        elide: Text.ElideRight
++                        font: Tokens.font.title.builders.medium.weight(Font.Medium).build()
++                    }
++
++                    TextButton {
++                        id: reset
++
++                        anchors.right: shut.left
++                        anchors.rightMargin: Tokens.spacing.small
++                        anchors.verticalCenter: parent.verticalCenter
++                        visible: Games.has(root.chosen?.id ?? "")
++                        text: "Everything as usual"
++                        inactiveColour: Colours.palette.m3surfaceContainerHighest
++                        inactiveOnColour: Colours.palette.m3onSurface
++                        onClicked: Games.forget(root.chosen.id)
++                    }
++
++                    IconButton {
++                        id: shut
++
++                        anchors.right: parent.right
++                        anchors.verticalCenter: parent.verticalCenter
++                        type: IconButton.Text
++                        icon: "close"
++                        onClicked: root.chosen = null
++                    }
++                }
++
++                Setting {
++                    name: "Volume"
++
++                    StyledSlider {
++                        id: loud
++
++                        anchors.left: parent.left
++                        anchors.right: percent.left
++                        anchors.rightMargin: Tokens.spacing.medium
++                        anchors.verticalCenter: parent.verticalCenter
++                        value: own.set.volume ?? 1
++                        opacity: own.set.volume === undefined ? 0.5 : 1
++                        onInteraction: v => own.choose("volume", Math.round(v * 100) / 100)
++                    }
++
++                    StyledText {
++                        id: percent
++
++                        anchors.right: parent.right
++                        anchors.verticalCenter: parent.verticalCenter
++                        width: 60
++                        horizontalAlignment: Text.AlignRight
++                        text: own.set.volume === undefined ? "Usual" : `${Math.round(own.set.volume * 100)}%`
++                        color: Colours.palette.m3onSurfaceVariant
++                    }
++                }
++
++                Setting {
++                    name: "Plays on"
++
++                    Flow {
++                        width: parent.width
++                        spacing: Tokens.spacing.small
++
++                        Option {
++                            text: "Usual"
++                            checked: own.set.sink === undefined
++                            onClicked: own.choose("sink", undefined)
++                        }
++
++                        Repeater {
++                            model: root.devices
++
++                            Option {
++                                required property var modelData
++
++                                text: Audio.about(modelData)[0]
++                                checked: own.set.sink === modelData.name
++                                onClicked: own.choose("sink", modelData.name)
++                            }
++                        }
++                    }
++                }
++
++                Setting {
++                    name: "Lower input lag"
++
++                    Row {
++                        spacing: Tokens.spacing.small
++
++                        Option {
++                            text: `Usual, ${Extra.tearing ? "on" : "off"}`
++                            checked: own.set.tearing === undefined
++                            onClicked: own.choose("tearing", undefined)
++                        }
++
++                        Option {
++                            text: "On"
++                            checked: own.set.tearing === true
++                            onClicked: own.choose("tearing", true)
++                        }
++
++                        Option {
++                            text: "Off"
++                            checked: own.set.tearing === false
++                            onClicked: own.choose("tearing", false)
++                        }
++                    }
++                }
++
++                StyledText {
++                    text: "This comes on when the game opens and goes back when you close it"
++                    font: Tokens.font.body.small
++                    color: Colours.palette.m3outline
++                }
++            }
++        }
++
++        StyledRect {
++            visible: !root.chosen
 +            width: parent.width
 +            height: clips.implicitHeight + Tokens.padding.large * 2
 +            radius: Tokens.rounding.large
@@ -10627,6 +12008,7 @@ index 0000000..ae9ae7a
 +        }
 +
 +        StyledRect {
++            visible: !root.chosen
 +            width: parent.width
 +            height: lagText.implicitHeight + Tokens.padding.large * 2
 +            radius: Tokens.rounding.large
@@ -10662,6 +12044,39 @@ index 0000000..ae9ae7a
 +                onToggled: Extra.setTearing(checked)
 +            }
 +        }
++    }
++
++    component Setting: Item {
++        id: setting
++
++        property string name
++        default property alias content: holder.data
++
++        width: ownCol.width
++        height: Math.max(36, holder.childrenRect.height)
++
++        StyledText {
++            y: (36 - height) / 2
++            width: 130
++            text: setting.name
++        }
++
++        Item {
++            id: holder
++
++            anchors.left: parent.left
++            anchors.leftMargin: 140
++            anchors.right: parent.right
++            height: parent.height
++        }
++    }
++
++    component Option: TextButton {
++        implicitHeight: 36
++        inactiveColour: Colours.palette.m3surfaceContainerHighest
++        inactiveOnColour: Colours.palette.m3onSurface
++        activeColour: Colours.palette.m3primary
++        activeOnColour: Colours.palette.m3onPrimary
 +    }
 +
 +    component Clip: IconTextButton {
@@ -10762,6 +12177,30 @@ index 0000000..ae9ae7a
 +                onClicked: {
 +                    Extra.run(...game.info.run);
 +                    root.screenState.dashboard = false;
++                }
++            }
++
++            // Its own settings. Stays visible when it has some
++            IconButton {
++                anchors.right: parent.right
++                anchors.top: parent.top
++                anchors.margins: 6
++                isRound: true
++                icon: "tune"
++                visible: opacity > 0
++                opacity: mouse.containsMouse || hovered || Games.has(game.modelData) || root.chosen?.id === game.modelData ? 1 : 0
++                checked: root.chosen?.id === game.modelData
++                inactiveColour: Colours.palette.m3surfaceContainerHighest
++                inactiveOnColour: Colours.palette.m3onSurface
++                onClicked: root.chosen = checked ? null : {
++                    id: game.modelData,
++                    name: game.info.name
++                }
++
++                Behavior on opacity {
++                    Anim {
++                        type: Anim.DefaultEffects
++                    }
 +                }
 +            }
 +        }
@@ -12854,10 +14293,10 @@ index 0000000..d72d54d
 +}
 diff --git a/modules/dock/DockPopup.qml b/modules/dock/DockPopup.qml
 new file mode 100644
-index 0000000..f167513
+index 0000000..f840d25
 --- /dev/null
 +++ b/modules/dock/DockPopup.qml
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,295 @@
 +pragma ComponentBehavior: Bound
 +
 +// Grows out of the taskbar: the start menu, window previews or an app's right-click menu.
@@ -13058,6 +14497,19 @@ index 0000000..f167513
 +                icon: pinned ? "keep_off" : "keep"
 +                onClicked: {
 +                    Extra.togglePin(menu.key);
++                    root.dock.close();
++                }
++            }
++
++            MenuRow {
++                readonly property var video: menu.wins.find(w => Pin.isPlayer(w)) ?? null
++                readonly property bool pinned: Pin.on && menu.wins.includes(Pin.win)
++
++                visible: !!video
++                text: pinned ? "Put the video back" : "Pin video in the corner"
++                icon: "picture_in_picture_alt"
++                onClicked: {
++                    pinned ? Pin.unpin() : Pin.pin(menu.wins.length > 1 ? Pin.find() : video);
 +                    root.dock.close();
 +                }
 +            }
@@ -14059,7 +15511,7 @@ index 0000000..fe555ec
 +    }
 +}
 diff --git a/modules/drawers/ContentWindow.qml b/modules/drawers/ContentWindow.qml
-index 3ca0014..6a384eb 100644
+index 3ca0014..d83c0b9 100644
 --- a/modules/drawers/ContentWindow.qml
 +++ b/modules/drawers/ContentWindow.qml
 @@ -25,7 +25,7 @@ StyledWindow {
@@ -14132,7 +15584,13 @@ index 3ca0014..6a384eb 100644
              width: panels.osdWrapper.width * (1 - panels.osd.offsetScale) + root.borderThickness
              height: panels.osd.height
          }
-@@ -109,6 +133,12 @@ StyledWindow {
+@@ -105,10 +129,18 @@ StyledWindow {
+         id: focusGrab
+ 
+         active: {
++            if (Extra.dragging)
++                return false; // Or the file could not leave this window
+             const s = root.screenState;
              const conf = root.contentItem.Config;
              if ((s.launcher && conf.launcher.enabled) || (s.session && conf.session.enabled) || (s.sidebar && conf.sidebar.enabled))
                  return true;
@@ -14145,7 +15603,7 @@ index 3ca0014..6a384eb 100644
              if (!conf.dashboard.showOnHover && s.dashboard && conf.dashboard.enabled)
                  return true;
              if (panels.popouts.currentName.startsWith("traymenu") && (panels.popouts.current as StackView)?.depth > 1)
-@@ -117,12 +147,14 @@ StyledWindow {
+@@ -117,12 +149,14 @@ StyledWindow {
          }
          windows: [root]
          onCleared: {
@@ -14161,7 +15619,7 @@ index 3ca0014..6a384eb 100644
          }
      }
  
-@@ -160,9 +192,9 @@ StyledWindow {
+@@ -160,9 +194,9 @@ StyledWindow {
              anchors.margins: -50 // Make border thicker to smooth out bulge from closed drawers
              group: blobGroup
              radius: Config.border.rounding * root.roundingScale
@@ -14173,7 +15631,7 @@ index 3ca0014..6a384eb 100644
              borderBottom: root.borderThickness - anchors.margins - root.sdfBorderOffset
          }
  
-@@ -173,6 +205,21 @@ StyledWindow {
+@@ -173,6 +207,21 @@ StyledWindow {
              deformAmount: 0.1
          }
  
@@ -14195,7 +15653,7 @@ index 3ca0014..6a384eb 100644
          PanelBg {
              id: launcherBg
  
-@@ -185,7 +232,7 @@ StyledWindow {
+@@ -185,7 +234,7 @@ StyledWindow {
  
              panel: panels.sessionWrapper
              deformAmount: 0.2
@@ -14204,7 +15662,7 @@ index 3ca0014..6a384eb 100644
              implicitWidth: panels.session.width
          }
  
-@@ -204,7 +251,7 @@ StyledWindow {
+@@ -204,7 +253,7 @@ StyledWindow {
  
              panel: panels.osdWrapper
              deformAmount: 0.25
@@ -14213,7 +15671,7 @@ index 3ca0014..6a384eb 100644
              implicitWidth: panels.osd.width
          }
  
-@@ -212,6 +259,8 @@ StyledWindow {
+@@ -212,6 +261,8 @@ StyledWindow {
              id: notifsBg
  
              panel: panels.notifications
@@ -14222,7 +15680,7 @@ index 3ca0014..6a384eb 100644
          }
  
          PanelBg {
-@@ -226,15 +275,15 @@ StyledWindow {
+@@ -226,15 +277,15 @@ StyledWindow {
          PanelBg {
              id: popoutBg
  
@@ -14243,7 +15701,7 @@ index 3ca0014..6a384eb 100644
                  Anim {}
              }
          }
-@@ -258,6 +307,7 @@ StyledWindow {
+@@ -258,6 +309,7 @@ StyledWindow {
              screenState: root.screenState
              bar: bar
              borderThickness: root.borderThickness
@@ -14251,7 +15709,7 @@ index 3ca0014..6a384eb 100644
  
              utilities.horizontalStretch: (sidebarBg.rawDeformMatrix.m11 - 1) / 2 + 1
              utilities.deformMatrix: utilsBg.rawDeformMatrix
-@@ -291,8 +341,9 @@ StyledWindow {
+@@ -291,8 +343,9 @@ StyledWindow {
          BarWrapper {
              id: bar
  
@@ -14262,7 +15720,7 @@ index 3ca0014..6a384eb 100644
  
              screen: root.screen
              screenState: root.screenState
-@@ -341,8 +392,8 @@ StyledWindow {
+@@ -341,8 +394,8 @@ StyledWindow {
          property real deformAmount: 0.15
  
          group: blobGroup
@@ -14291,7 +15749,7 @@ index fe72730..4005613 100644
  
      ExclusionZone {
 diff --git a/modules/drawers/Interactions.qml b/modules/drawers/Interactions.qml
-index 0636ba8..4c199a0 100644
+index 0636ba8..284d5ce 100644
 --- a/modules/drawers/Interactions.qml
 +++ b/modules/drawers/Interactions.qml
 @@ -4,6 +4,8 @@ import Quickshell
@@ -14359,7 +15817,7 @@ index 0636ba8..4c199a0 100644
          }
      }
  
-@@ -64,7 +78,16 @@ CustomMouseArea {
+@@ -64,24 +78,34 @@ CustomMouseArea {
      acceptedButtons: fullscreen ? Qt.NoButton : Qt.AllButtons
      hoverEnabled: true
  
@@ -14375,9 +15833,11 @@ index 0636ba8..4c199a0 100644
 +        }
 +    }
      onContainsMouseChanged: {
-         if (!containsMouse) {
+-        if (!containsMouse) {
++        if (!containsMouse && !Extra.dragging) {
              // Only hide if not activated by shortcut
-@@ -73,15 +96,16 @@ CustomMouseArea {
+             if (!osdShortcutActive) {
+                 screenState.osd = false;
                  root.panels.osd.hovered = false;
              }
  
@@ -14397,6 +15857,15 @@ index 0636ba8..4c199a0 100644
              }
  
              if (Config.bar.showOnHover)
+@@ -93,7 +117,7 @@ CustomMouseArea {
+     }
+ 
+     onPositionChanged: event => {
+-        if (popouts.isDetached)
++        if (popouts.isDetached || Extra.dragging)
+             return;
+ 
+         const x = event.x;
 @@ -107,14 +131,14 @@ CustomMouseArea {
          }
  
@@ -16556,12 +18025,109 @@ index 0000000..6c888b3
 +
 +    onInCallChanged: since = Date.now()
 +}
+diff --git a/services/Downloads.qml b/services/Downloads.qml
+new file mode 100644
+index 0000000..3b40413
+--- /dev/null
++++ b/services/Downloads.qml
+@@ -0,0 +1,91 @@
++pragma Singleton
++
++// Files that finished downloading: a popup, an icon in the bar until you looked, and the newest ones in the downloads menu.
++import QtQuick
++import Quickshell
++import Quickshell.Io
++import qs.services
++
++Singleton {
++    id: root
++
++    property var files: []
++    property string folder
++    property bool fresh // Something new you have not looked at
++
++    function look(): void {
++        reader.running = true;
++    }
++
++    function link(path: string): string {
++        return `file://${path.split("/").map(encodeURIComponent).join("/")}`;
++    }
++
++    function iconOf(f: var): string {
++        return Quickshell.iconPath(f.icon, true) || Quickshell.iconPath(f.generic, true) || Quickshell.iconPath("text-x-generic", true);
++    }
++
++    function open(f: var): void {
++        Extra.run("xdg-open", f.path);
++    }
++
++    function show(path: string): void {
++        Extra.run("dolphin", "--select", path);
++    }
++
++    function copy(f: var): void {
++        Extra.run("wl-copy", "-t", "text/uri-list", link(f.path));
++    }
++
++    function finished(f: var): void {
++        fresh = true;
++        old.restart();
++        look();
++        if (Extra.gaming)
++            return; // The icon in the bar is enough
++        let n = null;
++        const action = (text, act) => ({
++                identifier: text,
++                text: text,
++                invoke: () => {
++                    act();
++                    root.fresh = false;
++                    n.close();
++                }
++            });
++        const many = f.many ?? 0;
++        n = Notifs.push({
++            summary: many ? `${many} new files` : "Download finished",
++            body: Extra.plain(many ? "In your download folder" : `${f.name}  ·  ${f.size}`),
++            appName: "Downloads",
++            image: many ? Quickshell.iconPath("folder-download") : f.picture ? link(f.path) : iconOf(f),
++            startExpanded: true,
++            expireTimeout: 8000,
++            actions: many ? [action("Open folder", () => Extra.run("xdg-open", f.path))] : [action("Open", () => root.open(f)), action("Folder", () => root.show(f.path)), action("Copy", () => root.copy(f))]
++        });
++    }
++
++    Timer {
++        id: old
++
++        interval: 3600000
++        onTriggered: root.fresh = false
++    }
++
++    Process {
++        id: reader
++
++        command: ["python3", "-B", Quickshell.shellPath("assets/downloads.py")]
++        stdout: StdioCollector {
++            onStreamFinished: {
++                try {
++                    const news = JSON.parse(text);
++                    root.folder = news.folder;
++                    root.files = news.files;
++                } catch (e) {
++                    console.warn("Could not look into the download folder");
++                }
++            }
++        }
++    }
++}
 diff --git a/services/Extra.qml b/services/Extra.qml
 new file mode 100644
-index 0000000..108f39a
+index 0000000..d6447e7
 --- /dev/null
 +++ b/services/Extra.qml
-@@ -0,0 +1,750 @@
+@@ -0,0 +1,817 @@
 +pragma Singleton
 +pragma ComponentBehavior: Bound
 +
@@ -16716,6 +18282,24 @@ index 0000000..108f39a
 +            words: "shortcuts keybinds help"
 +        },
 +        {
++            id: "pin",
++            name: "Pin video",
++            icon: "picture_in_picture_alt",
++            words: "picture in picture pip corner youtube twitch small on top unpin"
++        },
++        {
++            id: "welcome",
++            name: "Check-up",
++            icon: "task_alt",
++            words: "welcome help start test everything works tour"
++        },
++        {
++            id: "fix",
++            name: "Fix it",
++            icon: "build",
++            words: "something broke broken repair restart shell go back undo report bug crash"
++        },
++        {
 +            id: "call",
 +            name: "Call",
 +            icon: "call",
@@ -16745,12 +18329,50 @@ index 0000000..108f39a
 +        },
 +        {
 +            id: "downloads",
-+            name: "Videos",
++            name: "Downloads",
 +            icon: "download",
-+            words: "parabolic youtube video link save",
++            words: "files parabolic youtube video link save",
++            app: true
++        },
++        {
++            id: "github",
++            name: "GitHub",
++            icon: "code",
++            words: "issues pull requests builds repos",
 +            app: true
 +        }
 +    ]
++
++    property bool dragging // A file on its way out of a menu, so that has to stay open
++
++    // The welcome page opens once after the first login
++    function welcomed(): void {
++        welcome.setText("seen");
++    }
++
++    FileView {
++        id: welcome
++
++        path: `${Paths.state}/welcome`
++        blockLoading: true
++        printErrors: false
++    }
++
++    Timer {
++        running: Quickshell.env("CAELESTIA_TEST") !== "1" && welcome.text().trim() === ""
++        interval: 7000
++        onTriggered: {
++            if (!root.openPopout && !root.gameFullscreen)
++                root.popoutRequested("welcome");
++        }
++    }
++
++    // Closed by itself right away does not count, then it comes again next time
++    Timer {
++        running: root.openPopout === "welcome"
++        interval: 6000
++        onTriggered: root.welcomed()
++    }
 +
 +    property var offMonitors: [] // Switched off in the displays menu, until you log out
 +
@@ -16827,6 +18449,10 @@ index 0000000..108f39a
 +            keys: "keys",
 +            wallpapers: "wallpaperPicker"
 +        };
++        if (id === "pin") {
++            Pin.toggle();
++            return;
++        }
 +        if (id === "colour")
 +            later.command = ["hyprpicker", "-a"];
 +        else if (keys[id])
@@ -17288,6 +18914,8 @@ index 0000000..108f39a
 +                const news = JSON.parse(line);
 +                if (news.clip)
 +                    root.clipSaved(news.clip);
++                else if (news.download)
++                    Downloads.finished(news.download);
 +                else if (news.drives)
 +                    root.driveNews(news.drives);
 +                else
@@ -17305,11 +18933,484 @@ index 0000000..108f39a
 +            root.openAgent(key);
 +        }
 +
++        // Any menu by its name, for your own keys
++        function menu(name: string): void {
++            root.openTool(name);
++        }
++
 +        function focusPid(pid: string): bool {
 +            return root.focusPids([Number(pid)]);
 +        }
 +
 +        target: "taskbar"
++    }
++}
+diff --git a/services/Fix.qml b/services/Fix.qml
+new file mode 100644
+index 0000000..21a4c65
+--- /dev/null
++++ b/services/Fix.qml
+@@ -0,0 +1,73 @@
++pragma Singleton
++
++// The "Something broke" menu, and keeping versions that work. The real work is in ~/.local/bin/caelestia-fix, which also works when the shell does not.
++import QtQuick
++import Quickshell
++import Quickshell.Io
++import qs.services
++
++Singleton {
++    id: root
++
++    readonly property string script: `${Quickshell.env("HOME")}/.local/bin/caelestia-fix`
++    property string back // When the version is from that you can go back to
++    property string undo
++    property string report // The last one you saved
++    readonly property bool writing: reporter.running
++
++    function look(): void {
++        status.running = true;
++    }
++
++    function act(what: string): void {
++        Quickshell.execDetached(["setsid", "-f", script, what]); // It has to outlive the shell it restarts
++    }
++
++    function save(): void {
++        report = "";
++        reporter.running = true;
++    }
++
++    Process {
++        id: status
++
++        command: [root.script, "status"]
++        stdout: StdioCollector {
++            onStreamFinished: {
++                try {
++                    const s = JSON.parse(text);
++                    root.back = s.back;
++                    root.undo = s.undo;
++                } catch (e) {}
++            }
++        }
++    }
++
++    Process {
++        id: reporter
++
++        command: [root.script, "report"]
++        stdout: StdioCollector {
++            onStreamFinished: root.report = text.trim()
++        }
++    }
++
++    // It ran for a few minutes, so this version works
++    Timer {
++        running: Quickshell.env("CAELESTIA_TEST") !== "1"
++        interval: 300000
++        onTriggered: Quickshell.execDetached([root.script, "good"])
++    }
++
++    IpcHandler {
++        function ping(): string {
++            return "yes";
++        }
++
++        function open(): void {
++            Extra.popoutRequested("fix");
++        }
++
++        target: "fix"
++    }
++}
+diff --git a/services/Games.qml b/services/Games.qml
+new file mode 100644
+index 0000000..507ac23
+--- /dev/null
++++ b/services/Games.qml
+@@ -0,0 +1,239 @@
++pragma Singleton
++
++// Settings that belong to one game: how loud it is, where it plays and the lower input lag. They come when the game opens and go when it closes.
++import QtQuick
++import Quickshell
++import Quickshell.Io
++import qs.services
++import qs.utils
++
++Singleton {
++    id: root
++
++    property var saved: ({}) // Game id to { name, volume, sink, tearing }, only what you chose. "back" is the loudness from before, for when you undo it
++    property var before: null // { set, was }: the device the game took over from
++    property var current: null // The game that is open: { id, title, names, pids }
++    readonly property bool tearing: (current ? saved[current.id]?.tearing : undefined) ?? Extra.tearing
++    readonly property var launchers: ["com.heroicgameslauncher.hgl", "heroic", "org.prismlauncher.prismlauncher", "prismlauncher", "com.modrinth.modrinthapp", "modrinthapp", "modrinth-app", "dev.stormix.deadlock-mod-manager", "deadlock-mod-manager", "moonlight", "steam", "net.lutris.lutris", "lutris", "com.usebottles.bottles"]
++
++    // The window of the game. The one you are in wins, when there are several
++    readonly property var win: {
++        const all = Hypr.toplevels.values.filter(t => Extra.isGame(t) && !launchers.includes(Extra.classOf(t).toLowerCase()));
++        return all.find(t => t === Hypr.activeToplevel) ?? all.find(t => t.address === lastAddress) ?? all[0] ?? null;
++    }
++    property string lastAddress
++
++    // What sounds belong to it
++    readonly property var streams: !current ? [] : Audio.streams.filter(n => {
++        const p = n.properties ?? {};
++        if (p["media.class"] !== "Stream/Output/Audio")
++            return false;
++        const words = [p["application.name"], p["application.process.binary"], n.name].map(w => (w ?? "").toLowerCase());
++        return current.names.some(w => words.includes(w)) || current.pids.slice(0, 1).includes(Number(p["application.process.id"]));
++    })
++
++    function has(id: string): bool {
++        const s = saved[id];
++        return !!s && ["volume", "sink", "tearing"].some(k => s[k] !== undefined);
++    }
++
++    // Undefined goes back to the usual setting
++    function choose(id: string, name: string, key: string, value: var): void {
++        const s = Object.assign({}, saved[id] ?? {}, {
++            name: name
++        });
++        // The system keeps the last loudness of every app, so remember what it was
++        if (key === "volume" && s.volume === undefined && value !== undefined)
++            s.back = s.back ?? (current?.id === id && streams[0]?.audio ? streams[0].audio.volume : 1);
++        s[key] = value;
++        const all = Object.assign({}, saved);
++        all[id] = s;
++        saved = all;
++        store.save();
++        if (current?.id !== id)
++            return;
++        if (key === "volume")
++            louder(true);
++        else if (key === "sink")
++            value === undefined ? giveBack() : takeOver();
++    }
++
++    function forget(id: string): void {
++        const all = Object.assign({}, saved);
++        all[id] = {
++            name: all[id]?.name ?? "",
++            back: all[id]?.back
++        };
++        saved = all;
++        if (current?.id === id) {
++            louder(true);
++            giveBack();
++        }
++        store.save();
++    }
++
++    property var done: [] // Streams that already have the volume, so you can still change it while you play
++
++    function louder(again: bool): void {
++        const s = saved[current?.id];
++        const volume = s?.volume ?? s?.back;
++        if (volume === undefined)
++            return;
++        let any = false;
++        for (const n of streams) {
++            if (!n.ready || !n.audio || (!again && done.includes(n.id)))
++                continue;
++            n.audio.volume = volume;
++            done = [...done, n.id];
++            any = true;
++        }
++        if (any && s.volume === undefined) {
++            delete s.back; // It is as before again
++            store.save();
++        }
++    }
++
++    function takeOver(): void {
++        const name = saved[current?.id]?.sink;
++        const node = name ? Audio.sinks.find(s => s.name === name) : null;
++        if (!node || Audio.sink === node)
++            return;
++        before = {
++            set: name,
++            was: before?.was ?? Audio.sink?.name ?? ""
++        };
++        store.save();
++        Audio.setAudioSink(node);
++    }
++
++    // Not when you picked another one yourself in the meantime
++    function giveBack(): void {
++        if (!before)
++            return;
++        const node = Audio.sinks.find(s => s.name === before.was);
++        if (node && Audio.sink?.name === before.set)
++            Audio.setAudioSink(node);
++        before = null;
++        store.save();
++    }
++
++    onWinChanged: {
++        if (win) {
++            closed.stop();
++            if (win.address !== lastAddress || !current)
++                who.start();
++        } else {
++            closed.restart();
++        }
++    }
++
++    // The window tells its class and process a moment after it is there
++    Timer {
++        id: who
++
++        interval: 600
++        onTriggered: {
++            const t = root.win;
++            if (!t)
++                return;
++            if (!Extra.classOf(t)) {
++                start();
++                return;
++            }
++            asker.address = t.address;
++            asker.command = ["python3", "-B", Quickshell.shellPath("assets/gameid.py"), `${t.lastIpcObject.pid ?? 0}`, Extra.classOf(t), t.title || Extra.classOf(t)];
++            asker.running = true;
++        }
++    }
++
++    // Many games close their first window and open another one
++    Timer {
++        id: closed
++
++        interval: 4000
++        onTriggered: {
++            root.giveBack();
++            root.current = null;
++            root.lastAddress = "";
++            root.done = [];
++        }
++    }
++
++    Process {
++        id: asker
++
++        property string address
++
++        stdout: StdioCollector {
++            onStreamFinished: {
++                let game;
++                try {
++                    game = JSON.parse(text);
++                } catch (e) {
++                    return;
++                }
++                root.lastAddress = asker.address;
++                const same = root.current?.id === game.id;
++                if (!same)
++                    root.giveBack();
++                root.current = game;
++                if (!same) {
++                    root.done = [];
++                    root.takeOver();
++                }
++                root.louder(false);
++            }
++        }
++    }
++
++    // Its sound often starts long after the window, and it can come and go
++    Timer {
++        running: !!root.current && (root.saved[root.current.id]?.volume ?? root.saved[root.current.id]?.back) !== undefined
++        interval: 1000
++        repeat: true
++        onTriggered: root.louder(false)
++    }
++
++    // The device was not plugged in when the game opened
++    Connections {
++        function onSinksChanged(): void {
++            if (root.current && !root.before)
++                Qt.callLater(root.takeOver);
++        }
++
++        target: Audio
++    }
++
++    // The PC went off while a game had its own device
++    Timer {
++        running: true
++        interval: 15000
++        onTriggered: {
++            if (!root.current)
++                root.giveBack();
++        }
++    }
++
++    FileView {
++        id: store
++
++        function save(): void {
++            setText(JSON.stringify({
++                games: root.saved,
++                before: root.before
++            }));
++        }
++
++        path: `${Paths.state}/${Quickshell.env("CAELESTIA_TEST") === "1" ? "games-test" : "games"}.json`
++        blockLoading: true
++        printErrors: false
++    }
++
++    Component.onCompleted: {
++        try {
++            const old = JSON.parse(store.text());
++            saved = old.games ?? {};
++            before = old.before ?? null;
++        } catch (e) {} // Nothing chosen yet
++    }
++}
+diff --git a/services/Github.qml b/services/Github.qml
+new file mode 100644
+index 0000000..c365c81
+--- /dev/null
++++ b/services/Github.qml
+@@ -0,0 +1,138 @@
++pragma Singleton
++
++// Issues, pull requests and failed builds of your own repos, over the gh program you are signed in with.
++import QtQuick
++import Quickshell
++import Quickshell.Io
++import qs.services
++import qs.utils
++
++Singleton {
++    id: root
++
++    property string state: "wait" // wait, ready, missing, signin or offline
++    property string me
++    property var items: []
++    property var seen: null // Ids you already know about, null before the very first look
++    property real checked
++    readonly property bool checking: look.running
++    readonly property var news: items.filter(i => !i.mine && seen && !seen.includes(i.id))
++    readonly property bool shown: news.length > 0
++    readonly property bool broken: news.some(i => i.kind === "build")
++    readonly property bool testing: !!Quickshell.env("CAELESTIA_TEST_GITHUB")
++
++    function check(): void {
++        look.running = true;
++    }
++
++    function checkIfOld(): void {
++        if (Date.now() - checked > 60000)
++            check();
++    }
++
++    function lookedAt(): void {
++        if (state !== "ready" || !news.length)
++            return;
++        remember();
++    }
++
++    function remember(): void {
++        seen = items.map(i => i.id);
++        if (!testing)
++            store.setText(JSON.stringify({
++                seen: seen
++            }));
++    }
++
++    function title(i: var): string {
++        return ({
++                build: "Build failed",
++                pr: "New pull request",
++                issue: "New issue",
++                mention: "Somebody needs you"
++            })[i.kind] ?? "GitHub";
++    }
++
++    function tell(list: var): void {
++        if (!list.length || Extra.gaming)
++            return;
++        const one = list.length === 1 ? list[0] : null;
++        let n = null;
++        n = Notifs.push({
++            summary: one ? title(one) : `${list.length} new things on GitHub`,
++            body: Extra.plain(one ? `${one.repo}: ${one.title}` : [...new Set(list.map(i => i.repo))].join(", ")),
++            appName: "GitHub",
++            appIcon: "",
++            expireTimeout: 10000,
++            actions: [
++                {
++                    identifier: "default",
++                    text: "Open",
++                    invoke: () => {
++                        if (one)
++                            Qt.openUrlExternally(one.url);
++                        else
++                            Extra.popoutRequested("github");
++                        n.close();
++                    }
++                }
++            ]
++        });
++    }
++
++    FileView {
++        id: store
++
++        path: `${Paths.state}/github.json`
++        blockLoading: true
++        printErrors: false
++    }
++
++    Component.onCompleted: {
++        if (testing)
++            return;
++        try {
++            seen = JSON.parse(store.text()).seen;
++        } catch (e) {} // The first time
++    }
++
++    // A minute after the login, then every five minutes, never during a game
++    Timer {
++        running: true
++        repeat: true
++        interval: root.testing ? 2000 : 60000
++        onTriggered: {
++            if (!Extra.gaming && Date.now() - root.checked > (root.testing ? 3000 : root.state === "missing" || root.state === "signin" ? 3600000 : 300000))
++                root.check();
++        }
++    }
++
++    Process {
++        id: look
++
++        command: ["python3", "-B", Quickshell.shellPath("assets/github.py")]
++        stdout: StdioCollector {
++            onStreamFinished: {
++                root.checked = Date.now();
++                let next;
++                try {
++                    next = JSON.parse(text);
++                } catch (e) {
++                    console.warn("GitHub did not answer");
++                    return;
++                }
++                root.state = next.state;
++                if (next.state !== "ready")
++                    return; // Keep what is known
++                const known = root.items.map(i => i.id);
++                const first = !root.seen;
++                root.me = next.me;
++                root.items = next.items;
++                if (first)
++                    root.remember(); // Nobody wants popups about old things
++                else
++                    root.tell(next.items.filter(i => !i.mine && !root.seen.includes(i.id) && !known.includes(i.id)));
++            }
++        }
 +    }
 +}
 diff --git a/services/Hypr.qml b/services/Hypr.qml
@@ -17764,6 +19865,158 @@ index 0000000..2a45352
 +        script: "phone.py"
 +        wanted: there || root.users > 0
 +        onHeard: news => root.status = news
++    }
++}
+diff --git a/services/Pin.qml b/services/Pin.qml
+new file mode 100644
+index 0000000..ff0f871
+--- /dev/null
++++ b/services/Pin.qml
+@@ -0,0 +1,146 @@
++pragma Singleton
++
++// A video in the corner: the window gets small, stays on top and comes along to every desktop. A second click puts it back.
++import QtQuick
++import Quickshell
++import Quickshell.Hyprland
++import Quickshell.Io
++import Caelestia
++import qs.services
++
++Singleton {
++    id: root
++
++    property var pinned: null // { address, floating, at, size, workspace }
++    readonly property HyprlandToplevel win: pinned ? Hypr.toplevels.values.find(t => t.address === pinned.address) ?? null : null
++    readonly property bool on: !!win
++    readonly property var players: /firefox|zen|librewolf|chrom|brave|vivaldi|opera|edge|mpv|vlc|clapper|haruna|celluloid|showtime|totem|dragon|freetube|twitch|chatterino|streamlink|jellyfin|plex|stremio/i
++
++    function isPlayer(t: var): bool {
++        return players.test(Extra.classOf(t));
++    }
++
++    // The window that plays right now, else the one you were in, else the only one there is
++    function find(): var {
++        const wins = Hypr.toplevels.values.filter(t => isPlayer(t) && !Extra.isGame(t));
++        const song = Players.active?.trackTitle ?? "";
++        const recent = [...wins].sort((a, b) => a.lastIpcObject.focusHistoryID - b.lastIpcObject.focusHistoryID);
++        return wins.find(t => song && t.title.includes(song)) ?? recent.find(t => /youtube|twitch|netflix|prime video|disney|vimeo|crunchyroll/i.test(t.title)) ?? recent[0] ?? null;
++    }
++
++    function toggle(): void {
++        if (on) {
++            unpin();
++            return;
++        }
++        const t = find();
++        if (t)
++            pin(t);
++        else
++            Toaster.toast("No video found", "Open one in your browser or a video player first", "picture_in_picture_alt");
++    }
++
++    function pin(t: var): void {
++        if (on)
++            putBack(pinned);
++        const o = t.lastIpcObject;
++        pinned = {
++            address: t.address,
++            floating: !!o.floating,
++            at: o.at ?? [0, 0],
++            size: o.size ?? [1280, 720],
++            workspace: t.workspace?.address ?? "",
++            // On these sites F shows only the video
++            key: /youtube|twitch/i.test(t.title)
++        };
++        steps.go([small, onlyVideo, onTop, small], [300, 900, 150, 0]);
++    }
++
++    function unpin(): void {
++        const p = pinned;
++        steps.go([() => {
++                if (p.key && win?.lastIpcObject.fullscreenClient > 1)
++                    press(p);
++            }, () => putBack(p)], [600, 0]);
++    }
++
++    function send(p: var, what: string, args: string): void {
++        Hypr.dispatch(`hl.dsp.${what}({ ${args}, window = "address:0x${p.address}" })`);
++    }
++
++    function press(p: var): void {
++        send(p, "send_shortcut", 'mods = "", key = "f"');
++    }
++
++    function small(): void {
++        const m = win.monitor ?? Hypr.focusedMonitor;
++        const scale = m.lastIpcObject.scale || 1;
++        const width = Math.round(m.width / scale / 4);
++        const height = Math.round(width * 9 / 16);
++        if (!win.lastIpcObject.floating)
++            send(pinned, "window.float", 'action = "on"');
++        send(pinned, "window.resize", `x = ${width}, y = ${height}`);
++        send(pinned, "window.move", `x = ${Math.round(m.x + m.width / scale - width - 48)}, y = ${Math.round(m.y + m.height / scale - height - 48)}, relative = false`);
++    }
++
++    function onlyVideo(): void {
++        if (pinned.key)
++            press(pinned);
++    }
++
++    // The window still thinks it fills the screen, so a browser hides its tabs and the video fills the window
++    function onTop(): void {
++        send(pinned, "window.fullscreen_state", "internal = 0, client = 2");
++        send(pinned, "window.pin", 'action = "on"');
++    }
++
++    function putBack(p: var): void {
++        steps.stop();
++        pinned = null;
++        send(p, "window.pin", 'action = "off"');
++        send(p, "window.fullscreen_state", "internal = 0, client = 0");
++        if (p.floating) {
++            send(p, "window.resize", `x = ${p.size[0]}, y = ${p.size[1]}`);
++            send(p, "window.move", `x = ${p.at[0]}, y = ${p.at[1]}, relative = false`);
++        } else {
++            send(p, "window.float", 'action = "off"');
++        }
++        if (p.workspace)
++            send(p, "window.move", `workspace = "${p.workspace}", follow = false`);
++    }
++
++    // One step after the other, each needs a moment
++    Timer {
++        id: steps
++
++        property var todo: []
++        property var waits: []
++
++        function go(list: var, pauses: var): void {
++            todo = list;
++            waits = pauses;
++            interval = 1;
++            restart();
++        }
++
++        onTriggered: {
++            if (!root.win || !todo.length)
++                return;
++            const next = todo[0];
++            interval = Math.max(1, waits[0]);
++            todo = todo.slice(1);
++            waits = waits.slice(1);
++            if (todo.length)
++                restart();
++            next();
++        }
++    }
++
++    IpcHandler {
++        function toggle(): void {
++            root.toggle();
++        }
++
++        target: "pin"
 +    }
 +}
 diff --git a/services/Share.qml b/services/Share.qml
@@ -18583,7 +20836,7 @@ index 9a8bdac..6629423 100644
          }
      }
 diff --git a/shell.qml b/shell.qml
-index 7923d41..2514b9d 100644
+index 7923d41..b1b8dbc 100644
 --- a/shell.qml
 +++ b/shell.qml
 @@ -10,8 +10,11 @@ import Caelestia.Config
@@ -18598,7 +20851,7 @@ index 7923d41..2514b9d 100644
  import qs.daemons
  
  ShellRoot {
-@@ -25,6 +28,10 @@ ShellRoot {
+@@ -25,6 +28,14 @@ ShellRoot {
          Players;
          Brightness;
          Weather.reload();
@@ -18606,10 +20859,14 @@ index 7923d41..2514b9d 100644
 +        Timers;
 +        Batteries;
 +        Share;
++        Github;
++        Games;
++        Pin;
++        Fix;
  
          if (GlobalConfig.utilities.vpn.enabled)
              VPN;
-@@ -44,6 +51,14 @@ ShellRoot {
+@@ -44,6 +55,14 @@ ShellRoot {
      Background {}
      Drawers {}
      AreaPicker {}
@@ -18624,7 +20881,7 @@ index 7923d41..2514b9d 100644
  
      Loader {
          active: Config.lock.enabled
-@@ -56,4 +71,5 @@ ShellRoot {
+@@ -56,4 +75,5 @@ ShellRoot {
      GameMode {}
      IdleInhibit {}
      IdleMonitors {}

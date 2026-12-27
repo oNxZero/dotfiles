@@ -152,7 +152,8 @@ link_tools() {
     mkdir -p "$HOME/.config/quickshell"
     ln -sfn "$APP/etc/xdg/quickshell/caelestia" "$HOME/.config/quickshell/caelestia"
     put "$REPO/hyprland/bin/caelestia" "$HOME/.local/bin/caelestia"
-    chmod +x "$HOME/.local/bin/caelestia"
+    put "$REPO/hyprland/bin/caelestia-fix" "$HOME/.local/bin/caelestia-fix"
+    chmod +x "$HOME/.local/bin/caelestia" "$HOME/.local/bin/caelestia-fix"
     echo "$REPO" >"$STATE/repo"
 }
 

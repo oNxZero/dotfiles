@@ -73,9 +73,11 @@ You do not need most of them: the tools button in the bar has every small menu a
 | Super + Shift + T | copy text out of the screen |
 | Super + A | minimize, with Shift bring it back |
 | Super + D | maximize |
+| Super + Shift + P | the video that plays goes small into the corner and stays on every desktop. Again puts it back |
 | Super + arrows | move the window |
 | Super + L | lock |
 | Ctrl + Super + Alt + R | restart the shell |
+| Ctrl + Super + Alt + Z | something broke: restart, go back to the version that worked, or save a report. Works without the bar too |
 
 ## Your apps in the bar
 
@@ -88,8 +90,9 @@ An icon only shows up while it matters. All of them are also below the tools but
 | **OBS** | record, go live, switch scenes. Turn on its remote control once in the menu |
 | **Soundboard** | your Soundux sounds, or files in `~/Music/Soundboard`, with a search box and your most used ones first. Only you hear them until you pick an app, like Discord |
 | **Phone** | battery, files, clipboard and ringing over KDE Connect. The menu installs it |
-| **Videos** | copy a video link and Parabolic can save it |
-| **Games** | the last games from Steam, Heroic, Prism and Modrinth in one row |
+| **Downloads** | tells you when one is finished. Open it, or drag it from the menu into Discord. Copy a video link and Parabolic can save it |
+| **GitHub** | new issues, pull requests and failed builds of your repos. Uses the `gh` program and the account you signed in there |
+| **Games** | the last games from Steam, Heroic, Prism and Modrinth in one row. Each can have its own volume, sound device and input lag setting, they come with the game and go when you close it |
 
 ## Wallpapers and colours
 
