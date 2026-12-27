@@ -5727,10 +5727,10 @@ index e729427..f33dd35 100644
                  }
              }
 diff --git a/modules/bar/Bar.qml b/modules/bar/Bar.qml
-index 060b4e4..f1cb665 100644
+index 060b4e4..144c3d5 100644
 --- a/modules/bar/Bar.qml
 +++ b/modules/bar/Bar.qml
-@@ -1,204 +1,364 @@
+@@ -1,204 +1,401 @@
  pragma ComponentBehavior: Bound
  
 +// Workspaces on the left, clock in the middle, tray and status icons on the right.
@@ -5742,6 +5742,7 @@ index 060b4e4..f1cb665 100644
 +import Quickshell.Services.SystemTray
 +import Quickshell.Services.UPower
  import Caelestia.Config
++import Caelestia.State
  import qs.components
  import qs.services
 +import qs.utils
@@ -5773,6 +5774,10 @@ index 060b4e4..f1cb665 100644
 +        })
 +    readonly property var toolsIcon: ({
 +            id: "tools",
++            enabled: true
++        })
++    readonly property var bellIcon: ({
++            id: "notifications",
 +            enabled: true
 +        })
 +    // Apps, each only there while it matters
@@ -5835,11 +5840,7 @@ index 060b4e4..f1cb665 100644
 -                    popouts.currentCenter = Qt.binding(() => trayItem.mapToItem(root, 0, trayItem.implicitHeight / 2).y);
 -                    popouts.hasCurrent = true;
 -                } else {
-+        if (Config.bar.popouts.statusIcons && inStatus >= 0 && inStatus <= status.width) {
-+            const icon = statusRow.childAt(mapToItem(statusRow, x, 0).x, statusRow.height / 2) as StatusIcon;
-+            if (icon)
-+                openPopout(icon.name, icon);
-+        } else if (Config.bar.popouts.tray && tray.visible && inTray >= 0 && inTray <= tray.width) {
++        if (Config.bar.popouts.tray && tray.visible && inTray >= 0 && inTray <= tray.width) {
 +            const pos = mapToItem(trayRow, x, 0).x;
 +            for (let i = 0; i < trayItems.count; i++) {
 +                const item = trayItems.itemAt(i) as TrayItem;
@@ -5858,6 +5859,12 @@ index 060b4e4..f1cb665 100644
 -            popouts.currentName = id.toLowerCase();
 -            popouts.currentCenter = (ch.item as Item).mapToItem(root, 0, (ch.item as Item).implicitHeight / 2).y ?? 0;
 -            popouts.hasCurrent = true;
++        } else if (Config.bar.popouts.statusIcons && inStatus >= 0 && inStatus <= status.width) {
++            const icon = statusRow.childAt(mapToItem(statusRow, x, 0).x, statusRow.height / 2) as StatusIcon;
++            if (icon?.name === "notifications")
++                popouts.hasCurrent = false; // It opens the sidebar, with a click
++            else if (icon)
++                openPopout(icon.name, icon);
 +        } else {
 +            popouts.hasCurrent = false;
          }
@@ -6100,57 +6107,74 @@ index 060b4e4..f1cb665 100644
 +        }
 +
 +        StyledRect {
-+            id: tray
-+
-+            visible: trayItems.count > 0
-+            implicitWidth: trayRow.implicitWidth + Tokens.padding.small * 2
-+            implicitHeight: root.pillHeight
-+
-+            Row {
-+                id: trayRow
-+
-+                anchors.centerIn: parent
-+                spacing: Tokens.spacing.medium
-+
-+                Repeater {
-+                    id: trayItems
-+
-+                    model: ScriptModel {
-+                        values: SystemTray.items.values.filter(i => i.status !== Status.Passive && !GlobalConfig.bar.tray.hiddenIcons.includes(i.id))
-                     }
-+
-+                    TrayItem {}
-                 }
-             }
--            DelegateChoice {
--                roleValue: "power"
--                delegate: EntryWrapper {
--                    Power {
--                        objectName: "taskbarPowerButton"
--                        screenState: root.screenState
-+        }
-+
-+        StyledRect {
 +            id: status
 +
-+            implicitWidth: statusRow.implicitWidth + Tokens.padding.medium * 2
++            implicitWidth: pill.implicitWidth + Tokens.padding.medium * 2
 +            implicitHeight: root.pillHeight
 +            color: Colours.tPalette.m3surfaceContainer
 +            raised: true
 +            radius: Tokens.rounding.full
 +
 +            Row {
-+                id: statusRow
++                id: pill
 +
 +                anchors.centerIn: parent
 +                spacing: Tokens.spacing.medium
 +
-+                Repeater {
-+                    model: ScriptModel {
-+                        values: [root.updatesIcon, ...root.appIcons, root.toolsIcon, root.notesIcon, ...root.Config.bar.statusIcons.values.filter(e => e.enabled)]
-                     }
++                // Apps that run in the background
++                Item {
++                    id: tray
 +
-+                    StatusIcon {}
++                    visible: trayItems.count > 0
++                    implicitWidth: trayRow.implicitWidth
++                    implicitHeight: root.pillHeight
++
++                    Row {
++                        id: trayRow
++
++                        anchors.centerIn: parent
++                        spacing: Tokens.spacing.medium
++
++                        Repeater {
++                            id: trayItems
++
++                            model: ScriptModel {
++                                values: SystemTray.items.values.filter(i => i.status !== Status.Passive && !GlobalConfig.bar.tray.hiddenIcons.includes(i.id))
++                            }
++
++                            TrayItem {}
++                        }
+                     }
+                 }
+-            }
+-            DelegateChoice {
+-                roleValue: "power"
+-                delegate: EntryWrapper {
+-                    Power {
+-                        objectName: "taskbarPowerButton"
+-                        screenState: root.screenState
++
++                Rectangle {
++                    anchors.verticalCenter: parent.verticalCenter
++                    visible: tray.visible
++                    width: 1
++                    height: 18
++                    color: Colours.palette.m3outlineVariant
++                }
++
++                Row {
++                    id: statusRow
++
++                    anchors.verticalCenter: parent.verticalCenter
++                    spacing: Tokens.spacing.medium
++
++                    Repeater {
++                        model: ScriptModel {
++                            values: [root.updatesIcon, ...root.appIcons, root.toolsIcon, root.notesIcon, ...root.Config.bar.statusIcons.values.filter(e => e.enabled), root.bellIcon]
++                        }
++
++                        StatusIcon {}
+                     }
                  }
              }
          }
@@ -6184,7 +6208,7 @@ index 060b4e4..f1cb665 100644
 +        color: hot ? Colours.palette.m3error : Colours.palette.m3secondary
 +        fontStyle: Tokens.font.icon.builders.medium.weight(Font.Medium).build()
 +        grade: 0
-+        fill: modelData.id === "phone" ? 0 : 1 // Filled it is only a blob
++        fill: modelData.id === "phone" || modelData.id === "notifications" && !Notifs.notClosed.length ? 0 : 1 // A filled phone is only a blob, a filled bell has something for you
 +        opacity: modelData.id === "bluetooth" && !Bluetooth.defaultAdapter?.enabled ? 0.4 : 1 // Dimmed when off
 +        text: {
 +            switch (modelData.id) {
@@ -6206,6 +6230,8 @@ index 060b4e4..f1cb665 100644
 +                return "widgets";
 +            case "notes":
 +                return "edit_note";
++            case "notifications":
++                return PersistentState.doNotDisturb ? "notifications_off" : "notifications";
 +            case "lockStatus":
 +                return Hypr.capsLock ? "keyboard_capslock_badge" : Hypr.numLock ? "looks_one" : "";
 +            case "audio":
@@ -6223,6 +6249,18 @@ index 060b4e4..f1cb665 100644
 +        }
  
 -        children: item
++        MouseArea {
++            anchors.fill: parent
++            anchors.margins: -Tokens.spacing.medium / 2
++            enabled: statusIcon.modelData.id === "notifications"
++            visible: enabled
++            cursorShape: Qt.PointingHandCursor
++            onClicked: {
++                root.popouts.hasCurrent = false;
++                root.screenState.sidebar = !root.screenState.sidebar;
++            }
++        }
++
 +        StyledRect {
 +            anchors.right: parent.right
 +            anchors.bottom: parent.bottom
@@ -18567,7 +18605,7 @@ index fe72730..4005613 100644
  
      ExclusionZone {
 diff --git a/modules/drawers/Interactions.qml b/modules/drawers/Interactions.qml
-index 0636ba8..53ef006 100644
+index 0636ba8..0374da1 100644
 --- a/modules/drawers/Interactions.qml
 +++ b/modules/drawers/Interactions.qml
 @@ -4,6 +4,8 @@ import Quickshell
@@ -18612,7 +18650,7 @@ index 0636ba8..53ef006 100644
      }
  
      function inBottomPanel(panel: Item, x: real, y: real, isCorner = false): bool {
-@@ -55,8 +57,20 @@ CustomMouseArea {
+@@ -55,8 +57,21 @@ CustomMouseArea {
      function onWheel(event: WheelEvent): void {
          if (fullscreen)
              return;
@@ -18624,6 +18662,7 @@ index 0636ba8..53ef006 100644
 +    }
 +
 +    property real lastY
++    property bool offered // The menu opened by itself, and the mouse is still on its way there, maybe from another monitor
 +
 +    Timer {
 +        id: settle
@@ -18635,13 +18674,14 @@ index 0636ba8..53ef006 100644
          }
      }
  
-@@ -64,24 +78,34 @@ CustomMouseArea {
+@@ -64,24 +79,35 @@ CustomMouseArea {
      acceptedButtons: fullscreen ? Qt.NoButton : Qt.AllButtons
      hoverEnabled: true
  
 -    onPressed: event => dragStart = Qt.point(event.x, event.y)
 +    onPressed: event => {
 +        dragStart = Qt.point(event.x, event.y);
++        offered = false;
 +        if (event.y < bar.implicitHeight) {
 +            const before = popouts.pinned ? popouts.currentName : "";
 +            settle.stop();
@@ -18669,13 +18709,13 @@ index 0636ba8..53ef006 100644
                  screenState.utilities = false;
  
 -            if (!popouts.currentName.startsWith("traymenu") || ((popouts.current as StackView)?.depth ?? 0) <= 1) {
-+            if (!popouts.pinned && (!popouts.currentName.startsWith("traymenu") || ((popouts.current as StackView)?.depth ?? 0) <= 1)) {
++            if (!popouts.pinned && !offered && (!popouts.currentName.startsWith("traymenu") || ((popouts.current as StackView)?.depth ?? 0) <= 1)) {
                  popouts.hasCurrent = false;
 -                bar.closeTray();
              }
  
              if (Config.bar.showOnHover)
-@@ -93,7 +117,7 @@ CustomMouseArea {
+@@ -93,7 +119,7 @@ CustomMouseArea {
      }
  
      onPositionChanged: event => {
@@ -18684,7 +18724,7 @@ index 0636ba8..53ef006 100644
              return;
  
          const x = event.x;
-@@ -107,14 +131,14 @@ CustomMouseArea {
+@@ -107,14 +133,14 @@ CustomMouseArea {
          }
  
          // Show bar in non-exclusive mode on hover
@@ -18703,7 +18743,7 @@ index 0636ba8..53ef006 100644
                  screenState.bar = false;
          }
  
-@@ -133,12 +157,12 @@ CustomMouseArea {
+@@ -133,12 +159,12 @@ CustomMouseArea {
                  root.panels.osd.hovered = true;
              }
  
@@ -18718,7 +18758,7 @@ index 0636ba8..53ef006 100644
                  if (showSidebarHover && !screenState.sidebar)
                      screenState.sidebar = true;
              }
-@@ -184,7 +208,7 @@ CustomMouseArea {
+@@ -184,7 +210,7 @@ CustomMouseArea {
              // Show/hide sidebar on hover
              if (Config.sidebar.showOnHover && Config.sidebar.enabled && !pressed) {
                  const sidebarTriggerY = Math.max(Config.sidebar.minHoverThreshold, panels.notifications.y + panels.notifications.height + borderThickness);
@@ -18727,7 +18767,7 @@ index 0636ba8..53ef006 100644
                  if (showSidebarHover && !screenState.sidebar) {
                      screenState.sidebar = true;
                  } else if (!sidebarShortcutActive) {
-@@ -202,6 +226,9 @@ CustomMouseArea {
+@@ -202,6 +228,9 @@ CustomMouseArea {
                  screenState.sidebar = false;
          }
  
@@ -18737,7 +18777,7 @@ index 0636ba8..53ef006 100644
          // Show launcher on hover, or show/hide on drag if hover is disabled
          if (Config.launcher.showOnHover) {
              if (!screenState.launcher && inBottomPanel(panels.launcher, x, y))
-@@ -213,12 +240,12 @@ CustomMouseArea {
+@@ -213,12 +242,12 @@ CustomMouseArea {
                  screenState.launcher = false;
          }
  
@@ -18753,13 +18793,24 @@ index 0636ba8..53ef006 100644
          } else if (showDashboard) {
              // If hovering over dashboard area while in shortcut mode, transition to hover control
              dashboardShortcutActive = false;
-@@ -244,11 +271,103 @@ CustomMouseArea {
+@@ -244,11 +273,117 @@ CustomMouseArea {
          }
  
          // Show popouts on hover
 -        if (x < bar.implicitWidth) {
 -            bar.checkPopout(y);
 -        } else if ((!popouts.currentName.startsWith("traymenu") || ((popouts.current as StackView)?.depth ?? 0) <= 1) && !inLeftPanel(panels.popoutsWrapper, x, y)) {
++        if (offered && !popouts.pinned) {
++            offer.restart();
++            if (y < bar.implicitHeight) {
++                settle.restart();
++                return;
++            }
++            if (!inPopout(panels.popoutsWrapper, x, y))
++                return;
++            offered = false; // Arrived. From here on it is like every other menu
++        }
++
 +        if (popouts.pinned) {
 +            return;
 +        } else if (y < bar.implicitHeight) {
@@ -18794,6 +18845,7 @@ index 0636ba8..53ef006 100644
 +            if (root.screen !== (bars.find(s => Hypr.monitorFor(s) === Hypr.focusedMonitor) ?? bars[0]) || root.popouts.pinned)
 +                return;
 +            root.bar.openNamed(name);
++            root.offered = true;
 +            offer.name = name;
 +            offer.restart();
 +        }
@@ -18831,10 +18883,12 @@ index 0636ba8..53ef006 100644
 +        }
 +
 +        function onHasCurrentChanged(): void {
++            root.offered = false;
 +            tell();
 +        }
 +
 +        function onCurrentNameChanged(): void {
++            root.offered = false;
 +            tell();
 +        }
 +
@@ -18861,7 +18915,7 @@ index 0636ba8..53ef006 100644
          }
      }
  
-@@ -269,6 +388,9 @@ CustomMouseArea {
+@@ -269,6 +404,9 @@ CustomMouseArea {
                  if (!inDashboardArea) {
                      root.screenState.dashboard = false;
                  }
