@@ -5003,10 +5003,10 @@ index 0000000..2182ca6
 +    }
 +}
 diff --git a/daemons/Shortcuts.qml b/daemons/Shortcuts.qml
-index 5ddd9e4..b603b3b 100644
+index 5ddd9e4..5867038 100644
 --- a/daemons/Shortcuts.qml
 +++ b/daemons/Shortcuts.qml
-@@ -6,11 +6,13 @@ import Caelestia.Config
+@@ -6,12 +6,13 @@ import Caelestia.Config
  import qs.components.misc
  import qs.services
  import qs.modules.nexus
@@ -5016,11 +5016,39 @@ index 5ddd9e4..b603b3b 100644
      id: root
  
      property bool launcherInterrupted
+-    readonly property bool hasFullscreen: Hypr.hasFullscreenWindow(Hypr.focusedMonitor)
 +    readonly property var soundKeys: Sounds.keys // Wakes the soundboard up, so its keys work before you ever opened it
-     readonly property bool hasFullscreen: Hypr.hasFullscreenWindow(Hypr.focusedMonitor)
  
      // qmllint disable unresolved-type
-@@ -64,17 +66,61 @@ Scope {
+     CustomShortcut {
+@@ -27,8 +28,6 @@ Scope {
+         name: "showall"
+         description: "Toggle launcher, dashboard and osd"
+         onPressed: {
+-            if (root.hasFullscreen)
+-                return;
+             const v = ShellState.forActive();
+             v.launcher = v.dashboard = v.osd = v.utilities = !(v.launcher || v.dashboard || v.osd || v.utilities);
+         }
+@@ -40,8 +39,6 @@ Scope {
+         name: "dashboard"
+         description: "Toggle dashboard"
+         onPressed: {
+-            if (root.hasFullscreen)
+-                return;
+             const screenState = ShellState.forActive();
+             screenState.dashboard = !screenState.dashboard;
+         }
+@@ -53,8 +50,6 @@ Scope {
+         name: "session"
+         description: "Toggle session menu"
+         onPressed: {
+-            if (root.hasFullscreen)
+-                return;
+             const screenState = ShellState.forActive();
+             screenState.session = !screenState.session;
+         }
+@@ -64,17 +59,61 @@ Scope {
      CustomShortcut {
          // qmllint enable unresolved-type
          name: "launcher"
@@ -5028,7 +5056,8 @@ index 5ddd9e4..b603b3b 100644
 +        description: "Toggle start menu"
          onPressed: root.launcherInterrupted = false
          onReleased: {
-             if (!root.launcherInterrupted && !root.hasFullscreen) {
+-            if (!root.launcherInterrupted && !root.hasFullscreen) {
++            if (!root.launcherInterrupted) {
                  const screenState = ShellState.forActive();
 -                screenState.launcher = !screenState.launcher;
 +                if (screenState?.launcher)
@@ -5047,7 +5076,7 @@ index 5ddd9e4..b603b3b 100644
 +        description: "Toggle launcher"
 +        onPressed: {
 +            const screenState = ShellState.forActive();
-+            if (screenState && !root.hasFullscreen)
++            if (screenState)
 +                screenState.launcher = !screenState.launcher;
 +        }
 +    }
@@ -5059,7 +5088,7 @@ index 5ddd9e4..b603b3b 100644
 +        description: "Wallpapers"
 +        onPressed: {
 +            const screenState = ShellState.forActive();
-+            if (!screenState || root.hasFullscreen)
++            if (!screenState)
 +                return;
 +            if (!screenState.launcher)
 +                Extra.launcherText = `${GlobalConfig.launcher.actionPrefix}wallpaper `;
@@ -5084,6 +5113,33 @@ index 5ddd9e4..b603b3b 100644
      // qmllint disable unresolved-type
      CustomShortcut {
          // qmllint enable unresolved-type
+@@ -89,8 +128,6 @@ Scope {
+         name: "sidebar"
+         description: "Toggle sidebar"
+         onPressed: {
+-            if (root.hasFullscreen)
+-                return;
+             const screenState = ShellState.forActive();
+             if (!screenState || !Config.forScreen(screenState.modelData.name).sidebar.enabled)
+                 return;
+@@ -104,8 +141,6 @@ Scope {
+         name: "utilities"
+         description: "Toggle utilities"
+         onPressed: {
+-            if (root.hasFullscreen)
+-                return;
+             const screenState = ShellState.forActive();
+             screenState.utilities = !screenState.utilities;
+         }
+@@ -114,8 +149,6 @@ Scope {
+     IpcHandler {
+         function toggle(drawer: string): void {
+             if (list().split("\n").includes(drawer)) {
+-                if (root.hasFullscreen && ["launcher", "session", "dashboard"].includes(drawer))
+-                    return;
+                 const screenState = ShellState.forActive();
+                 screenState[drawer] = !screenState[drawer];
+             } else {
 diff --git a/modules/areapicker/AreaPicker.qml b/modules/areapicker/AreaPicker.qml
 index 76cc103..0907c06 100644
 --- a/modules/areapicker/AreaPicker.qml
@@ -16932,10 +16988,10 @@ index 482a544..e410922 100644
      implicitHeight: layout.implicitHeight + Tokens.padding.large * 2
 diff --git a/modules/dock/Dock.qml b/modules/dock/Dock.qml
 new file mode 100644
-index 0000000..feb2a69
+index 0000000..6737507
 --- /dev/null
 +++ b/modules/dock/Dock.qml
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,366 @@
 +pragma ComponentBehavior: Bound
 +
 +// The taskbar: start menu button, pinned apps and open windows.
@@ -17027,7 +17083,10 @@ index 0000000..feb2a69
 +        else
 +            hide.restart();
 +    }
-+    onFullscreenChanged: close()
++    onFullscreenChanged: {
++        if (fullscreen)
++            close();
++    }
 +    onAimWindowsChanged: {
 +        if (mode === "windows" && aimWindows.length === 0)
 +            close();
@@ -17077,7 +17136,7 @@ index 0000000..feb2a69
 +
 +    Connections {
 +        function onStartMenuRequested(): void {
-+            if (root.enabledHere && !root.fullscreen)
++            if (root.enabledHere)
 +                root.toggleStart();
 +        }
 +
@@ -18722,42 +18781,53 @@ index 0000000..fe555ec
 +    }
 +}
 diff --git a/modules/drawers/ContentWindow.qml b/modules/drawers/ContentWindow.qml
-index 3ca0014..732df83 100644
+index 3ca0014..0713d6b 100644
 --- a/modules/drawers/ContentWindow.qml
 +++ b/modules/drawers/ContentWindow.qml
-@@ -25,7 +25,7 @@ StyledWindow {
+@@ -25,7 +25,9 @@ StyledWindow {
      readonly property HyprlandMonitor monitor: Hypr.monitorFor(screen)
      readonly property HyprlandWorkspace specialWs: Hypr.specialWorkspaceFor(monitor)
      readonly property bool hasFullscreenOnNormalWs: Hypr.hasFullscreenWindowOnWs(monitor?.activeWorkspace)
 -    readonly property bool hasFullscreen: Hypr.hasFullscreenWindow(monitor)
-+    readonly property bool hasFullscreen: Hypr.hasFullscreenWindow(monitor) && !panels.popouts.pinned // A menu you ask for also comes over a game
++    readonly property bool overGame: Hypr.hasFullscreenWindow(monitor)
++    readonly property bool asked: panels.popouts.pinned || panels.dock.mode === "start" || panels.dock.mode === "menu" || screenState.launcher || screenState.session || screenState.sidebar || screenState.dashboard || screenState.utilities
++    readonly property bool hasFullscreen: overGame && !asked // What you ask for also comes over a game
  
      property real fsTransitionProg: hasFullscreen ? 1 : 0
      readonly property real sdfBorderOffset: 2 * fsTransitionProg // SDFs joins are not exact, so offset by 2px to ensure nothing shows
-@@ -51,16 +51,40 @@ StyledWindow {
+@@ -50,17 +52,47 @@ StyledWindow {
+         return Math.max(...thresholds);
      }
  
-     onHasFullscreenChanged: {
-+        if (!hasFullscreen)
+-    onHasFullscreenChanged: {
++    // A game starts, or you go to its desktop: nothing may lie over it that was open before
++    onOverGameChanged: {
++        if (!overGame)
 +            return;
++        closeAll();
++        panels.popouts.close();
++    }
++
++    function closeAll(): void {
          screenState.launcher = false;
          screenState.session = false;
++        screenState.sidebar = false;
          screenState.dashboard = false;
-         panels.popouts.close();
+-        panels.popouts.close();
++        panels.popouts.hasCurrent = false;
++        panels.dock.close();
++        if (overGame)
++            screenState.utilities = false;
      }
  
 +    // Hyprland hides this window behind a game and then stops drawing it, so it could never ask to come to the front. A new window can
 +    property bool reopening
 +
-+    Connections {
-+        function onPinnedChanged(): void {
-+            if (!panels.popouts.pinned || !Hypr.hasFullscreenWindow(root.monitor))
-+                return;
-+            root.reopening = true;
-+            reopen.start();
-+        }
-+
-+        target: panels.popouts
++    onAskedChanged: {
++        if (!asked || !overGame)
++            return;
++        reopening = true;
++        reopen.start();
 +    }
 +
 +    Timer {
@@ -18772,12 +18842,12 @@ index 3ca0014..732df83 100644
      WlrLayershell.exclusionMode: ExclusionMode.Ignore
 -    WlrLayershell.layer: (fsTransitionProg > 0 && contentItem.Config.general.showOverFullscreen) || (specialWs && hasFullscreenOnNormalWs) ? WlrLayer.Overlay : WlrLayer.Top
 -    WlrLayershell.keyboardFocus: screenState.launcher || screenState.session ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
-+    WlrLayershell.layer: (fsTransitionProg > 0 && contentItem.Config.general.showOverFullscreen) || (specialWs && hasFullscreenOnNormalWs) || (panels.popouts.pinned && Hypr.hasFullscreenWindow(monitor)) ? WlrLayer.Overlay : WlrLayer.Top
-+    WlrLayershell.keyboardFocus: screenState.launcher || screenState.session || panels.dock.mode === "start" || (screenState.dashboard && Extra.typing) || panels.popouts.pinned ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
++    WlrLayershell.layer: (fsTransitionProg > 0 && contentItem.Config.general.showOverFullscreen) || (specialWs && hasFullscreenOnNormalWs) || (asked && overGame) ? WlrLayer.Overlay : WlrLayer.Top
++    WlrLayershell.keyboardFocus: screenState.launcher || screenState.session || panels.dock.mode === "start" || (screenState.dashboard && Extra.typing) || panels.popouts.pinned || (asked && overGame) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
  
      mask: hasFullscreen ? emptyRegion : regions
  
-@@ -80,14 +104,14 @@ StyledWindow {
+@@ -80,14 +112,14 @@ StyledWindow {
      Region {
          id: emptyRegion
  
@@ -18795,12 +18865,14 @@ index 3ca0014..732df83 100644
              width: panels.osdWrapper.width * (1 - panels.osd.offsetScale) + root.borderThickness
              height: panels.osd.height
          }
-@@ -105,10 +129,18 @@ StyledWindow {
+@@ -105,10 +137,20 @@ StyledWindow {
          id: focusGrab
  
          active: {
 +            if (Extra.dragging)
 +                return false; // Or the file could not leave this window
++            if (root.overGame && root.asked)
++                return !root.reopening; // Also gives the mouse back while it is open
              const s = root.screenState;
              const conf = root.contentItem.Config;
              if ((s.launcher && conf.launcher.enabled) || (s.session && conf.session.enabled) || (s.sidebar && conf.sidebar.enabled))
@@ -18814,23 +18886,23 @@ index 3ca0014..732df83 100644
              if (!conf.dashboard.showOnHover && s.dashboard && conf.dashboard.enabled)
                  return true;
              if (panels.popouts.currentName.startsWith("traymenu") && (panels.popouts.current as StackView)?.depth > 1)
-@@ -117,12 +149,14 @@ StyledWindow {
+@@ -117,12 +159,9 @@ StyledWindow {
          }
          windows: [root]
          onCleared: {
+-            root.screenState.launcher = false;
+-            root.screenState.session = false;
+-            root.screenState.sidebar = false;
+-            root.screenState.dashboard = false;
+-            panels.popouts.hasCurrent = false;
+-            bar.closeTray();
 +            if (root.reopening)
 +                return;
-             root.screenState.launcher = false;
-             root.screenState.session = false;
-             root.screenState.sidebar = false;
-             root.screenState.dashboard = false;
-             panels.popouts.hasCurrent = false;
--            bar.closeTray();
-+            panels.dock.close();
++            root.closeAll();
          }
      }
  
-@@ -160,9 +194,9 @@ StyledWindow {
+@@ -160,9 +199,9 @@ StyledWindow {
              anchors.margins: -50 // Make border thicker to smooth out bulge from closed drawers
              group: blobGroup
              radius: Config.border.rounding * root.roundingScale
@@ -18842,7 +18914,7 @@ index 3ca0014..732df83 100644
              borderBottom: root.borderThickness - anchors.margins - root.sdfBorderOffset
          }
  
-@@ -173,6 +207,23 @@ StyledWindow {
+@@ -173,6 +212,23 @@ StyledWindow {
              deformAmount: 0.1
          }
  
@@ -18866,7 +18938,7 @@ index 3ca0014..732df83 100644
          PanelBg {
              id: launcherBg
  
-@@ -185,7 +236,7 @@ StyledWindow {
+@@ -185,7 +241,7 @@ StyledWindow {
  
              panel: panels.sessionWrapper
              deformAmount: 0.2
@@ -18875,7 +18947,7 @@ index 3ca0014..732df83 100644
              implicitWidth: panels.session.width
          }
  
-@@ -204,7 +255,7 @@ StyledWindow {
+@@ -204,7 +260,7 @@ StyledWindow {
  
              panel: panels.osdWrapper
              deformAmount: 0.25
@@ -18884,7 +18956,7 @@ index 3ca0014..732df83 100644
              implicitWidth: panels.osd.width
          }
  
-@@ -212,6 +263,8 @@ StyledWindow {
+@@ -212,6 +268,8 @@ StyledWindow {
              id: notifsBg
  
              panel: panels.notifications
@@ -18893,7 +18965,7 @@ index 3ca0014..732df83 100644
          }
  
          PanelBg {
-@@ -226,15 +279,15 @@ StyledWindow {
+@@ -226,15 +284,15 @@ StyledWindow {
          PanelBg {
              id: popoutBg
  
@@ -18914,7 +18986,7 @@ index 3ca0014..732df83 100644
                  Anim {}
              }
          }
-@@ -258,6 +311,7 @@ StyledWindow {
+@@ -258,6 +316,7 @@ StyledWindow {
              screenState: root.screenState
              bar: bar
              borderThickness: root.borderThickness
@@ -18922,7 +18994,7 @@ index 3ca0014..732df83 100644
  
              utilities.horizontalStretch: (sidebarBg.rawDeformMatrix.m11 - 1) / 2 + 1
              utilities.deformMatrix: utilsBg.rawDeformMatrix
-@@ -291,8 +345,9 @@ StyledWindow {
+@@ -291,8 +350,9 @@ StyledWindow {
          BarWrapper {
              id: bar
  
@@ -18933,7 +19005,7 @@ index 3ca0014..732df83 100644
  
              screen: root.screen
              screenState: root.screenState
-@@ -341,8 +396,8 @@ StyledWindow {
+@@ -341,8 +401,8 @@ StyledWindow {
          property real deformAmount: 0.15
  
          group: blobGroup
