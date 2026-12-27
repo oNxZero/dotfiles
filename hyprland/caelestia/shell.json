@@ -149,7 +149,10 @@
                 "id": "dnd",
                 "enabled": true
             }
-        ]
+        ],
+        "toasts": {
+            "capsLockChanged": false
+        }
     },
     "notifs": {
         "actionOnClick": true

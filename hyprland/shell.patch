@@ -20761,10 +20761,10 @@ index 0000000..96cefa0
 +}
 diff --git a/services/Clips.qml b/services/Clips.qml
 new file mode 100644
-index 0000000..5e94121
+index 0000000..3f2279a
 --- /dev/null
 +++ b/services/Clips.qml
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,119 @@
 +// Recordings and replays: what the recorder says, and cutting and shrinking them. The work happens in assets/clips.py
 +pragma Singleton
 +
@@ -20798,6 +20798,28 @@ index 0000000..5e94121
 +        if (clip) {
 +            fresh = true;
 +            freshTimer.restart();
++        }
++    }
++
++    property real savedAt
++
++    // Heard from the recorder and again when the file is there, but told only once. Without a path it is the newest one
++    function saved(replay: bool, path: string): void {
++        const again = path !== "" && Date.now() - savedAt < 15000;
++        if (!path)
++            savedAt = Date.now();
++        if (!again)
++            say(replay ? "Replay saved" : "Recording saved", true);
++        if (users > 0) {
++            if (!status.work && (!path || status.open?.path !== path))
++                send(path ? {
++                    do: "open",
++                    path: path
++                } : {
++                    do: "newest"
++                });
++        } else if (!again && !Extra.gaming) { // In a game only the bar says it, and the film icon stays there
++            Extra.popoutOffered("clips");
 +        }
 +    }
 +
@@ -20847,17 +20869,10 @@ index 0000000..5e94121
 +            if (!message || Math.abs(Date.now() / 1000 - Number(lines[0])) > 5)
 +                return;
 +            // F9, the Games tab and Super+Shift+R all end the same way
-+            if (/saved/i.test(message) && /replay|recording/i.test(message) && !/not saved/i.test(message)) {
-+                root.say(/replay/i.test(message) ? "Replay saved" : "Recording saved", true);
-+                if (root.users > 0)
-+                    root.send({
-+                        do: "newest"
-+                    });
-+                else
-+                    Extra.popoutOffered("clips");
-+            } else {
++            if (/saved/i.test(message) && /replay|recording/i.test(message) && !/not saved/i.test(message))
++                root.saved(/replay/i.test(message), "");
++            else
 +                root.say(message, false);
-+            }
 +        }
 +    }
 +
@@ -21045,10 +21060,10 @@ index 0000000..ba566f7
 +}
 diff --git a/services/Extra.qml b/services/Extra.qml
 new file mode 100644
-index 0000000..968b839
+index 0000000..00861b9
 --- /dev/null
 +++ b/services/Extra.qml
-@@ -0,0 +1,819 @@
+@@ -0,0 +1,779 @@
 +pragma Singleton
 +pragma ComponentBehavior: Bound
 +
@@ -21736,49 +21751,9 @@ index 0000000..968b839
 +                keywords: keywords
 +            }))
 +
-+    // Clips saved during a game wait until you are out of it
-+    property var heldClips: []
-+
++    // A new replay or recording is complete
 +    function clipSaved(clip: var): void {
-+        if (gaming)
-+            heldClips = [...heldClips, clip].slice(-3);
-+        else
-+            clipPopup(clip);
-+    }
-+
-+    function clipPopup(clip: var): void {
-+        const url = `file://${clip.path.split("/").map(encodeURIComponent).join("/")}`;
-+        const time = clip.secs ? `${Math.floor(clip.secs / 60)}:${String(clip.secs % 60).padStart(2, "0")}` : "";
-+        let n = null;
-+        const action = (text, act) => ({
-+                identifier: text,
-+                text: text,
-+                invoke: () => {
-+                    act();
-+                    n.close();
-+                }
-+            });
-+        n = Notifs.push({
-+            summary: clip.replay ? "Clip saved" : "Recording saved",
-+            body: plain([clip.title, time].filter(t => t).join("  ·  ")),
-+            appName: "Clips",
-+            image: iconFor("com.dec05eba.gpu_screen_recorder"),
-+            preview: clip.thumb ? `file://${clip.thumb}` : "",
-+            startExpanded: true,
-+            expireTimeout: 12000,
-+            actions: [action("Play", () => Qt.openUrlExternally(url)), action("Folder", () => run("dolphin", "--select", clip.path)), action("Copy", () => {
-+                    run("wl-copy", "-t", "text/uri-list", url);
-+                    Toaster.toast("Clip copied", "Paste it in Discord with Ctrl+V", "content_copy");
-+                })]
-+        });
-+    }
-+
-+    onGamingChanged: {
-+        if (gaming)
-+            return;
-+        for (const c of heldClips)
-+            clipPopup(c);
-+        heldClips = [];
++        Clips.saved(clip.replay, clip.path);
 +    }
 +
 +    // Lower input lag: a game may show a frame before the screen is ready for it
