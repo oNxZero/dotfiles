@@ -86,7 +86,10 @@ def hyprland():
     shell.get("paths", {}).pop("sessionGif", None)  # made from a picture that is not ours to share
     out("hyprland/caelestia/shell.json", json.dumps(shell, indent=4) + "\n")
     copy(CONF / "xdg-desktop-portal/hyprland-portals.conf", "hyprland/hyprland-portals.conf")
-    copy(CONF / "fuzzel/fuzzel.ini", "hyprland/fuzzel.ini")
+    # Its colours are the ones of the wallpaper that is set right now. The repo keeps the default ones
+    fuzzel = REPO / "hyprland/fuzzel.ini"
+    default = re.search(r"\[colors\][^\[]*", fuzzel.read_text())[0]
+    out("hyprland/fuzzel.ini", re.sub(r"\[colors\][^\[]*", lambda _: default, (CONF / "fuzzel/fuzzel.ini").read_text()))
 
 
 def shell_patch():
