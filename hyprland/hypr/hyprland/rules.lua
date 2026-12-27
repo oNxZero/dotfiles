@@ -54,6 +54,18 @@ hl.window_rule({
     keep_aspect_ratio = true,
 })
 
+-- The outline that shows where a dragged window will land. Waits out of sight until it is needed
+hl.window_rule({
+    match            = { title = "caelestia-dropspot" },
+    workspace        = "special:dropspot silent",
+    float            = true,
+    no_focus         = true,
+    no_initial_focus = true,
+    no_shadow        = true,
+    no_blur          = true,
+    border_size      = 0,
+})
+
 
 ----------------------
 ---- Tagged rules ----

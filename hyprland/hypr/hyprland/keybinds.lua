@@ -77,13 +77,20 @@ create_bind("CTRL + SUPER + SHIFT + R", hl.dsp.exec_cmd("caelestia shell -k"), r
 create_bind("CTRL + SUPER + ALT + R", hl.dsp.exec_cmd("caelestia shell -r -d"), release)
 
 -- Your four desktops. The window stays on its monitor when it goes to another one
--- Hold a window with Super + mouse and press 1 to 4: it comes along, like in KDE. Hyprland itself lets go of a window at every key
--- press and can only grab it with a new click, so from then on it is moved along with the mouse here, until you let go of the button
-local held -- { address, x, y (where the mouse holds it, 0 to 1), w, h, carried, tiled, pinned }
+-- Dragging a window with Super + mouse, like in KDE. Hyprland's own dragging ends at every key press, so this does it instead: only
+-- letting go of the mouse button puts the window down. Super can be released, and 1 to 4 bring the window to another desktop.
+-- An outline shows where a tiled window will land. It is a real, empty window of the shell (modules/dropspot), so the others make room
+local held -- { address, x, y (where the mouse holds it, 0 to 1), w, h, mx, my (where it was grabbed), lifted, tiled, pinned, spot }
 local follow
 
-local function held_window()
-    return held and hl.get_window("address:" .. held.address)
+local function by(address)
+    return address and hl.get_window("address:" .. address)
+end
+
+local function on(address, action, args)
+    args = args or {}
+    args.window = "address:" .. address
+    hl.dispatch(hl.dsp.window[action](args))
 end
 
 -- Something that would make the mouse jump
@@ -93,29 +100,142 @@ local function keep_mouse(action)
     if mouse then hl.dispatch(hl.dsp.cursor.move({ x = math.floor(mouse.x), y = math.floor(mouse.y) })) end
 end
 
--- A pinned window stays where it is while the desktops slide past behind it
-local function pin(on)
-    hl.dispatch(hl.dsp.window.pin({ action = on and "on" or "off", window = "address:" .. held.address }))
+local function desktop_at_mouse()
+    local monitor = hl.get_monitor_at_cursor()
+    local ws = monitor and monitor.active_workspace
+    return ws and ws.id and ws.id > 0 and ws or nil
 end
+
+---- The outline
+
+local function find_spot()
+    for _, w in ipairs(hl.get_windows()) do
+        if w.title == "caelestia-dropspot" then return w.address end
+    end
+end
+
+local function hide_spot(address)
+    if not by(address) then return end
+    on(address, "float", { action = "enable" })
+    on(address, "move", { workspace = "special:dropspot", follow = false })
+end
+
+local function outside(win, mouse, gap)
+    return math.max(win.at.x - gap - mouse.x, mouse.x - win.at.x - win.size.x - gap, win.at.y - gap - mouse.y, mouse.y - win.at.y - win.size.y - gap, 0)
+end
+
+-- The side of an area the mouse is closest to. Near a corner it keeps the one it has, so it doesn't flicker
+local function side_at(area, mouse, current)
+    local dx = (mouse.x - area.x) / area.w - 0.5
+    local dy = (mouse.y - area.y) / area.h - 0.5
+    local sides = { l = -dx, r = dx, u = -dy, d = dy }
+    local best = "l"
+    for side, d in pairs(sides) do
+        if d > sides[best] then best = side end
+    end
+    return current and sides[best] - sides[current] < 0.06 and current or best
+end
+
+-- Takes the side of the window below the mouse that is closest to it
+local function place_spot(ws, mouse)
+    local spot = by(held.spot)
+    if not spot then return end
+    if not spot.floating then on(held.spot, "float", { action = "enable" }) end
+    if not spot.workspace or spot.workspace.id ~= ws.id then
+        on(held.spot, "set_prop", { prop = "no_anim", value = "1" })
+        on(held.spot, "move", { workspace = ws.id, follow = false })
+        local win = by(held.address)
+        on(held.spot, "resize", { x = win.size.x, y = win.size.y, relative = false })
+        on(held.spot, "move", { x = win.at.x, y = win.at.y, relative = false })
+        on(held.spot, "set_prop", { prop = "no_anim", value = "unset" })
+    end
+    local below, distance
+    for _, w in ipairs(hl.get_workspace_windows(ws.id)) do
+        if not w.floating and w.address ~= held.spot and w.address ~= held.address then
+            local d = outside(w, mouse, 0)
+            if not distance or d < distance then below, distance = w, d end
+        end
+    end
+    if below then
+        held.area = { x = below.at.x, y = below.at.y, w = below.size.x, h = below.size.y }
+        held.side = side_at(held.area, mouse)
+        hl.dispatch(hl.dsp.layout("preselect " .. held.side))
+    else
+        held.area = nil
+    end
+    on(held.spot, "float", { action = "disable" })
+    held.left = nil
+end
+
+-- Is the outline still right? It shares an area with the window it was put next to
+local function spot_fits(spot, mouse)
+    local a = held.area
+    if not a then return outside(spot, mouse, 12) == 0 end
+    local inside = mouse.x >= a.x - 12 and mouse.x <= a.x + a.w + 12 and mouse.y >= a.y - 12 and mouse.y <= a.y + a.h + 12
+    return inside and side_at(a, mouse, held.side) == held.side
+end
+
+-- Moves the outline once the mouse is really somewhere else, not when it only brushes past another window
+local function follow_spot(now)
+    local spot, mouse, ws = held.tiled and by(held.spot), hl.get_cursor_pos(), desktop_at_mouse()
+    if not spot or not mouse or not ws then return end
+    if ws.has_fullscreen then
+        if not spot.floating then hide_spot(held.spot) end
+    elseif spot.floating or not spot.workspace or spot.workspace.id ~= ws.id then
+        place_spot(ws, mouse)
+    elseif spot_fits(spot, mouse) then
+        held.left = nil
+    else
+        held.left = (held.left or 0) + 1
+        if now or held.left > 30 then place_spot(ws, mouse) end
+    end
+end
+
+---- The window
 
 -- Below the mouse, on the monitor where the mouse is. Hyprland shifts a window when it changes desktops, so its real place is checked
 local function to_mouse()
-    local win, mouse, monitor = held_window(), hl.get_cursor_pos(), hl.get_monitor_at_cursor()
+    local win, mouse, ws = by(held.address), hl.get_cursor_pos(), desktop_at_mouse()
     if not win or not mouse then return end
-    local here, id = monitor and monitor.active_workspace, "address:" .. held.address
-    if here and win.workspace and win.workspace.id ~= here.id then
+    if ws and win.workspace and win.workspace.id ~= ws.id then
         keep_mouse(function()
-            pin(false)
-            hl.dispatch(hl.dsp.window.move({ workspace = here.id, window = id }))
-            pin(true)
+            on(held.address, "pin", { action = "off" })
+            on(held.address, "move", { workspace = ws.id })
+            on(held.address, "pin", { action = "on" })
         end)
-        win = held_window()
+        win = by(held.address)
         if not win then return end
     end
     local x, y = math.floor(mouse.x - held.x * held.w), math.floor(mouse.y - held.y * held.h)
     if math.abs(win.at.x - x) > 1 or math.abs(win.at.y - y) > 1 then
-        hl.dispatch(hl.dsp.window.move({ x = x, y = y, relative = false, window = id }))
+        on(held.address, "move", { x = x, y = y, relative = false })
     end
+end
+
+-- Pinned, so it stays where it is while the desktops slide past behind it
+local function lift()
+    local win, mouse, ws = by(held.address), hl.get_cursor_pos(), desktop_at_mouse()
+    if not win or not mouse then return end
+    held.lifted, held.tiled, held.pinned = true, not win.floating, win.pinned
+    held.w, held.h = win.size.x, win.size.y
+    if held.tiled then
+        held.w, held.h = math.floor(held.w * 0.85), math.floor(held.h * 0.85)
+        held.spot = find_spot()
+        local spot = by(held.spot)
+        if spot and ws and win.workspace and ws.id == win.workspace.id and not ws.has_fullscreen then
+            -- Shares its tile for a moment and then has it alone, so nothing else moves yet
+            on(held.spot, "set_prop", { prop = "no_anim", value = "1" })
+            if not spot.floating then on(held.spot, "float", { action = "enable" }) end
+            on(held.spot, "move", { workspace = ws.id, follow = false })
+            on(held.spot, "float", { action = "disable" })
+        end
+    end
+    on(held.address, "set_prop", { prop = "no_anim", value = "1" })
+    on(held.address, "float", { action = "enable" })
+    on(held.address, "resize", { x = held.w, y = held.h, relative = false })
+    to_mouse()
+    on(held.address, "pin", { action = "on" })
+    if by(held.spot) then on(held.spot, "set_prop", { prop = "no_anim", value = "unset" }) end
 end
 
 local function stop_following()
@@ -123,46 +243,51 @@ local function stop_following()
     follow = nil
 end
 
--- While Hyprland itself drags the window: remember its size and where the mouse holds it, so nothing jumps when a number is pressed
-local function remember()
-    local win, mouse = held_window(), hl.get_cursor_pos()
-    if not win or not mouse or not win.floating or win.size.x < 1 or win.size.y < 1 then return end
-    held.w, held.h = win.size.x, win.size.y
-    held.x, held.y = (mouse.x - win.at.x) / held.w, (mouse.y - win.at.y) / held.h
+local function put_down()
+    stop_following()
+    if held and held.lifted and by(held.address) then
+        to_mouse() -- Twice: the first one may only have changed the monitor
+        to_mouse()
+        follow_spot(true)
+        if not held.pinned then on(held.address, "pin", { action = "off" }) end
+        on(held.address, "set_prop", { prop = "no_anim", value = "unset" })
+        local win = by(held.address)
+        if held.tiled and win and win.floating then on(held.address, "float", { action = "disable" }) end -- Shares the tile of the outline
+    end
+    if held and held.spot then hide_spot(held.spot) end -- and now has it alone
+    held = nil
 end
 
-local function start_following()
-    stop_following()
+local function pick_up()
+    put_down()
+    local win, mouse = hl.get_active_window(), hl.get_cursor_pos()
+    if not win or not mouse or win.size.x < 1 or win.size.y < 1 or outside(win, mouse, 40) > 0 then return end
+    if (win.fullscreen or 0) > 0 then return hl.dispatch(hl.dsp.window.drag()) end
+    held = {
+        address = win.address, mx = mouse.x, my = mouse.y,
+        x = math.max(0.02, math.min(0.98, (mouse.x - win.at.x) / win.size.x)),
+        y = math.max(0.02, math.min(0.98, (mouse.y - win.at.y) / win.size.y)),
+    }
     follow = hl.timer(function()
-        if not held_window() then
-            stop_following()
-        elseif held.carried then
+        if not held or not by(held.address) then
+            put_down()
+        elseif held.lifted then
             to_mouse()
+            follow_spot()
         else
-            remember()
+            local now = hl.get_cursor_pos()
+            if now and math.abs(now.x - held.mx) + math.abs(now.y - held.my) > 6 then lift() end
         end
-    end, { timeout = 4, type = "repeat" })
+    end, { timeout = 2, type = "repeat" })
 end
 
 local function go(i)
     return function()
-        local win, monitor = held_window(), hl.get_monitor_at_cursor()
-        local here = monitor and monitor.active_workspace
-        if not win or not here or not here.id or here.id < 1 or (win.fullscreen or 0) > 0 then
-            return fn.wsaction("focus", "", i)()
-        end
-        if not held.carried then
-            local id = "address:" .. held.address
-            held.carried, held.tiled, held.pinned = true, not win.floating, win.pinned
-            held.w, held.h = held.w or math.floor(win.size.x * 0.85), held.h or math.floor(win.size.y * 0.85)
-            hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "1", window = id }))
-            hl.dispatch(hl.dsp.window.float({ action = "enable", window = id }))
-            hl.dispatch(hl.dsp.window.resize({ x = held.w, y = held.h, relative = false, window = id }))
-            to_mouse()
-            pin(true)
-        end
+        local ws = desktop_at_mouse()
+        if held and not held.lifted then lift() end
+        if not held or not ws then return fn.wsaction("focus", "", i)() end
         keep_mouse(function()
-            hl.dispatch(hl.dsp.focus({ workspace = math.floor((here.id - 1) / 10) * 10 + i }))
+            hl.dispatch(hl.dsp.focus({ workspace = math.floor((ws.id - 1) / 10) * 10 + i }))
         end)
     end
 end
@@ -176,29 +301,8 @@ for i = 1, 4 do
     create_bind(extend_keybind(vars.kbMoveWinToWsSilent, key), fn.wsaction("move_silent", "", i))
 end
 
--- Which window the mouse holds, and where
-create_bind("SUPER + mouse:272", function()
-    local win, mouse = hl.get_active_window(), hl.get_cursor_pos()
-    held = nil
-    if not win or not mouse or win.size.x < 1 or win.size.y < 1 then return end
-    local dx, dy, near = mouse.x - win.at.x, mouse.y - win.at.y, 40 -- The gap next to a window counts too
-    if dx < -near or dy < -near or dx > win.size.x + near or dy > win.size.y + near then return end
-    held = { address = win.address, x = math.max(0, math.min(1, dx / win.size.x)), y = math.max(0, math.min(1, dy / win.size.y)) }
-    start_following()
-end, { non_consuming = true, transparent = true })
-create_bind("mouse:272", function()
-    stop_following()
-    local win = held_window()
-    if win and held.carried then
-        local id = "address:" .. held.address
-        to_mouse() -- Twice: the first one may only have changed the monitor
-        to_mouse()
-        if not held.pinned then pin(false) end
-        hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "unset", window = id }))
-        if held.tiled then hl.dispatch(hl.dsp.window.float({ action = "disable", window = id })) end
-    end
-    held = nil
-end, { release = true, non_consuming = true, transparent = true, ignore_mods = true })
+create_bind("SUPER + mouse:272", pick_up)
+create_bind("mouse:272", put_down, { release = true, non_consuming = true, transparent = true, ignore_mods = true })
 
 -- Previous/next desktop
 local function step_to(action, step)
@@ -239,7 +343,7 @@ create_bind(vars.kbWindowIncreaseWidth, fn.resize_active_window(10, 0), repeatin
 create_bind(vars.kbWindowDecreaseHeight, fn.resize_active_window(0, -10), repeating)
 create_bind(vars.kbWindowIncreaseHeight, fn.resize_active_window(0, 10), repeating)
 
-create_bind({ vars.kbMoveWindow, "SUPER + mouse:272" }, hl.dsp.window.drag(), mouse)
+create_bind(vars.kbMoveWindow, hl.dsp.window.drag(), mouse)
 create_bind({ vars.kbResizeWindow, "SUPER + mouse:273" }, hl.dsp.window.resize(), mouse)
 create_bind(vars.kbCenterWindow, hl.dsp.window.center())
 create_bind(vars.kbNormalizeWindow, function()

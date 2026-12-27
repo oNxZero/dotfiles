@@ -16259,6 +16259,34 @@ index 47ad068..9f735b2 100644
          width: panel.width
          height: panel.height
          intersection: Intersection.Subtract
+diff --git a/modules/dropspot/DropSpot.qml b/modules/dropspot/DropSpot.qml
+new file mode 100644
+index 0000000..75a561d
+--- /dev/null
++++ b/modules/dropspot/DropSpot.qml
+@@ -0,0 +1,22 @@
++// The outline that shows where a window will land while you drag it. Hyprland moves it (hypr/hyprland/keybinds.lua) and tiles it like
++// any other window, so the others make room for it. The rest of the time it waits on a hidden desktop.
++import QtQuick
++import Quickshell
++import qs.services
++
++FloatingWindow {
++    title: "caelestia-dropspot"
++    color: "transparent"
++    surfaceFormat.opaque: false
++    implicitWidth: 400
++    implicitHeight: 300
++    minimumSize: Qt.size(1, 1)
++
++    Rectangle {
++        anchors.fill: parent
++        radius: Hypr.options["decoration:rounding"] ?? 15
++        color: Qt.alpha(Colours.palette.m3primary, 0.12)
++        border.width: 2
++        border.color: Qt.alpha(Colours.palette.m3primary, 0.7)
++    }
++}
 diff --git a/modules/launcher/Content.qml b/modules/launcher/Content.qml
 index f5058f0..65f1695 100644
 --- a/modules/launcher/Content.qml
@@ -19483,10 +19511,22 @@ index 0000000..c365c81
 +    }
 +}
 diff --git a/services/Hypr.qml b/services/Hypr.qml
-index fa4a99c..80a7f23 100644
+index fa4a99c..0fa0b9e 100644
 --- a/services/Hypr.qml
 +++ b/services/Hypr.qml
-@@ -48,6 +48,12 @@ Singleton {
+@@ -11,7 +11,10 @@ import qs.components.misc
+ Singleton {
+     id: root
+ 
+-    readonly property var toplevels: Hyprland.toplevels
++    // All windows but the outline that shows where a dragged one will land
++    readonly property QtObject toplevels: QtObject {
++        readonly property list<HyprlandToplevel> values: Hyprland.toplevels.values.filter(t => t.title !== "caelestia-dropspot")
++    }
+     readonly property var workspaces: Hyprland.workspaces
+     readonly property var monitors: Hyprland.monitors
+ 
+@@ -48,6 +51,12 @@ Singleton {
          return ws ? workspaces.values.find(w => w.address === ws) ?? null : null;
      }
  
@@ -19499,7 +19539,7 @@ index fa4a99c..80a7f23 100644
      function isSpecialWorkspace(ws: HyprlandWorkspace): bool {
          return ws?.lastIpcObject.type === "special";
      }
-@@ -57,7 +63,8 @@ Singleton {
+@@ -57,7 +66,8 @@ Singleton {
      }
  
      function hasFullscreenWindowOnWs(ws: HyprlandWorkspace): bool {
@@ -19509,6 +19549,15 @@ index fa4a99c..80a7f23 100644
      }
  
      function hasFullscreenWindow(mon: HyprlandMonitor): bool {
+@@ -79,7 +89,7 @@ Singleton {
+     }
+ 
+     function cycleSpecialWorkspace(direction: string): void {
+-        const openSpecials = workspaces.values.filter(w => isSpecialWorkspace(w) && w.lastIpcObject.windows > 0);
++        const openSpecials = workspaces.values.filter(w => isSpecialWorkspace(w) && w.name !== "special:dropspot" && w.lastIpcObject.windows > 0);
+ 
+         if (openSpecials.length === 0)
+             return;
 diff --git a/services/NightLight.qml b/services/NightLight.qml
 new file mode 100644
 index 0000000..1ac388e
@@ -20918,22 +20967,23 @@ index 9a8bdac..6629423 100644
          }
      }
 diff --git a/shell.qml b/shell.qml
-index 7923d41..b1b8dbc 100644
+index 7923d41..3626466 100644
 --- a/shell.qml
 +++ b/shell.qml
-@@ -10,8 +10,11 @@ import Caelestia.Config
+@@ -10,8 +10,12 @@ import Caelestia.Config
  import qs.services
  import qs.modules.areapicker
  import qs.modules.background
 +import qs.modules.clipboard
  import qs.modules.drawers
++import qs.modules.dropspot
  import qs.modules.lock
 +import qs.modules.overview
 +import qs.modules.switcher
  import qs.daemons
  
  ShellRoot {
-@@ -25,6 +28,14 @@ ShellRoot {
+@@ -25,6 +29,14 @@ ShellRoot {
          Players;
          Brightness;
          Weather.reload();
@@ -20948,7 +20998,7 @@ index 7923d41..b1b8dbc 100644
  
          if (GlobalConfig.utilities.vpn.enabled)
              VPN;
-@@ -44,6 +55,14 @@ ShellRoot {
+@@ -44,6 +56,15 @@ ShellRoot {
      Background {}
      Drawers {}
      AreaPicker {}
@@ -20960,10 +21010,11 @@ index 7923d41..b1b8dbc 100644
 +    BarKeys {}
 +    Usage {}
 +    Overview {}
++    DropSpot {}
  
      Loader {
          active: Config.lock.enabled
-@@ -56,4 +75,5 @@ ShellRoot {
+@@ -56,4 +77,5 @@ ShellRoot {
      GameMode {}
      IdleInhibit {}
      IdleMonitors {}

@@ -58,6 +58,7 @@ You do not need most of them: the tools button in the bar has every small menu a
 | Super + W | close window |
 | Super + G | all desktops, drag windows between them |
 | Super + 1 to 4 | go to a desktop, all monitors switch together |
+| Super + drag | move a window. An outline shows where it lands and the others make room. Super can be released |
 | Super + drag, then 1 to 4 | bring the window along to that desktop |
 | Alt + Tab | switch windows |
 | Super + F1 | every key on one page |
