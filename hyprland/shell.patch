@@ -5727,10 +5727,10 @@ index e729427..f33dd35 100644
                  }
              }
 diff --git a/modules/bar/Bar.qml b/modules/bar/Bar.qml
-index 060b4e4..144c3d5 100644
+index 060b4e4..f951126 100644
 --- a/modules/bar/Bar.qml
 +++ b/modules/bar/Bar.qml
-@@ -1,204 +1,401 @@
+@@ -1,204 +1,408 @@
  pragma ComponentBehavior: Bound
  
 +// Workspaces on the left, clock in the middle, tray and status icons on the right.
@@ -5969,6 +5969,13 @@ index 060b4e4..144c3d5 100644
 +            text: Time.format("ddd d MMM")
 +            font: Tokens.font.mono.builders.medium.weight(Font.Bold).build()
 +            color: Colours.palette.m3primary
++        }
++
++        Rectangle {
++            anchors.verticalCenter: parent.verticalCenter
++            width: 1
++            height: 18
++            color: Colours.palette.m3outline
 +        }
 +
 +        StyledText {
