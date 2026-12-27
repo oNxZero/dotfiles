@@ -3343,10 +3343,10 @@ index 0000000..8e83b0d
 +print(json.dumps(res))
 diff --git a/assets/theme.py b/assets/theme.py
 new file mode 100644
-index 0000000..5ec414d
+index 0000000..18a0d94
 --- /dev/null
 +++ b/assets/theme.py
-@@ -0,0 +1,352 @@
+@@ -0,0 +1,354 @@
 +#!/usr/bin/env python3
 +"""Colour themes that belong to wallpapers.
 +
@@ -3502,6 +3502,8 @@ index 0000000..5ec414d
 +  --white: #fff; --interactive-text-default: #fff !important; --interactive-text-hover: #fff; --interactive-text-active: #fff; --icon-default: #fff; --text-default: #fff;
 +}
 +.visual-refresh.visual-refresh :is([class*=TrayIcon_], [class*=videoControls_] [class*=controlIcon_]):not([class*=minimum_] *) { filter: drop-shadow(0 0 2px rgba(0, 0, 0, .8)); }
++.visual-refresh.visual-refresh [class*=volumeButton_]:not([class*=messageListItem_] *, [class*=voiceMessage] *, [class*=audioControls_] *) { color: #fff !important; filter: drop-shadow(0 0 2px rgba(0, 0, 0, .8)); }
++.visual-refresh.visual-refresh [class*=volumeButton_]:not([class*=messageListItem_] *, [class*=voiceMessage] *, [class*=audioControls_] *) svg [fill]:not([fill=none], [fill=transparent]) { fill: #fff !important; }
 +.visual-refresh.visual-refresh :is([class*=mediaBarInteractionVolume_], [class*=videoControls_] [class*=mediaBarInteraction]) {
 +  --white: #fff; --brand-500: #fff; --brand-560: #fff; --primary-300-hsl: 0 0% 100%;
 +}
@@ -4513,10 +4515,10 @@ index 0000000..0f44261
 +crust c6c6c4
 diff --git a/assets/updates.py b/assets/updates.py
 new file mode 100644
-index 0000000..a7b7636
+index 0000000..8b2040a
 --- /dev/null
 +++ b/assets/updates.py
-@@ -0,0 +1,376 @@
+@@ -0,0 +1,380 @@
 +#!/usr/bin/env python3
 +"""check: lists what can be updated, as JSON. Changes nothing.
 +install: runs when you click "Update all". Fedora asks for your password in the normal system prompt.
@@ -4748,6 +4750,8 @@ index 0000000..a7b7636
 +        code = follow(["pkexec", "/usr/bin/dnf5", "-y", *ARCHIVE, "downgrade", *specs], seen)
 +        if code == 126:
 +            return tell(state="cancelled", text="", progress=0)
++        if code == 127:
++            return stop("Nothing was changed. The password was not accepted")
 +        if code:
 +            return stop("Fedora could not go back")
 +        remember(at=rec["at"], fedora=0, flatpak=apps)
@@ -4866,6 +4870,8 @@ index 0000000..a7b7636
 +            code = follow(["pkexec", "/usr/bin/dnf5", "-y", "--refresh", "upgrade"], dnf_line)
 +            if code == 126:  # You closed the password prompt
 +                return tell(state="cancelled", text="", progress=0)
++            if code == 127:
++                return stop("Nothing was changed. The password was not accepted")
 +        elif part == "flatpak":
 +            code = follow(["flatpak", "update", "-y", "--noninteractive"], flatpak_line)
 +        else:
