@@ -570,6 +570,210 @@ index 0000000..e9b696a
 +
 +if __name__ == "__main__":
 +    main(sys.argv[1:])
+diff --git a/assets/call.py b/assets/call.py
+new file mode 100644
+index 0000000..601e5c4
+--- /dev/null
++++ b/assets/call.py
+@@ -0,0 +1,198 @@
++"""Who is in your Discord call and who talks, asked from the Discord on this PC.
++Discord only tells that to programs you allow. This uses the sign-in of its own overlay for streamers (StreamKit),
++so the question that Discord shows once has that name. Nothing happens before you press the button."""
++import json, os, socket, struct, threading, urllib.request
++import link
++
++APP = "207646673902501888"  # StreamKit
++TOKEN_URL = "https://streamkit.discord.com/overlay/token"
++if os.environ.get("CAELESTIA_TEST"):  # Only for trying it out
++    TOKEN_URL = "http://127.0.0.1:47811/token"
++KEPT = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "caelestia", "discord-token")
++VOICE = ("VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE", "SPEAKING_START", "SPEAKING_STOP")
++
++sock = None
++state = {"state": "off", "channel": "", "people": []}  # off, ask, waiting, on, no
++people, talking, channel = {}, set(), None
++renewing = False
++
++
++def tell(**new):
++    state.update(new)
++    state["people"] = [{**p, "talking": i in talking} for i, p in people.items()]
++    link.say(**state)
++
++
++def connect():
++    run = os.environ.get("XDG_RUNTIME_DIR", "")
++    for folder in (run, run + "/app/com.discordapp.Discord", run + "/app/com.discordapp.DiscordCanary", run + "/app/dev.vencord.Vesktop"):
++        for n in range(4):
++            s = socket.socket(socket.AF_UNIX)
++            try:
++                s.connect(f"{folder}/discord-ipc-{n}")
++                return s
++            except OSError:
++                s.close()
++
++
++def write(op, data):
++    raw = json.dumps(data).encode()
++    try:
++        sock.sendall(struct.pack("<II", op, len(raw)) + raw)
++    except OSError:
++        pass  # The reader notices it too
++
++
++def ask(cmd, args=None, evt=None):
++    write(1, {"cmd": cmd, "args": args or {}, "nonce": evt or cmd, **({"evt": evt} if evt else {})})
++
++
++def read(s):
++    def exactly(n):
++        got = b""
++        while len(got) < n:
++            part = s.recv(n - len(got))
++            if not part:
++                raise OSError
++            got += part
++        return got
++
++    try:
++        while True:
++            op, n = struct.unpack("<II", exactly(8))
++            data = json.loads(exactly(n))
++            if op == 3:
++                write(4, data)
++            elif op == 2:
++                break
++            else:
++                link.inbox.put(("discord", data))
++    except (OSError, ValueError):
++        pass
++    link.inbox.put(("gone", s))
++
++
++def token():
++    try:
++        with open(KEPT) as f:
++            return f.read().strip()
++    except OSError:
++        return ""
++
++
++def keep(text):
++    os.makedirs(os.path.dirname(KEPT), exist_ok=True)
++    if os.path.exists(KEPT):
++        os.unlink(KEPT)
++    with os.fdopen(os.open(KEPT, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:  # Only you can read it
++        f.write(text)
++
++
++def exchange(code):
++    try:
++        req = urllib.request.Request(TOKEN_URL, json.dumps({"code": code}).encode(), {"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
++        with urllib.request.urlopen(req, timeout=15) as r:
++            link.inbox.put(("token", json.load(r)["access_token"]))
++    except (OSError, ValueError, KeyError):
++        link.inbox.put(("token", ""))
++
++
++def authorize():
++    ask("AUTHORIZE", {"client_id": APP, "scopes": ["rpc"], "prompt": "none"})
++    tell(state="waiting")
++
++
++def person(v):
++    u, s = v["user"], v.get("voice_state") or {}
++    return {"id": u["id"], "name": v.get("nick") or u.get("global_name") or u.get("username") or "?",
++            "picture": f"https://cdn.discordapp.com/avatars/{u['id']}/{u['avatar']}.png?size=80" if u.get("avatar") else "",
++            "muted": bool(s.get("mute") or s.get("self_mute") or s.get("suppress")), "deaf": bool(s.get("deaf") or s.get("self_deaf"))}
++
++
++def join(data):
++    global channel
++    if channel and channel != (data or {}).get("id"):
++        for e in VOICE:
++            ask("UNSUBSCRIBE", {"channel_id": channel}, e)
++    fresh = data and data["id"] != channel
++    channel = data["id"] if data else None
++    people.clear()
++    talking.clear()
++    for v in (data or {}).get("voice_states") or []:
++        people[v["user"]["id"]] = person(v)
++    if fresh:
++        for e in VOICE:
++            ask("SUBSCRIBE", {"channel_id": channel}, e)
++    tell(state="on", channel=(data or {}).get("name") or "")
++
++
++def heard(m):
++    global renewing
++    cmd, evt, data = m.get("cmd"), m.get("evt"), m.get("data") or {}
++    if cmd == "DISPATCH":
++        if evt == "READY":
++            kept = token()
++            if kept:
++                ask("AUTHENTICATE", {"access_token": kept})
++            else:
++                tell(state="ask")
++        elif evt == "VOICE_CHANNEL_SELECT":
++            ask("GET_SELECTED_VOICE_CHANNEL")
++        elif evt in ("VOICE_STATE_CREATE", "VOICE_STATE_UPDATE") and "user" in data:
++            people[data["user"]["id"]] = person(data)
++            tell()
++        elif evt == "VOICE_STATE_DELETE" and "user" in data:
++            people.pop(data["user"]["id"], None)
++            tell()
++        elif evt in ("SPEAKING_START", "SPEAKING_STOP"):
++            (talking.add if evt == "SPEAKING_START" else talking.discard)(data.get("user_id"))
++            tell()
++    elif cmd == "AUTHORIZE":
++        if data.get("code") and evt != "ERROR":
++            threading.Thread(target=exchange, args=(data["code"],), daemon=True).start()
++        else:
++            tell(state="no")
++    elif cmd == "AUTHENTICATE":
++        if evt == "ERROR":  # It only lasts some days. You allowed it before, so Discord does not ask again
++            if os.path.exists(KEPT):
++                os.unlink(KEPT)
++            if renewing:
++                tell(state="no")
++            else:
++                renewing = True
++                authorize()
++        else:
++            renewing = False
++            ask("SUBSCRIBE", {}, "VOICE_CHANNEL_SELECT")
++            ask("GET_SELECTED_VOICE_CHANNEL")
++    elif cmd == "GET_SELECTED_VOICE_CHANNEL" and evt != "ERROR":
++        join(m.get("data"))
++
++
++link.listen()
++tell()
++while True:
++    if not sock:
++        sock = connect()
++        if sock:
++            threading.Thread(target=read, args=(sock,), daemon=True).start()
++            write(0, {"v": 1, "client_id": APP})
++    kind, what = link.wait(None if sock else 5)
++    if kind == "discord":
++        heard(what)
++    elif kind == "gone" and what is sock:
++        sock.close()
++        sock, channel = None, None
++        people.clear()
++        talking.clear()
++        tell(state="off", channel="")
++        link.wait(3)
++    elif kind == "token":
++        if what:
++            keep(what)
++            ask("AUTHENTICATE", {"access_token": what})
++        else:
++            tell(state="no")
++    elif kind == "command" and what.get("do") == "allow" and sock:
++        renewing = True
++        authorize()
 diff --git a/assets/clip.sh b/assets/clip.sh
 new file mode 100644
 index 0000000..480c2d4
@@ -613,7 +817,7 @@ index 0000000..480c2d4
 +esac
 diff --git a/assets/clips.py b/assets/clips.py
 new file mode 100644
-index 0000000..4faa3a0
+index 0000000..532ceb8
 --- /dev/null
 +++ b/assets/clips.py
 @@ -0,0 +1,229 @@
@@ -647,7 +851,7 @@ index 0000000..4faa3a0
 +    return path or os.path.expanduser("~/Videos")
 +
 +
-+def newest(count=6):
++def newest():
 +    found = []
 +    top = videos()
 +    for folder in [top] + [e.path for e in os.scandir(top) if e.is_dir()] if os.path.isdir(top) else []:
@@ -657,7 +861,7 @@ index 0000000..4faa3a0
 +                    found.append((e.stat().st_mtime, e.path, e.stat().st_size))
 +        except OSError:
 +            continue
-+    return [{"path": p, "name": os.path.splitext(os.path.basename(p))[0], "at": at, "size": size} for at, p, size in sorted(found, reverse=True)[:count]]
++    return [{"path": p, "name": os.path.splitext(os.path.basename(p))[0], "at": at, "size": size, "from": "" if os.path.dirname(p) == top else os.path.basename(os.path.dirname(p))} for at, p, size in sorted(found, reverse=True)]
 +
 +
 +def probe(path):
@@ -5203,7 +5407,7 @@ index caf60c7..2f86a51 100755
  cat ~/.local/state/caelestia/sequences.txt 2>/dev/null
  
 diff --git a/components/StyledRect.qml b/components/StyledRect.qml
-index f5d5143..e69e4ee 100644
+index f5d5143..492f594 100644
 --- a/components/StyledRect.qml
 +++ b/components/StyledRect.qml
 @@ -1,10 +1,51 @@
@@ -5224,7 +5428,7 @@ index f5d5143..e69e4ee 100644
 +        active: root.raised
 +        sourceComponent: RectangularShadow {
 +            radius: Math.max(root.topLeftRadius, root.topRightRadius, root.bottomLeftRadius, root.bottomRightRadius)
-+            color: Qt.alpha(Colours.palette.m3shadow, 0.35 * root.color.a)
++            color: Qt.alpha(Colours.palette.m3shadow, (Colours.light ? 0.16 : 0.35) * root.color.a)
 +            blur: 10
 +            spread: -1
 +            offset.y: 3
@@ -5529,6 +5733,19 @@ index aaf95ca..e50aa2a 100644
          }
      }
  
+diff --git a/components/effects/Elevation.qml b/components/effects/Elevation.qml
+index 9b8822c..ec40642 100644
+--- a/components/effects/Elevation.qml
++++ b/components/effects/Elevation.qml
+@@ -7,7 +7,7 @@ RectangularShadow {
+     property int level
+     property real dp: [0, 1, 3, 6, 8, 12][level]
+ 
+-    color: Qt.alpha(Colours.palette.m3shadow, 0.7)
++    color: Qt.alpha(Colours.palette.m3shadow, Colours.light ? 0.4 : 0.7)
+     blur: (dp * 5) ** 0.7
+     spread: -dp * 0.3 + (dp * 0.1) ** 2
+     offset.y: dp / 2
 diff --git a/components/misc/Helper.qml b/components/misc/Helper.qml
 new file mode 100644
 index 0000000..436c6e1
@@ -8143,10 +8360,10 @@ index 0000000..cf4fb20
 +    }
 +}
 diff --git a/modules/bar/popouts/AudioPopout.qml b/modules/bar/popouts/AudioPopout.qml
-index d9a0728..d43040b 100644
+index d9a0728..3846bb3 100644
 --- a/modules/bar/popouts/AudioPopout.qml
 +++ b/modules/bar/popouts/AudioPopout.qml
-@@ -1,117 +1,613 @@
+@@ -1,117 +1,602 @@
  pragma ComponentBehavior: Bound
  
 +// How loud everything is and where it plays. Hover the icon, or Super+M to use it with the keyboard.
@@ -8169,6 +8386,7 @@ index d9a0728..d43040b 100644
      id: root
  
      required property PopoutState popouts
++    readonly property string settings: "audio"
  
 -    implicitWidth: Tokens.sizes.bar.audioWidth
 -    implicitHeight: layout.implicitHeight + Tokens.padding.medium * 2
@@ -8194,34 +8412,37 @@ index d9a0728..d43040b 100644
 +            by[name] = [...(by[name] ?? []), n];
 +        }
 +        return by;
-+    }
-+
-+    function deviceName(node: PwNode): string {
-+        return Audio.about(node)[0];
      }
  
 -    ButtonGroup {
 -        id: sources
++    function deviceName(node: PwNode): string {
++        return Audio.about(node)[0];
+     }
+ 
+-    ColumnLayout {
+-        id: layout
 +    function showMic(): void {
 +        if (!Extra.micAsked)
 +            return;
 +        Extra.micAsked = false;
 +        selected = 1;
 +        expanded = 1;
-     }
- 
--    ColumnLayout {
--        id: layout
-+    // Real microphones first, what hardly anybody records from last
-+    function sorted(nodes: var): var {
-+        const last = n => /Monitor Input|Line/.test(n.description) && !n.isSink ? 1 : 0;
-+        return nodes.filter(n => !n.name.startsWith("alsa_input.hw_")).sort((a, b) => last(a) - last(b) || Audio.about(a)[0].localeCompare(Audio.about(b)[0]) || Audio.about(a)[1].localeCompare(Audio.about(b)[1]));
 +    }
  
 -        anchors.left: parent.left
 -        anchors.right: parent.right
 -        anchors.verticalCenter: parent.verticalCenter
 -        spacing: Tokens.spacing.medium
++    // Real microphones first, what hardly anybody records from last
++    function sorted(nodes: var): var {
++        const last = n => /Monitor Input|Line/.test(n.description) && !n.isSink ? 1 : 0;
++        return nodes.filter(n => !n.name.startsWith("alsa_input.hw_")).sort((a, b) => last(a) - last(b) || Audio.about(a)[0].localeCompare(Audio.about(b)[0]) || Audio.about(a)[1].localeCompare(Audio.about(b)[1]));
++    }
+ 
+-        StyledText {
+-            text: Tr.trCtx("Output device", "audio output device")
+-            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
 +    function step(pos: int, by: real): void {
 +        if (pos === 0)
 +            Audio.setVolume(Audio.volume + by);
@@ -8230,10 +8451,7 @@ index d9a0728..d43040b 100644
 +        else
 +            Audio.stepStreams(Audio.apps[names[pos - 2]] ?? [], by);
 +    }
- 
--        StyledText {
--            text: Tr.trCtx("Output device", "audio output device")
--            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
++
 +    function mute(pos: int): void {
 +        if (pos === 0) {
 +            if (Audio.sink?.audio)
@@ -8352,18 +8570,6 @@ index d9a0728..d43040b 100644
 +        onTriggered: look.running = true
 +    }
 +
-+    MenuHead {
-+        icon: "volume_up"
-+        title: "Sound"
-+        page: "audio"
-+    }
-+
-+    SoundTabs {
-+        Layout.topMargin: 4
-+        Layout.bottomMargin: 6
-+        popouts: root.popouts
-+    }
-+
 +    Line {
 +        pos: 0
 +        symbol: off ? "volume_off" : Icons.getVolumeIcon(level, false)
@@ -8434,15 +8640,23 @@ index d9a0728..d43040b 100644
 +        Layout.fillWidth: true
 +        visible: !!(discord.entry("Mute") ?? discord.entry("Deafen") ?? effects.entry("Active"))
 +        spacing: 6
++
++        TraySwitch {
++            entry: discord.entry("Mute")
++            text: checked ? "Muted" : "Mute"
++            icon: checked ? "mic_off" : "mic"
++            activeColour: Colours.palette.m3error
++            activeOnColour: Colours.palette.m3onError
++        }
  
 -        StyledText {
 -            Layout.topMargin: Tokens.spacing.medium
 -            text: Audio.muted ? Tr.tr("Volume (muted)") : Tr.tr("Volume (%1%)").arg(Math.round(Audio.volume * 100))
 -            font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
 +        TraySwitch {
-+            entry: discord.entry("Mute")
-+            text: checked ? "Muted" : "Mute"
-+            icon: checked ? "mic_off" : "mic"
++            entry: discord.entry("Deafen")
++            text: checked ? "Deafened" : "Deafen"
++            icon: checked ? "headset_off" : "headphones"
 +            activeColour: Colours.palette.m3error
 +            activeOnColour: Colours.palette.m3onError
          }
@@ -8450,14 +8664,6 @@ index d9a0728..d43040b 100644
 -        CustomMouseArea {
 -            Layout.fillWidth: true
 -            implicitHeight: Tokens.padding.medium * 3
-+        TraySwitch {
-+            entry: discord.entry("Deafen")
-+            text: checked ? "Deafened" : "Deafen"
-+            icon: checked ? "headset_off" : "headphones"
-+            activeColour: Colours.palette.m3error
-+            activeOnColour: Colours.palette.m3onError
-+        }
-+
 +        TraySwitch {
 +            entry: effects.entry("Active")
 +            text: "Effects"
@@ -8480,7 +8686,12 @@ index d9a0728..d43040b 100644
 +
 +    component Loudness: CustomMouseArea {
 +        id: loud
-+
+ 
+-            onWheel: event => {
+-                if (event.angleDelta.y > 0)
+-                    Audio.incrementVolume();
+-                else if (event.angleDelta.y < 0)
+-                    Audio.decrementVolume();
 +        property Line line
 +        property real peak
 +
@@ -8488,12 +8699,7 @@ index d9a0728..d43040b 100644
 +            const by = GlobalConfig.services.audioIncrement;
 +            root.step(line.pos, event.angleDelta.y > 0 ? by : -by);
 +        }
- 
--            onWheel: event => {
--                if (event.angleDelta.y > 0)
--                    Audio.incrementVolume();
--                else if (event.angleDelta.y < 0)
--                    Audio.decrementVolume();
++
 +        implicitHeight: 24
 +
 +        StyledSlider {
@@ -8742,8 +8948,7 @@ index d9a0728..d43040b 100644
 +                        implicitHeight: 32
 +                        radius: 16
 +                        color: quiet ? Colours.palette.m3errorContainer : Colours.palette.m3surfaceContainerHighest
- 
--            onClicked: root.popouts.detachRequested("audio")
++
 +                        StateLayer {
 +                            radius: app.radius
 +                            onClicked: {
@@ -8751,7 +8956,8 @@ index d9a0728..d43040b 100644
 +                                app.nodes.forEach(n => Audio.setStreamMuted(n, off));
 +                            }
 +                        }
-+
+ 
+-            onClicked: root.popouts.detachRequested("audio")
 +                        Row {
 +                            id: appRow
 +
@@ -9508,13 +9714,13 @@ index 30176e5..1c43c5e 100644
  }
 diff --git a/modules/bar/popouts/CallMenu.qml b/modules/bar/popouts/CallMenu.qml
 new file mode 100644
-index 0000000..5df772b
+index 0000000..27c8556
 --- /dev/null
 +++ b/modules/bar/popouts/CallMenu.qml
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,253 @@
 +pragma ComponentBehavior: Bound
 +
-+// The Discord call you are in: how long, mute and deafen. The switches are the ones from Discord's own tray menu.
++// The Discord call you are in: who is there and talks, how long, mute and deafen. The switches are the ones from Discord's own tray menu.
 +import QtQuick
 +import QtQuick.Layouts
 +import Quickshell
@@ -9527,10 +9733,15 @@ index 0000000..5df772b
 +    id: root
 +
 +    required property PopoutState popouts
++    readonly property string settings: "audio"
++    readonly property var call: Discord.call
 +    property int now
 +
 +    width: 460
 +    spacing: 12
++
++    Component.onCompleted: Discord.users++
++    Component.onDestruction: Discord.users--
 +
 +    Timer {
 +        running: Discord.inCall
@@ -9538,16 +9749,6 @@ index 0000000..5df772b
 +        repeat: true
 +        triggeredOnStart: true
 +        onTriggered: root.now = Math.max(0, Math.floor((Date.now() - Discord.since) / 1000))
-+    }
-+
-+    MenuHead {
-+        icon: "volume_up"
-+        title: "Sound"
-+        page: "audio"
-+    }
-+
-+    SoundTabs {
-+        popouts: root.popouts
 +    }
 +
 +    EmptyNote {
@@ -9579,7 +9780,10 @@ index 0000000..5df772b
 +                Layout.fillWidth: true
 +
 +                StyledText {
-+                    text: "In a call"
++                    width: parent.width
++                    text: root.call.channel || "In a call"
++                    textFormat: Text.PlainText
++                    elide: Text.ElideRight
 +                    font: Tokens.font.body.medium
 +                }
 +
@@ -9619,6 +9823,132 @@ index 0000000..5df772b
 +            text: checked ? "Deafened" : "Deafen"
 +            icon: checked ? "headset_off" : "headphones"
 +        }
++    }
++
++    GridLayout {
++        Layout.fillWidth: true
++        visible: root.call.state === "on" && root.call.people.length > 0
++        columns: 2
++        rowSpacing: 6
++        columnSpacing: 6
++
++        Repeater {
++            model: ScriptModel {
++                values: root.call.people.slice(0, 16).map(p => p.id)
++            }
++
++            StyledRect {
++                id: person
++
++                required property string modelData
++                readonly property var info: root.call.people.find(p => p.id === modelData) ?? null
++                readonly property bool talking: info?.talking ?? false
++
++                Layout.fillWidth: true
++                Layout.preferredWidth: 1
++                Layout.maximumWidth: (root.width - 6) / 2
++                implicitHeight: 56
++                radius: Tokens.rounding.large
++                color: Colours.palette.m3surfaceContainer
++                raised: true
++
++                // Green around the one who talks, like in Discord
++                Rectangle {
++                    anchors.centerIn: face
++                    width: 44
++                    height: 44
++                    radius: 22
++                    color: "transparent"
++                    border.width: 2
++                    border.color: "#23a55a"
++                    opacity: person.talking ? 1 : 0
++
++                    Behavior on opacity {
++                        Anim {
++                            type: Anim.FastEffects
++                        }
++                    }
++                }
++
++                ClipRect {
++                    id: face
++
++                    x: 10
++                    anchors.verticalCenter: parent.verticalCenter
++                    width: 36
++                    height: 36
++                    radius: 18
++                    color: Colours.palette.m3secondaryContainer
++
++                    StyledText {
++                        anchors.centerIn: parent
++                        text: (person.info?.name ?? "").slice(0, 1).toUpperCase()
++                        color: Colours.palette.m3onSecondaryContainer
++                    }
++
++                    Image {
++                        anchors.fill: parent
++                        source: person.info?.picture ?? ""
++                        sourceSize.width: 80
++                        asynchronous: true
++                    }
++                }
++
++                StyledText {
++                    anchors.left: face.right
++                    anchors.right: quiet.left
++                    anchors.margins: 10
++                    anchors.verticalCenter: parent.verticalCenter
++                    text: person.info?.name ?? ""
++                    textFormat: Text.PlainText
++                    elide: Text.ElideRight
++                }
++
++                MaterialIcon {
++                    id: quiet
++
++                    anchors.right: parent.right
++                    anchors.rightMargin: 12
++                    anchors.verticalCenter: parent.verticalCenter
++                    text: person.info?.deaf ? "headset_off" : person.info?.muted ? "mic_off" : ""
++                    fill: 1
++                    color: Colours.palette.m3error
++                    fontStyle: Tokens.font.icon.small
++                }
++            }
++        }
++    }
++
++    StyledText {
++        Layout.leftMargin: 6
++        visible: root.call.state === "on" && root.call.people.length > 16
++        text: `and ${root.call.people.length - 16} more`
++        font: Tokens.font.body.small
++        color: Colours.palette.m3outline
++    }
++
++    IconTextButton {
++        Layout.fillWidth: true
++        visible: Discord.inCall && ["ask", "no", "waiting"].includes(root.call.state)
++        enabled: root.call.state !== "waiting"
++        text: root.call.state === "waiting" ? "Look at Discord, it asks you there" : "Show who is here and who talks"
++        icon: "groups"
++        inactiveColour: Colours.palette.m3surfaceContainerHigh
++        inactiveOnColour: Colours.palette.m3onSurface
++        onClicked: {
++            root.popouts.pinned = true;
++            Discord.allow();
++        }
++    }
++
++    StyledText {
++        Layout.fillWidth: true
++        Layout.leftMargin: 6
++        visible: Discord.inCall && ["ask", "no"].includes(root.call.state)
++        text: root.call.state === "no" ? "Discord said no. Press it again to try once more." : "Discord asks you once if that is okay. It calls it StreamKit, that is its overlay for streamers."
++        wrapMode: Text.Wrap
++        font: Tokens.font.body.small
++        color: root.call.state === "no" ? Colours.palette.m3error : Colours.palette.m3outline
 +    }
 +
 +    TrayActions {
@@ -9714,10 +10044,10 @@ index 9978521..913ab27 100644
  }
 diff --git a/modules/bar/popouts/ClipsMenu.qml b/modules/bar/popouts/ClipsMenu.qml
 new file mode 100644
-index 0000000..1888181
+index 0000000..3a1b8b0
 --- /dev/null
 +++ b/modules/bar/popouts/ClipsMenu.qml
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,567 @@
 +pragma ComponentBehavior: Bound
 +
 +// Cut a recording or replay, make it small enough for Discord or turn it into a GIF.
@@ -9726,6 +10056,7 @@ index 0000000..1888181
 +import Quickshell
 +import Caelestia.Config
 +import qs.components
++import qs.components.containers
 +import qs.components.controls
 +import qs.services
 +
@@ -9733,9 +10064,44 @@ index 0000000..1888181
 +    id: root
 +
 +    required property PopoutState popouts
++    readonly property string info: root.video ? `${root.clock(root.length)} · ${Clips.sizeOf(root.video.size)}` : ""
++    readonly property string settings: "services"
++    readonly property Component buttons: RowLayout {
++        spacing: 6
++
++        IconButton {
++            type: IconButton.Text
++            icon: "play_arrow"
++            visible: !!root.video
++            onClicked: {
++                root.popouts.hasCurrent = false;
++                Extra.run("xdg-open", root.video.path);
++            }
++        }
++
++        IconButton {
++            type: IconButton.Text
++            icon: "folder_open"
++            visible: !!root.video
++            onClicked: {
++                root.popouts.hasCurrent = false;
++                Extra.run("dolphin", "--select", root.video.path);
++            }
++        }
++
++        IconButton {
++            type: IconButton.Text
++            icon: "close"
++            onClicked: root.popouts.hasCurrent = false
++        }
++    }
 +    readonly property var status: Clips.status
 +    readonly property var video: status.open
 +    readonly property real length: video?.seconds ?? 0
++    readonly property var shown: {
++        const words = search.text.toLowerCase().split(/\s+/).filter(w => w);
++        return status.clips.filter(c => words.every(w => `${c.name} ${c.from}`.toLowerCase().includes(w)));
++    }
 +    property real from // 0 to 1
 +    property real to: 1
 +    readonly property bool cut: from > 0 || to < 1
@@ -9821,46 +10187,6 @@ index 0000000..1888181
 +
 +        interval: 3000
 +        onTriggered: root.copied = ""
-+    }
-+
-+    MenuHead {
-+        icon: "perm_media"
-+        title: "Gallery"
-+        page: "services"
-+        info: root.video ? `${root.clock(root.length)} · ${Clips.sizeOf(root.video.size)}` : ""
-+
-+        IconButton {
-+            type: IconButton.Text
-+            icon: "play_arrow"
-+            visible: !!root.video
-+            onClicked: {
-+                root.popouts.hasCurrent = false;
-+                Extra.run("xdg-open", root.video.path);
-+            }
-+        }
-+
-+        IconButton {
-+            type: IconButton.Text
-+            icon: "folder_open"
-+            visible: !!root.video
-+            onClicked: {
-+                root.popouts.hasCurrent = false;
-+                Extra.run("dolphin", "--select", root.video.path);
-+            }
-+        }
-+
-+        IconButton {
-+            type: IconButton.Text
-+            icon: "close"
-+            onClicked: root.popouts.hasCurrent = false
-+        }
-+    }
-+
-+    MenuTabs {
-+        popouts: root.popouts
-+        tabs: [["clips", "Clips", "movie"], ["shots", "Screenshots", "photo_library"]]
-+        current: Extra.galleryTab
-+        onPicked: name => Extra.galleryTab = name
 +    }
 +
 +    StyledText {
@@ -10127,28 +10453,62 @@ index 0000000..1888181
 +        color: Colours.palette.m3error
 +    }
 +
-+    StyledText {
-+        Layout.leftMargin: 6
-+        Layout.topMargin: 6
++    RowLayout {
++        Layout.fillWidth: true
++        Layout.topMargin: 4
 +        visible: root.status.clips.length > 1
-+        text: "Newest"
-+        font: Tokens.font.title.builders.small.weight(Font.Medium).build()
-+    }
++        spacing: 10
 +
-+    Repeater {
-+        model: ScriptModel {
-+            values: root.status.clips.slice(0, 4).map(c => c.path)
++        StyledText {
++            Layout.fillWidth: true
++            Layout.leftMargin: 6
++            visible: !search.visible
++            text: "Newest"
++            font: Tokens.font.title.builders.small.weight(Font.Medium).build()
 +        }
 +
-+        RowCard {
++        SearchBar {
++            id: search
++
++            Layout.fillWidth: true
++            visible: root.status.clips.length > 4
++            topPadding: 10
++            bottomPadding: 10
++            placeholderText: `Search ${root.status.clips.length} clips by name, game or window`
++            onPressed: root.popouts.pinned = true
++        }
++    }
++
++    StyledText {
++        Layout.fillWidth: true
++        visible: root.status.clips.length > 1 && root.shown.length === 0
++        text: "No clip with that name"
++        horizontalAlignment: Text.AlignHCenter
++        color: Colours.palette.m3onSurfaceVariant
++    }
++
++    StyledListView {
++        id: list
++
++        Layout.fillWidth: true
++        visible: root.status.clips.length > 1 && root.shown.length > 0
++        implicitHeight: Math.min(4.5, root.shown.length) * 54 - 6
++        spacing: 6
++        clip: true
++        model: ScriptModel {
++            values: root.shown.map(c => c.path)
++        }
++
++        delegate: RowCard {
 +            id: clip
 +
 +            required property string modelData
++
++            width: list.width
 +            readonly property var info: root.status.clips.find(c => c.path === modelData) ?? null
 +            readonly property bool current: root.video?.path === modelData
 +
-+            visible: root.status.clips.length > 1
-+            implicitHeight: 40
++            implicitHeight: 48
 +            color: current ? Colours.palette.m3surfaceContainerHighest : Colours.palette.m3surfaceContainer
 +
 +            MaterialIcon {
@@ -10156,12 +10516,27 @@ index 0000000..1888181
 +                color: Colours.palette.m3onSurfaceVariant
 +            }
 +
-+            StyledText {
++            Column {
 +                Layout.fillWidth: true
-+                text: clip.info?.name ?? ""
-+                textFormat: Text.PlainText
-+                elide: Text.ElideMiddle
-+                font: Tokens.font.body.small
++
++                StyledText {
++                    width: parent.width
++                    text: clip.info?.name ?? ""
++                    textFormat: Text.PlainText
++                    elide: Text.ElideMiddle
++                    font: Tokens.font.body.small
++                }
++
++                // The game or window it was
++                StyledText {
++                    width: parent.width
++                    visible: text !== ""
++                    text: clip.info?.from ?? ""
++                    textFormat: Text.PlainText
++                    elide: Text.ElideRight
++                    font: Tokens.font.label.small
++                    color: Colours.palette.m3outline
++                }
 +            }
 +
 +            StyledText {
@@ -10943,21 +11318,24 @@ index 0000000..fe8ec01
 +}
 diff --git a/modules/bar/popouts/GalleryMenu.qml b/modules/bar/popouts/GalleryMenu.qml
 new file mode 100644
-index 0000000..2e002e7
+index 0000000..de7dd23
 --- /dev/null
 +++ b/modules/bar/popouts/GalleryMenu.qml
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,31 @@
 +// Your clips and your screenshots in one menu, with a tab for each.
 +import QtQuick
 +import qs.components
 +import qs.services
 +
-+Loader {
++TabbedMenu {
 +    id: root
 +
-+    required property PopoutState popouts
-+
-+    sourceComponent: Extra.galleryTab === "shots" ? shots : clips
++    title: "Gallery"
++    icon: "perm_media"
++    tabs: [["clips", "Clips", "movie"], ["shots", "Screenshots", "photo_library"]]
++    current: Extra.galleryTab
++    onPicked: name => Extra.galleryTab = name
++    page: Extra.galleryTab === "shots" ? shots : clips
 +
 +    Component {
 +        id: clips
@@ -11672,10 +12050,10 @@ index 0000000..d4a238d
 +}
 diff --git a/modules/bar/popouts/MenuTabs.qml b/modules/bar/popouts/MenuTabs.qml
 new file mode 100644
-index 0000000..06c20d8
+index 0000000..a9a4670
 --- /dev/null
 +++ b/modules/bar/popouts/MenuTabs.qml
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,90 @@
 +// The tabs of a menu that has more than one page.
 +import QtQuick
 +import QtQuick.Layouts
@@ -11690,6 +12068,8 @@ index 0000000..06c20d8
 +    required property var tabs // Name, title and icon of each
 +    required property string current
 +
++    readonly property int index: Math.max(0, tabs.findIndex(t => t[0] === current))
++
 +    signal picked(name: string)
 +
 +    Layout.fillWidth: true
@@ -11698,6 +12078,24 @@ index 0000000..06c20d8
 +    radius: 14
 +    color: Colours.palette.m3surfaceContainer
 +    raised: true
++
++    // Slides over to the one you pick
++    StyledRect {
++        x: 4 + root.index * width
++        y: 4
++        width: (root.width - 8) / Math.max(1, root.tabs.length)
++        height: root.height - 8
++        radius: 11
++        color: Colours.palette.m3primary
++
++        Behavior on x {
++            enabled: root.width > 0
++
++            Anim {
++                type: Anim.DefaultSpatial
++            }
++        }
++    }
 +
 +    Row {
 +        anchors.fill: parent
@@ -11715,7 +12113,7 @@ index 0000000..06c20d8
 +                width: (root.width - 8) / root.tabs.length
 +                height: root.height - 8
 +                radius: 11
-+                color: on ? Colours.palette.m3primary : "transparent"
++                color: "transparent"
 +
 +                StateLayer {
 +                    radius: tab.radius
@@ -13372,10 +13770,10 @@ index 0000000..02f5960
 +}
 diff --git a/modules/bar/popouts/ShotsMenu.qml b/modules/bar/popouts/ShotsMenu.qml
 new file mode 100644
-index 0000000..bd5953f
+index 0000000..cd39e45
 --- /dev/null
 +++ b/modules/bar/popouts/ShotsMenu.qml
-@@ -0,0 +1,335 @@
+@@ -0,0 +1,326 @@
 +pragma ComponentBehavior: Bound
 +
 +// Your screenshots: find one by the text in it, copy, draw on, save, drag into a chat or throw away.
@@ -13391,6 +13789,32 @@ index 0000000..bd5953f
 +    id: root
 +
 +    required property PopoutState popouts
++    readonly property string info: !root.shot ? "" : [root.ago(root.shot.at), root.shot.size, root.shot.copied ? "only copied" : ""].filter(t => t).join("  ·  ")
++    readonly property string settings: "apps"
++    readonly property Component buttons: RowLayout {
++        spacing: 6
++
++        IconButton {
++            type: IconButton.Text
++            icon: "screenshot_region"
++            onClicked: {
++                root.popouts.hasCurrent = false;
++                Extra.openTool("screenshot");
++            }
++        }
++
++        IconButton {
++            type: IconButton.Text
++            icon: "folder_open"
++            onClicked: {
++                root.popouts.hasCurrent = false;
++                if (root.shot && !root.shot.copied)
++                    Extra.run("dolphin", "--select", root.shot.path);
++                else
++                    Extra.run("xdg-open", Shots.folder);
++            }
++        }
++    }
 +    property string chosen
 +    readonly property var shown: {
 +        if (!Shots.found)
@@ -13445,41 +13869,6 @@ index 0000000..bd5953f
 +
 +        interval: 2500
 +        onTriggered: root.copied = ""
-+    }
-+
-+    MenuHead {
-+        icon: "perm_media"
-+        title: "Gallery"
-+        info: !root.shot ? "" : [root.ago(root.shot.at), root.shot.size, root.shot.copied ? "only copied" : ""].filter(t => t).join("  ·  ")
-+        page: "apps"
-+
-+        IconButton {
-+            type: IconButton.Text
-+            icon: "screenshot_region"
-+            onClicked: {
-+                root.popouts.hasCurrent = false;
-+                Extra.openTool("screenshot");
-+            }
-+        }
-+
-+        IconButton {
-+            type: IconButton.Text
-+            icon: "folder_open"
-+            onClicked: {
-+                root.popouts.hasCurrent = false;
-+                if (root.shot && !root.shot.copied)
-+                    Extra.run("dolphin", "--select", root.shot.path);
-+                else
-+                    Extra.run("xdg-open", Shots.folder);
-+            }
-+        }
-+    }
-+
-+    MenuTabs {
-+        popouts: root.popouts
-+        tabs: [["clips", "Clips", "movie"], ["shots", "Screenshots", "photo_library"]]
-+        current: Extra.galleryTab
-+        onPicked: name => Extra.galleryTab = name
 +    }
 +
 +    SearchBar {
@@ -13815,21 +14204,24 @@ index 0000000..eadc7c6
 +}
 diff --git a/modules/bar/popouts/SoundMenu.qml b/modules/bar/popouts/SoundMenu.qml
 new file mode 100644
-index 0000000..35844df
+index 0000000..3852e95
 --- /dev/null
 +++ b/modules/bar/popouts/SoundMenu.qml
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,39 @@
 +// Everything about sound in one menu, with a tab for each part.
 +import QtQuick
 +import qs.components
 +import qs.services
 +
-+Loader {
++TabbedMenu {
 +    id: root
 +
-+    required property PopoutState popouts
-+
-+    sourceComponent: Extra.soundTab === "sounds" ? sounds : Extra.soundTab === "call" ? call : volume
++    title: "Sound"
++    icon: "volume_up"
++    tabs: [["audio", "Volume", "volume_up"], ["sounds", "Soundboard", "music_note"], ...(Discord.inCall || Extra.soundTab === "call" ? [["call", "Call", "call"]] : [])]
++    current: Extra.soundTab
++    onPicked: name => Extra.soundTab = name
++    page: Extra.soundTab === "sounds" ? sounds : Extra.soundTab === "call" ? call : volume
 +
 +    Component {
 +        id: volume
@@ -13855,26 +14247,12 @@ index 0000000..35844df
 +        }
 +    }
 +}
-diff --git a/modules/bar/popouts/SoundTabs.qml b/modules/bar/popouts/SoundTabs.qml
-new file mode 100644
-index 0000000..4ba1d01
---- /dev/null
-+++ b/modules/bar/popouts/SoundTabs.qml
-@@ -0,0 +1,8 @@
-+// Volume, soundboard and the call you are in, all in the sound menu.
-+import qs.services
-+
-+MenuTabs {
-+    tabs: [["audio", "Volume", "volume_up"], ["sounds", "Soundboard", "music_note"], ...(Discord.inCall || Extra.soundTab === "call" ? [["call", "Call", "call"]] : [])]
-+    current: Extra.soundTab
-+    onPicked: name => Extra.soundTab = name
-+}
 diff --git a/modules/bar/popouts/SoundsMenu.qml b/modules/bar/popouts/SoundsMenu.qml
 new file mode 100644
-index 0000000..b92d09d
+index 0000000..00cbd01
 --- /dev/null
 +++ b/modules/bar/popouts/SoundsMenu.qml
-@@ -0,0 +1,461 @@
+@@ -0,0 +1,455 @@
 +pragma ComponentBehavior: Bound
 +
 +// The soundboard. A click plays a sound, another click stops it.
@@ -13891,6 +14269,30 @@ index 0000000..b92d09d
 +    id: root
 +
 +    required property PopoutState popouts
++    readonly property string settings: "audio"
++    readonly property Component buttons: RowLayout {
++        spacing: 6
++
++        IconTextButton {
++            text: "Stop"
++            icon: "stop"
++            opacity: root.status.playing.length ? 1 : 0
++            enabled: opacity > 0
++            inactiveColour: Colours.palette.m3errorContainer
++            inactiveOnColour: Colours.palette.m3onErrorContainer
++            onClicked: Sounds.stop()
++        }
++
++        IconButton {
++            type: root.editing ? IconButton.Filled : IconButton.Text
++            icon: root.editing ? "check" : "edit"
++            onClicked: {
++                root.popouts.pinned = true;
++                root.editing = !root.editing;
++                root.choosing = "";
++            }
++        }
++    }
 +    readonly property var status: Sounds.status
 +    property string choosing // The sound you change right now
 +    property bool editing // A click opens a sound instead of playing it
@@ -13922,36 +14324,6 @@ index 0000000..b92d09d
 +        target: root.popouts
 +    }
 +    Component.onDestruction: Sounds.users--
-+
-+    MenuHead {
-+        icon: "volume_up"
-+        title: "Sound"
-+        page: "audio"
-+
-+        IconTextButton {
-+            text: "Stop"
-+            icon: "stop"
-+            opacity: root.status.playing.length ? 1 : 0
-+            enabled: opacity > 0
-+            inactiveColour: Colours.palette.m3errorContainer
-+            inactiveOnColour: Colours.palette.m3onErrorContainer
-+            onClicked: Sounds.stop()
-+        }
-+
-+        IconButton {
-+            type: root.editing ? IconButton.Filled : IconButton.Text
-+            icon: root.editing ? "check" : "edit"
-+            onClicked: {
-+                root.popouts.pinned = true;
-+                root.editing = !root.editing;
-+                root.choosing = "";
-+            }
-+        }
-+    }
-+
-+    SoundTabs {
-+        popouts: root.popouts
-+    }
 +
 +    SearchBar {
 +        id: search
@@ -14336,12 +14708,102 @@ index 0000000..b92d09d
 +        onTriggered: Sounds.save()
 +    }
 +}
+diff --git a/modules/bar/popouts/TabbedMenu.qml b/modules/bar/popouts/TabbedMenu.qml
+new file mode 100644
+index 0000000..2a302e7
+--- /dev/null
++++ b/modules/bar/popouts/TabbedMenu.qml
+@@ -0,0 +1,84 @@
++// A menu with tabs: the top stays where it is, only the page below changes.
++// A page can have `info` for the line below the title, `settings` for the gear and `buttons` for the top right.
++import QtQuick
++import QtQuick.Layouts
++import qs.components
++
++ColumnLayout {
++    id: root
++
++    required property PopoutState popouts
++    property alias icon: head.icon
++    property alias title: head.title
++    property alias tabs: bar.tabs
++    property alias current: bar.current
++    property alias page: page.sourceComponent
++    property int last: -1
++
++    signal picked(name: string)
++
++    width: 460
++    spacing: 12
++
++    MenuHead {
++        id: head
++
++        title: ""
++        info: page.item?.info ?? ""
++        page: page.item?.settings ?? "audio"
++
++        Loader {
++            visible: !!item
++            sourceComponent: page.item?.buttons ?? null
++        }
++    }
++
++    MenuTabs {
++        id: bar
++
++        popouts: root.popouts
++        tabs: []
++        current: ""
++        onPicked: name => root.picked(name)
++    }
++
++    Loader {
++        id: page
++
++        Layout.fillWidth: true
++        focus: true
++        onLoaded: {
++            // Comes in from the side its tab is on
++            if (root.last >= 0 && root.last !== bar.index) {
++                slide.from = bar.index > root.last ? 40 : -40;
++                come.restart();
++            }
++            root.last = bar.index;
++        }
++
++        transform: Translate {
++            id: shift
++        }
++
++        ParallelAnimation {
++            id: come
++
++            Anim {
++                target: page
++                property: "opacity"
++                from: 0
++                to: 1
++                type: Anim.DefaultEffects
++            }
++
++            Anim {
++                id: slide
++
++                target: shift
++                property: "x"
++                to: 0
++                type: Anim.DefaultSpatial
++            }
++        }
++    }
++}
 diff --git a/modules/bar/popouts/ToolsMenu.qml b/modules/bar/popouts/ToolsMenu.qml
 new file mode 100644
-index 0000000..51d70b8
+index 0000000..0477d75
 --- /dev/null
 +++ b/modules/bar/popouts/ToolsMenu.qml
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,115 @@
 +pragma ComponentBehavior: Bound
 +
 +// All the small tools and switches in one place.
@@ -14357,6 +14819,7 @@ index 0000000..51d70b8
 +    id: root
 +
 +    required property PopoutState popouts
++    readonly property var titles: ["Capture and copy", "Sound and apps", "Desktop and system"]
 +    readonly property var rows: [["screenshot", "record", "clips", "text", "colour", "pin", "clipboard", "emoji"], ["mixer", "call", "sounds", "obs", "phone", "downloads", "github", "notes"], ["desktops", "wallpapers", "displays", "usage", "updates", "keys", "welcome", "fix"]]
 +    readonly property var others: [
 +        {
@@ -14371,7 +14834,7 @@ index 0000000..51d70b8
 +        }
 +    ]
 +
-+    width: 690
++    width: 740
 +    spacing: 6
 +
 +    MenuHead {
@@ -14385,17 +14848,36 @@ index 0000000..51d70b8
 +        screenState: ShellState.forScreen((root.QsWindow.window as QsWindow)?.screen ?? null) ?? ShellState.forActive()
 +    }
 +
-+    GridLayout {
-+        Layout.fillWidth: true
-+        Layout.topMargin: 8
-+        columns: 8
-+        rowSpacing: 2
-+        columnSpacing: 0
++    Repeater {
++        model: root.rows
 +
-+        Repeater {
-+            model: [].concat(...root.rows).map(id => Extra.tools.find(t => t.id === id) ?? root.others.find(t => t.id === id)).filter(t => t)
++        ColumnLayout {
++            id: group
 +
-+            Tile {}
++            required property int index
++            required property var modelData
++
++            Layout.fillWidth: true
++            Layout.topMargin: 10
++            spacing: 2
++
++            StyledText {
++                Layout.leftMargin: 6
++                text: root.titles[group.index]
++                font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
++                color: Colours.palette.m3onSurfaceVariant
++            }
++
++            RowLayout {
++                Layout.fillWidth: true
++                spacing: 0
++
++                Repeater {
++                    model: group.modelData.map(id => Extra.tools.find(t => t.id === id) ?? root.others.find(t => t.id === id)).filter(t => t)
++
++                    Tile {}
++                }
++            }
 +        }
 +    }
 +
@@ -18330,10 +18812,10 @@ index 0000000..dfea8a9
 +    }
 +}
 diff --git a/modules/dashboard/Media.qml b/modules/dashboard/Media.qml
-index b135fd0..4d9c74d 100644
+index b135fd0..950010c 100644
 --- a/modules/dashboard/Media.qml
 +++ b/modules/dashboard/Media.qml
-@@ -12,6 +12,9 @@ Item {
+@@ -12,9 +12,46 @@ Item {
  
      required property ScreenState screenState
  
@@ -18342,6 +18824,61 @@ index b135fd0..4d9c74d 100644
 +
      implicitWidth: Tokens.sizes.dashboard.mediaTabWidth
      implicitHeight: Tokens.sizes.dashboard.mediaTabHeight
+ 
++    // Reads the colours of the cover
++    Canvas {
++        id: sampler
++
++        readonly property string url: Players.getArtUrl(Players.active)
++
++        function begin(): void {
++            if (!available)
++                return;
++            if (!url)
++                Cover.found = false;
++            else if (isImageLoaded(url))
++                requestPaint();
++            else
++                loadImage(url);
++        }
++
++        width: 40
++        height: 40
++        opacity: 0
++        renderStrategy: Canvas.Immediate
++        onAvailableChanged: begin()
++        onUrlChanged: begin()
++        onImageLoaded: requestPaint()
++        onPaint: {
++            if (!url || !isImageLoaded(url))
++                return;
++            const ctx = getContext("2d");
++            ctx.clearRect(0, 0, 40, 40);
++            ctx.drawImage(url, 0, 0, 40, 40);
++            Cover.look(ctx.getImageData(0, 0, 40, 40).data);
++        }
++    }
++
+     BackgroundShapes {
+         anchors.fill: parent
+     }
+@@ -95,7 +132,7 @@ Item {
+                         Layout.topMargin: (pathBounds().height - implicitSize) / 2
+                         Layout.bottomMargin: (pathBounds().height - implicitSize) / 2 + Tokens.spacing.small
+                         Layout.alignment: Qt.AlignHCenter
+-                        color: Colours.palette.m3primaryContainer
++                        color: Cover.m3primaryContainer
+                         implicitSize: icon.implicitHeight + Tokens.padding.extraLarge * 2
+                         shape: MaterialShape.ClamShell
+ 
+@@ -109,7 +146,7 @@ Item {
+                             anchors.centerIn: parent
+                             text: "queue_music"
+                             fontStyle: Tokens.font.icon.builders.large.scale(2).build()
+-                            color: Colours.palette.m3onPrimaryContainer
++                            color: Cover.m3onPrimaryContainer
+                         }
+                     }
  
 diff --git a/modules/dashboard/Performance.qml b/modules/dashboard/Performance.qml
 index f87323a..84d9fa5 100644
@@ -19977,8 +20514,34 @@ index 65b58af..b48d923 100644
                  color: Colours.palette.m3onSecondaryContainer
                  font: Tokens.font.body.builders.small.vaxis("slnt", -4).build()
                  width: Math.min(implicitWidth, Tokens.sizes.dashboard.userWidth - wmContainer.x - Tokens.padding.medium * 2 - wmIcon.implicitWidth - wmLabel.spacing - Tokens.padding.extraLarge)
+diff --git a/modules/dashboard/media/BackgroundShapes.qml b/modules/dashboard/media/BackgroundShapes.qml
+index 8523b9b..d37752d 100644
+--- a/modules/dashboard/media/BackgroundShapes.qml
++++ b/modules/dashboard/media/BackgroundShapes.qml
+@@ -75,7 +75,7 @@ Item {
+ 
+         implicitSize: root.minSize + (index / root.count) * (root.maxSize - root.minSize)
+         shape: root.shapePool[Math.floor(Math.random() * root.shapePool.length)]
+-        color: [Colours.palette.m3primaryContainer, Colours.palette.m3secondaryContainer, Colours.palette.m3tertiaryContainer, Colours.palette.m3outlineVariant][colourIdx]
++        color: [Cover.m3primaryContainer, Cover.m3secondaryContainer, Cover.m3tertiaryContainer, Colours.palette.m3outlineVariant][colourIdx]
+         opacity: Colours.light ? root.lightOpacities[colourIdx] : root.darkOpacities[colourIdx]
+         rotation: root.rand(0, 360)
+ 
+diff --git a/modules/dashboard/media/CoverVisualiser.qml b/modules/dashboard/media/CoverVisualiser.qml
+index 4322447..48f057d 100644
+--- a/modules/dashboard/media/CoverVisualiser.qml
++++ b/modules/dashboard/media/CoverVisualiser.qml
+@@ -56,7 +56,7 @@ Item {
+             asynchronous: true
+             capStyle: root.Tokens.rounding.scale === 0 ? ShapePath.SquareCap : ShapePath.RoundCap
+             strokeWidth: 360 / GlobalConfig.services.visualiserBars - root.Tokens.spacing.small / 4
+-            strokeColor: Colours.palette.m3primary
++            strokeColor: Cover.m3primary
+ 
+             startX: root.centerX + shapeEdgeDist * cos
+             startY: root.centerY + shapeEdgeDist * sin
 diff --git a/modules/dashboard/media/Details.qml b/modules/dashboard/media/Details.qml
-index 28ce147..f1db1de 100644
+index 28ce147..c886bde 100644
 --- a/modules/dashboard/media/Details.qml
 +++ b/modules/dashboard/media/Details.qml
 @@ -36,12 +36,30 @@ ColumnLayout {
@@ -20007,7 +20570,7 @@ index 28ce147..f1db1de 100644
 +            type: IconButton.Text
 +            icon: "favorite"
 +            label.fill: Spotify.liked ? 1 : 0
-+            inactiveOnColour: Spotify.liked ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
++            inactiveOnColour: Spotify.liked ? Cover.m3primary : Colours.palette.m3onSurfaceVariant
 +            onClicked: Spotify.send({
 +                do: "like",
 +                track: Spotify.track,
@@ -20017,6 +20580,122 @@ index 28ce147..f1db1de 100644
      }
  
      StyledText {
+@@ -56,7 +74,7 @@ ColumnLayout {
+     StyledText {
+         Layout.fillWidth: true
+         text: Players.active?.trackAlbum || Tr.tr("Unknown album")
+-        color: Colours.palette.m3secondary
++        color: Cover.m3secondary
+         font: Tokens.font.title.medium
+         elide: Text.ElideRight
+         animate: true
+@@ -90,6 +108,8 @@ ColumnLayout {
+             Layout.fillWidth: true
+             value: Players.active ? Players.active.position / (Players.active.length || 1) : 0
+             enabled: (Players.active?.canSeek ?? false) && !root.hasUnknownLength
++            fgColour: enabled ? Cover.m3primary : Qt.alpha(Colours.palette.m3onSurface, 0.38)
++            bgColour: enabled ? Cover.m3secondaryContainer : Qt.alpha(Colours.palette.m3onSurface, 0.1)
+             wavy: true
+             animateWave: Players.active?.isPlaying ?? false
+             waveFrequency: 5
+@@ -123,8 +143,7 @@ ColumnLayout {
+         Layout.fillWidth: true
+         spacing: Tokens.spacing.extraSmall
+ 
+-        IconButton {
+-            type: IconButton.Tonal
++        Soft {
+             icon: "shuffle"
+             isRound: true
+             shapeMorph: true
+@@ -135,10 +154,9 @@ ColumnLayout {
+             implicitWidth: Math.round(implicitHeight * 0.9)
+         }
+ 
+-        IconButton {
++        Soft {
+             id: previousBtn
+ 
+-            type: IconButton.Tonal
+             icon: "skip_previous"
+             isRound: true
+             shapeMorph: true
+@@ -150,6 +168,10 @@ ColumnLayout {
+         IconButton {
+             id: playPauseBtn
+ 
++            activeColour: Cover.m3primary
++            activeOnColour: Cover.m3onPrimary
++            inactiveColour: Cover.m3primary
++            inactiveOnColour: Cover.m3onPrimary
+             icon: Players.active?.isPlaying ? "pause" : "play_arrow"
+             isRound: true
+             shapeMorph: true
+@@ -160,10 +182,9 @@ ColumnLayout {
+             onClicked: Players.active?.togglePlaying()
+         }
+ 
+-        IconButton {
++        Soft {
+             id: nextBtn
+ 
+-            type: IconButton.Tonal
+             icon: "skip_next"
+             isRound: true
+             shapeMorph: true
+@@ -172,8 +193,7 @@ ColumnLayout {
+             onClicked: Players.active?.next()
+         }
+ 
+-        IconButton {
+-            type: IconButton.Tonal
++        Soft {
+             icon: Players.active?.loopState === MprisLoopState.Track ? "repeat_one" : "repeat"
+             isRound: true
+             shapeMorph: true
+@@ -192,4 +212,12 @@ ColumnLayout {
+             implicitWidth: Math.round(implicitHeight * 0.9)
+         }
+     }
++
++    component Soft: IconButton {
++        type: IconButton.Tonal
++        activeColour: Cover.m3secondary
++        activeOnColour: Cover.m3onSecondary
++        inactiveColour: Cover.m3secondaryContainer
++        inactiveOnColour: Cover.m3onSecondaryContainer
++    }
+ }
+diff --git a/modules/dashboard/media/LyricList.qml b/modules/dashboard/media/LyricList.qml
+index b589864..4401ea9 100644
+--- a/modules/dashboard/media/LyricList.qml
++++ b/modules/dashboard/media/LyricList.qml
+@@ -166,7 +166,7 @@ Item {
+                 Layout.alignment: Qt.AlignHCenter
+                 implicitWidth: shape.implicitSize + Tokens.padding.medium * 2
+                 implicitHeight: shape.implicitSize + Tokens.padding.medium * 2
+-                color: Colours.palette.m3primaryContainer
++                color: Cover.m3primaryContainer
+                 radius: Tokens.rounding.full
+ 
+                 LoadingIndicator {
+@@ -259,14 +259,14 @@ Item {
+             anchors.right: lyrics.contentItem.right
+ 
+             text: modelData || ". . ."
+-            color: ListView.isCurrentItem ? Colours.palette.m3primary : mouse.containsMouse ? Colours.palette.m3onSurface : Colours.palette.m3outline
++            color: ListView.isCurrentItem ? Cover.m3primary : mouse.containsMouse ? Colours.palette.m3onSurface : Colours.palette.m3outline
+             font: Tokens.font.body.medium
+             wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+ 
+             layer.enabled: effectScale > 0
+             layer.effect: MultiEffect {
+                 shadowEnabled: true
+-                shadowColor: Colours.palette.m3primary
++                shadowColor: Cover.m3primary
+                 shadowOpacity: 0.5 * lyric.effectScale
+                 shadowBlur: 0.6 * lyric.effectScale
+                 blur: 0.4 * lyric.effectScale
 diff --git a/modules/dashboard/media/LyricsAndSelector.qml b/modules/dashboard/media/LyricsAndSelector.qml
 index 8037c50..919903c 100644
 --- a/modules/dashboard/media/LyricsAndSelector.qml
@@ -22132,10 +22811,10 @@ index 0000000..fe555ec
 +}
 diff --git a/modules/draw/Draw.qml b/modules/draw/Draw.qml
 new file mode 100644
-index 0000000..689ba79
+index 0000000..5f4be89
 --- /dev/null
 +++ b/modules/draw/Draw.qml
-@@ -0,0 +1,960 @@
+@@ -0,0 +1,1037 @@
 +pragma ComponentBehavior: Bound
 +
 +// Draw on a screenshot: pen, marker, arrows, shapes, words, numbers, hide a part, cut it smaller. Then copy or save it.
@@ -22281,6 +22960,46 @@ index 0000000..689ba79
 +                if (m.points)
 +                    to.points = m.points.map(p => [p[0] + dx, p[1] + dy]);
 +                return to;
++            }
++
++            // Where you can pull it. The names say which numbers move
++            function handles(m: var): var {
++                if (m.type === "line" || m.type === "arrow")
++                    return [[m.x1, m.y1, "x1", "y1"], [m.x2, m.y2, "x2", "y2"]];
++                if (["box", "circle", "hide"].includes(m.type))
++                    return [[m.x1, m.y1, "x1", "y1"], [m.x2, m.y1, "x2", "y1"], [m.x1, m.y2, "x1", "y2"], [m.x2, m.y2, "x2", "y2"]];
++                const b = bounds(m);
++                return [[b.x + b.width, b.y + b.height, "", ""]];
++            }
++
++            function pulled(m: var, part: var, x: real, y: real): var {
++                if (part[2])
++                    return Object.assign({}, m, {
++                        [part[2]]: x,
++                        [part[3]]: y
++                    });
++                const b = bounds(m);
++                if (m.type === "text" || m.type === "number") {
++                    const ox = m.type === "text" ? m.x1 : m.x1 - m.size * 0.75;
++                    const oy = m.type === "text" ? m.y1 : m.y1 - m.size * 0.75;
++                    const f = Math.max(10 / fit / m.size, Math.max((x - ox) / b.width, (y - oy) / b.height));
++                    const to = Object.assign({}, m, {
++                        size: m.size * f,
++                        w: m.w * f,
++                        h: m.h * f,
++                        level: -1
++                    });
++                    if (m.type === "number") { // Its other corner stays
++                        to.x1 = ox + to.size * 0.75;
++                        to.y1 = oy + to.size * 0.75;
++                    }
++                    return to;
++                }
++                const fx = b.width * fit < 12 ? 1 : Math.max(0.05, (x - b.x) / b.width);
++                const fy = b.height * fit < 12 ? 1 : Math.max(0.05, (y - b.y) / b.height);
++                return Object.assign({}, m, {
++                    points: m.points.map(p => [b.x + (p[0] - b.x) * fx, b.y + (p[1] - b.y) * fy])
++                });
 +            }
 +
 +            function paint(colour: string): void {
@@ -22664,6 +23383,16 @@ index 0000000..689ba79
 +                                    return;
 +                                }
 +                                if (root.tool === "move") {
++                                    const part = win.chosenMark ? win.handles(win.chosenMark).find(h => Math.hypot(h[0] - x, h[1] - y) * win.fit < 14) : null;
++                                    if (part) {
++                                        win.grab = {
++                                            mark: win.chosenMark,
++                                            part: part,
++                                            x: x,
++                                            y: y
++                                        };
++                                        return;
++                                    }
 +                                    const m = win.hit(x, y);
 +                                    win.chosen = m?.id ?? -1;
 +                                    win.grab = m ? {
@@ -22723,7 +23452,10 @@ index 0000000..689ba79
 +                                    if (win.held < 0 && Math.hypot(event.x - g.x, event.y - g.y) * win.fit < 4)
 +                                        return;
 +                                    win.held = g.mark.id;
-+                                    win.live = win.shifted(g.mark, event.x - g.x, event.y - g.y);
++                                    if (g.part)
++                                        win.live = win.pulled(g.mark, g.part, g.part[0] + event.x - g.x, g.part[1] + event.y - g.y);
++                                    else
++                                        win.live = win.shifted(g.mark, event.x - g.x, event.y - g.y);
 +                                    return;
 +                                }
 +                                const m = win.live;
@@ -22800,6 +23532,8 @@ index 0000000..689ba79
 +
 +                    // Around the one you clicked
 +                    Rectangle {
++                        id: frame
++
 +                        readonly property var m: words.visible ? null : win.held >= 0 ? win.live : win.chosenMark
 +                        readonly property rect b: m ? win.bounds(m) : Qt.rect(0, 0, 0, 0)
 +
@@ -22820,6 +23554,28 @@ index 0000000..689ba79
 +                            color: "transparent"
 +                            border.width: 1
 +                            border.color: Qt.alpha("black", 0.6)
++                        }
++                    }
++
++                    // Pull these to change its size
++                    Repeater {
++                        model: words.visible ? 0 : frame.m ? win.handles(frame.m).length : 0
++
++                        Rectangle {
++                            required property int index
++                            readonly property var at: frame.m ? win.handles(frame.m)[index] ?? null : null
++                            readonly property bool line: frame.m?.type === "line" || frame.m?.type === "arrow"
++                            readonly property real out: !at || line ? 0 : 6 // On the frame, not on the drawing
++
++                            visible: !!at
++                            x: at ? (at[0] - win.crop.x) * win.fit - 7 + (at[0] > frame.b.x + frame.b.width / 2 ? out : -out) : 0
++                            y: at ? (at[1] - win.crop.y) * win.fit - 7 + (at[1] > frame.b.y + frame.b.height / 2 ? out : -out) : 0
++                            width: 14
++                            height: 14
++                            radius: 7
++                            color: "white"
++                            border.width: 2
++                            border.color: "#0a84ff"
 +                        }
 +                    }
 +
@@ -22860,7 +23616,7 @@ index 0000000..689ba79
 +                        id: hint
 +
 +                        anchors.centerIn: parent
-+                        text: win.sure ? "Once more throws your drawing away" : bar.hint ? bar.hint : root.tool !== "move" ? "" : !win.chosenMark ? "Click something you drew" : win.chosenMark.type === "text" ? "Drag it, pick a colour or size, click twice to rewrite it  ·  Del removes it" : "Drag it, pick a colour or size  ·  Del removes it"
++                        text: win.sure ? "Once more throws your drawing away" : bar.hint ? bar.hint : root.tool !== "move" ? "" : !win.chosenMark ? "Click something you drew" : win.chosenMark.type === "text" ? "Drag it, pull the dot, pick a colour, click twice to rewrite it  ·  Del removes it" : "Drag it, pull a dot to resize it, pick a colour  ·  Del removes it"
 +                        font: Tokens.font.body.small
 +                        color: win.sure ? Colours.palette.m3onErrorContainer : Colours.palette.m3onSurface
 +                    }
@@ -23243,10 +23999,10 @@ index 0000000..acf8696
 +    }
 +}
 diff --git a/modules/drawers/ContentWindow.qml b/modules/drawers/ContentWindow.qml
-index 3ca0014..0d5b571 100644
+index 3ca0014..108de8a 100644
 --- a/modules/drawers/ContentWindow.qml
 +++ b/modules/drawers/ContentWindow.qml
-@@ -25,7 +25,9 @@ StyledWindow {
+@@ -25,13 +25,15 @@ StyledWindow {
      readonly property HyprlandMonitor monitor: Hypr.monitorFor(screen)
      readonly property HyprlandWorkspace specialWs: Hypr.specialWorkspaceFor(monitor)
      readonly property bool hasFullscreenOnNormalWs: Hypr.hasFullscreenWindowOnWs(monitor?.activeWorkspace)
@@ -23257,6 +24013,13 @@ index 3ca0014..0d5b571 100644
  
      property real fsTransitionProg: hasFullscreen ? 1 : 0
      readonly property real sdfBorderOffset: 2 * fsTransitionProg // SDFs joins are not exact, so offset by 2px to ensure nothing shows
+     readonly property real borderThickness: contentItem.Config.border.thickness * (1 - fsTransitionProg)
+     readonly property real roundingScale: (RuntimeState.gameMode && GlobalConfig.utilities.gameMode.options["decoration:rounding"] === 0 ? 0 : 1) * (1 - fsTransitionProg)
+-    readonly property real shadowOpacity: 0.7 * (1 - fsTransitionProg)
++    readonly property real shadowOpacity: (Colours.light ? 0.35 : 0.7) * (1 - fsTransitionProg)
+     readonly property real borderLayoutThickness: hasFullscreen ? 0 : contentItem.Config.border.thickness
+ 
+     property color surfaceColour: Colours.tPalette.m3surface
 @@ -50,17 +52,47 @@ StyledWindow {
          return Math.max(...thresholds);
      }
@@ -27619,17 +28382,98 @@ index 0000000..09d2d57
 +        onHeard: news => root.status = news
 +    }
 +}
+diff --git a/services/Colours.qml b/services/Colours.qml
+index 0d24069..c8538f2 100644
+--- a/services/Colours.qml
++++ b/services/Colours.qml
+@@ -73,6 +73,8 @@ Singleton {
+ 
+         for (const [name, colour] of Object.entries(scheme.colours)) {
+             const propName = name.startsWith("term") ? name : `m3${name}`;
++            if (name === "shadow")
++                continue; // Always black. In a white theme it was white, and that glows
+             if (colours.hasOwnProperty(propName))
+                 colours[propName] = `#${colour}`;
+         }
+diff --git a/services/Cover.qml b/services/Cover.qml
+new file mode 100644
+index 0000000..8d5ce73
+--- /dev/null
++++ b/services/Cover.qml
+@@ -0,0 +1,61 @@
++pragma Singleton
++
++// The colours of the cover that plays, for the Media tab. Without a colourful cover they are the ones of your theme
++import QtQuick
++import Quickshell
++import qs.services
++
++Singleton {
++    id: root
++
++    property bool found
++    property real hue
++    property real strength
++    readonly property bool light: Colours.light
++
++    readonly property color m3primary: make(1, light ? 0.36 : 0.76, Colours.palette.m3primary)
++    readonly property color m3onPrimary: make(0.6, light ? 0.97 : 0.12, Colours.palette.m3onPrimary)
++    readonly property color m3primaryContainer: make(0.75, light ? 0.8 : 0.3, Colours.palette.m3primaryContainer)
++    readonly property color m3onPrimaryContainer: make(0.75, light ? 0.15 : 0.9, Colours.palette.m3onPrimaryContainer)
++    readonly property color m3secondary: make(0.55, light ? 0.4 : 0.74, Colours.palette.m3secondary)
++    readonly property color m3onSecondary: make(0.6, light ? 0.97 : 0.12, Colours.palette.m3onSecondary)
++    readonly property color m3secondaryContainer: make(0.4, light ? 0.86 : 0.2, Colours.palette.m3secondaryContainer)
++    readonly property color m3onSecondaryContainer: make(0.4, light ? 0.18 : 0.88, Colours.palette.m3onSecondaryContainer)
++    readonly property color m3tertiaryContainer: make(0.6, light ? 0.76 : 0.36, Colours.palette.m3tertiaryContainer)
++
++    function make(much: real, lightness: real, otherwise: color): color {
++        return found ? Qt.hsla(hue, strength * much, lightness, 1) : otherwise;
++    }
++
++    // Takes the strongest colour, not the most common one: that is nearly always black
++    function look(data: var): void {
++        const bins = Array.from({
++            length: 24
++        }, () => [0, 0, 0, 0]);
++        const count = data.length / 4;
++        for (let i = 0; i < data.length; i += 4) {
++            const r = data[i] / 255;
++            const g = data[i + 1] / 255;
++            const b = data[i + 2] / 255;
++            const max = Math.max(r, g, b);
++            const range = max - Math.min(r, g, b);
++            if (range < 0.12)
++                continue;
++            const h = (max === r ? ((g - b) / range + 6) % 6 : max === g ? (b - r) / range + 2 : (r - g) / range + 4) / 6;
++            const bin = bins[Math.min(23, Math.floor(h * 24))];
++            bin[0] += range * range;
++            bin[1] += r * range * range;
++            bin[2] += g * range * range;
++            bin[3] += b * range * range;
++        }
++        const best = bins.reduce((a, b) => b[0] > a[0] ? b : a);
++        if (best[0] / count < 0.004) {
++            found = false;
++            return;
++        }
++        const c = Qt.rgba(best[1] / best[0], best[2] / best[0], best[3] / best[0], 1);
++        hue = c.hslHue;
++        strength = Math.max(0.45, Math.min(0.85, c.hslSaturation));
++        found = true;
++    }
++}
 diff --git a/services/Discord.qml b/services/Discord.qml
 new file mode 100644
-index 0000000..6c888b3
+index 0000000..56cba77
 --- /dev/null
 +++ b/services/Discord.qml
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,40 @@
 +// Your Discord call, seen from Discord using the microphone
 +pragma Singleton
 +
 +import QtQuick
 +import Quickshell
++import qs.components.misc
 +import qs.services
 +import Quickshell.Services.Pipewire
 +
@@ -27641,6 +28485,26 @@ index 0000000..6c888b3
 +        return p["media.class"] === "Stream/Input/Audio" && (/discord/i.test(`${p["application.process.binary"]} ${p["application.name"]}`) || /WEBRTC/.test(p["application.name"] ?? ""));
 +    })
 +    property real since
++    property int users // Menus that show who is there
++    property var call: ({
++            state: "off",
++            channel: "",
++            people: []
++        })
++
++    function allow(): void {
++        helper.send({
++            do: "allow"
++        });
++    }
++
++    Helper {
++        id: helper
++
++        script: "call.py"
++        wanted: root.users > 0 && root.inCall
++        onHeard: news => root.call = news
++    }
 +
 +    onInCallChanged: since = Date.now()
 +}
