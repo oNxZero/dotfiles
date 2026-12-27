@@ -65,7 +65,7 @@ You do not need most of them: the tools button in the bar has every small menu a
 | Super + drag, then 1 to 4 | bring the window along to that desktop |
 | Alt + Tab | switch windows |
 | Super + F1 | every key on one page |
-| Super + M | sound: volume and device for every app |
+| Super + M | sound: volume and device for every app, with tabs for the soundboard and the call you are in |
 | Super + Shift + D | displays: brightness, refresh rate, switch a monitor off |
 | Super + Shift + N | quick notes in the bar: type, Enter, done |
 | Super + Shift + V | the microphone in the sound menu: how loud each one is, who is listening |
@@ -75,8 +75,8 @@ You do not need most of them: the tools button in the bar has every small menu a
 | Super + Shift + W | wallpapers and colours |
 | Super + V | clipboard history |
 | Super + . | emojis |
-| Super + Shift + S | screenshot: copy, save, draw on it or copy the text. Drawing has a pen, marker, arrows, shapes, text, numbers, pixels over private things and cutting |
-| Super + Shift + B | gallery: your clips and your newest screenshots, each with a tab. Copy them again, draw on, drag into Discord or delete. Ones you only copied stay there until you log out |
+| Super + Shift + S | screenshot: copy, save, draw on it or copy the text. Drawing has a pen, marker, arrows, shapes, text, numbers, pixels over private things and cutting. Whatever you drew can be moved, recoloured or removed afterwards |
+| Super + Shift + B | gallery: your clips and all your screenshots, each with a tab. Search the text in a screenshot, copy it again, draw on it, drag it into Discord or delete it. The text is read on your PC and stays there. Ones you only copied are gone after you log out |
 | Super + Shift + R | record a part of the screen, with the sound of the PC, your voice or neither. Again stops it. Then the clip menu opens: name it, copy it, cut it, make it fit into Discord or turn it into a GIF |
 | your own | sounds from the soundboard. Right-click one in its menu, then press the keys you want. Its icon changes there too |
 | Super + Shift + T | copy text out of the screen |
@@ -91,14 +91,14 @@ You do not need most of them: the tools button in the bar has every small menu a
 
 ## Your apps in the bar
 
-An icon only shows up while it matters. All of them are also below the tools button.
+An icon only shows up while it matters. You find all of them in the start menu too, just type the name.
 
 | | |
 |---|---|
-| **Discord** | how long you are in the call, mute and deafen |
+| **Discord** | how long you are in the call, mute and deafen. A tab of the sound menu |
 | **Spotify** | like button and queue in the Media tab, straight from your own Spotify. Press "Turn it on" there once, it uses [Spicetify](https://spicetify.app) |
 | **OBS** | record, go live, switch scenes. Turn on its remote control once in the menu |
-| **Soundboard** | your Soundux sounds, or files in `~/Music/Soundboard`, with a search box and your most used ones first. Only you hear them until you pick an app, like Discord |
+| **Soundboard** | a tab of the sound menu: your Soundux sounds, or files in `~/Music/Soundboard`, with a search box and your most used ones first. Only you hear them until you pick an app, like Discord |
 | **Phone** | battery, files, clipboard and ringing over KDE Connect. The menu installs it |
 | **Downloads** | tells you when one is finished. Open it, or drag it from the menu into Discord. Copy a video link and Parabolic can save it |
 | **GitHub** | your contributions, your latest repos, and new issues, pull requests and failed builds, with an X for the ones you do not care about. Uses the `gh` program and the account you signed in there |
