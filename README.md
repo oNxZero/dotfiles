@@ -74,7 +74,7 @@ You do not need most of them: the tools button in the bar has every small menu a
 | Super + Shift + S | screenshot: copy, save, draw on it or copy the text |
 | Super + Shift + T | copy text out of the screen |
 | Super + A | minimize, with Shift bring it back |
-| Super + S | hide all windows of this desktop, again brings them back as they were |
+| Super + S | hide all windows of this desktop, again brings them back as they were. It stays hidden while you are on another one |
 | Super + D | maximize |
 | Super + Shift + P | the video that plays goes small into the corner and stays on every desktop. Again puts it back |
 | Super + arrows | move the window |

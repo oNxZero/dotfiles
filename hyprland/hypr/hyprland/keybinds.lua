@@ -286,6 +286,7 @@ local function go(i)
         local ws = desktop_at_mouse()
         if held and not held.lifted then lift() end
         if not held or not ws then return fn.wsaction("focus", "", i)() end
+        if fn.unhide then fn.unhide(i) end -- Super+S hid that desktop, but you are bringing a window there
         keep_mouse(function()
             hl.dispatch(hl.dsp.focus({ workspace = math.floor((ws.id - 1) / 10) * 10 + i }))
         end)

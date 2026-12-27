@@ -40,93 +40,118 @@ for i, name in ipairs({ "Code", "Game", "Goof", "Edit" }) do
     end
 end
 
+-- Super+S hides all windows of a desktop on both monitors, until it is pressed there again or you pick one of its windows.
+-- The windows stay where they are: every monitor only shows an empty desktop ("hidden-1" instead of 1) that knows which one belongs there
+local gone, gone_file = {}, (os.getenv("XDG_RUNTIME_DIR") or "/tmp") .. "/caelestia-hidden-" .. (os.getenv("HYPRLAND_INSTANCE_SIGNATURE") or "0")
+local list = io.open(gone_file) -- Still known after Hyprland read its settings again
+if list then
+    for n in list:read("a"):gmatch("%d+") do gone[tonumber(n)] = true end
+    list:close()
+end
+local function set_gone(n, value)
+    if gone[n] == value then return end
+    gone[n] = value
+    local f = io.open(gone_file, "w")
+    if not f then return end
+    for k in pairs(gone) do f:write(k, "\n") end
+    f:close()
+end
+require("utils.functions").unhide = function(n) set_gone(n, nil) end -- For a window you carry there (keybinds.lua)
+
+local function put_away(ws) return ws and tonumber((ws.name or ""):match("^hidden%-(%d+)$")) end
+-- Which desktop is that, 1 to 4, and is it the empty one
+local function desk(ws)
+    local empty = put_away(ws)
+    local id = empty or ws and ws.id
+    if id and id > 0 then return (id - 1) % 10 + 1, empty ~= nil end
+end
+local function shown()
+    local m = hl.get_monitor("DP-2") or hl.get_monitors()[1]
+    return desk(m and m.active_workspace)
+end
+-- Shows desktop n on a monitor, or the empty one in its place
+local function show(m, n)
+    local base = halves[m.name]
+    local now, empty = desk(m.active_workspace)
+    if not base or now == n and empty == (gone[n] or false) then return end
+    m:set_workspace(gone[n] and "name:hidden-" .. base + n or base + n)
+end
+
+-- Not like going to another desktop: the windows sink towards the taskbar and fade, like minimizing in KDE, and rise again.
+-- Only hiding and bringing back looks like that. From one desktop to another it slides sideways like always
+local changed -- "up" or "side" while the look is not the normal one
+local function looks(what, style, speed)
+    changed = what
+    hl.animation({ leaf = "workspaces", enabled = true, speed = speed or 5, bezier = "standard", style = style })
+end
+local function sideways(from, to) looks("side", to > from and "slidefade -100%" or "slidefade 100%") end
+
 -- One monitor goes to another desktop: the others follow, whatever started it (keys, dots, Alt+Tab, all desktops)
 hl.on("workspace.active", function(ws)
-    local base = ws and not ws.special and ws.monitor and halves[ws.monitor.name]
-    local n = base and (ws.id or 0) - base
-    if not n or n < 1 or n > 4 then return end
+    if not ws or ws.special or not ws.monitor or not halves[ws.monitor.name] then return end
+    local n, empty = desk(ws)
+    if not n or n > 4 then return end
+    if not empty then set_gone(n, nil) end -- Something went to one of its windows
     for _, m in ipairs(hl.get_monitors()) do
-        local other = halves[m.name]
-        if other and m.name ~= ws.monitor.name and m.active_workspace and m.active_workspace.id ~= other + n then
-            m:set_workspace(other + n)
-        end
+        if m.name ~= ws.monitor.name and m.active_workspace then show(m, n) end
+    end
+    if changed == "side" then
+        looks()
+    elseif changed == "up" then
+        hl.timer(function()
+            if changed == "up" then looks() end
+        end, { timeout = 350, type = "oneshot" })
     end
 end)
 
--- Super+S: hides all windows of this desktop on both monitors, again brings them back exactly as they were.
--- They stay where they are: every monitor only shows an empty desktop that knows which one belongs back
-local function put_away(ws) return ws and tonumber((ws.name or ""):match("^hidden%-(%d+)$")) end
--- Not like going to another desktop: the windows sink towards the taskbar and fade, like minimizing in KDE, and rise again.
--- Only the desktop that was hidden rises, whatever brings it back (this key, the taskbar, Alt+Tab, Super+1). Others slide sideways like always
-local function looks(style, speed)
-    hl.animation({ leaf = "workspaces", enabled = true, speed = speed or 5, bezier = "standard", style = style })
-end
-local function away() -- Which desktop is hidden right now, 1 to 4
-    for _, m in ipairs(hl.get_monitors()) do
-        local id = put_away(m.active_workspace)
-        if id then return (id - 1) % 10 + 1 end
-    end
-end
-local changed -- "up" or "side" while the look is not the normal one
-hl.on("workspace.active", function()
-    if not changed or away() then return end
-    if changed == "side" then
-        changed = nil
-        return looks()
-    end
-    hl.timer(function()
-        if changed ~= "up" or away() then return end
-        changed = nil
-        looks()
-    end, { timeout = 350, type = "oneshot" })
-end)
 -- Everything that goes to a desktop or a window asks for this first, so here is known where it goes
 local focus = hl.dsp.focus
 hl.dsp.focus = function(to)
-    local from = away()
-    local id = from and type(to) == "table" and tonumber(to.workspace)
-    if from and not id and type(to) == "table" and to.window then
+    local from, empty = shown()
+    if not from or type(to) ~= "table" then return focus(to) end
+    local id, picked = tonumber(to.workspace), false
+    if not id and to.window then
         local win = type(to.window) == "string" and hl.get_window(to.window) or to.window
         id = type(win) ~= "string" and win.workspace and win.workspace.id
+        picked = true
     end
-    if id and id > 0 then
-        local n = (id - 1) % 10 + 1
-        changed = n == from and "up" or "side"
-        if n == from then looks("slidefadevert -20%", 3) else looks(n > from and "slidefade -100%" or "slidefade 100%") end
+    if not id or id < 1 or id > 14 then return focus(to) end
+    local n = (id - 1) % 10 + 1
+    if picked then set_gone(n, nil) end
+    if gone[n] then
+        for name, base in pairs(halves) do
+            local m = base + n == id and hl.get_monitor(name)
+            if m then
+                if n ~= from then sideways(from, n) end
+                show(m, n)
+                return focus({ monitor = name })
+            end
+        end
+    elseif empty then
+        if n == from then looks("up", "slidefadevert -20%", 3) else sideways(from, n) end
     end
     return focus(to)
 end
+
 local function bring_back()
-    local found = false
-    for _, m in ipairs(hl.get_monitors()) do
-        local id = put_away(m.active_workspace)
-        if id then
-            found = true
-            changed = "up"
-            looks("slidefadevert -20%", 3)
-            m:set_workspace(id)
-        end
-    end
-    return found
+    local n, empty = shown()
+    if not empty then return false end
+    set_gone(n, nil)
+    looks("up", "slidefadevert -20%", 3)
+    for _, m in ipairs(hl.get_monitors()) do show(m, n) end
+    return true
 end
 hl.bind("SUPER + S", function()
     if bring_back() then return end
-    local desks, full = {}, {}
-    for _, w in ipairs(hl.get_windows()) do
-        if w.workspace and w.workspace.id then full[w.workspace.id] = true end
-    end
+    local n = shown()
     local any = false
-    for _, m in ipairs(hl.get_monitors()) do
-        local ws = m.active_workspace
-        if halves[m.name] and ws and (ws.id or 0) > 0 then
-            desks[#desks + 1] = { m, ws.id }
-            any = any or full[ws.id]
-        end
+    for _, w in ipairs(hl.get_windows()) do
+        any = any or (w.workspace and w.workspace.id or 0) > 0 and desk(w.workspace) == n
     end
-    if not any then return end
-    changed = "up"
-    looks("slidefadevert 20%", 3)
-    for _, d in ipairs(desks) do d[1]:set_workspace("name:hidden-" .. d[2]) end
+    if not any or n > 4 then return end
+    set_gone(n, true)
+    looks("up", "slidefadevert 20%", 3)
+    for _, m in ipairs(hl.get_monitors()) do show(m, n) end
 end)
 -- A window that opens while everything is hidden, or comes back from being minimized, belongs to the real desktop
 local function not_here(win)

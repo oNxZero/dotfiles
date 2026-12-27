@@ -20404,7 +20404,7 @@ index 0000000..803a948
 +    }
 +}
 diff --git a/services/NotifData.qml b/services/NotifData.qml
-index 6f5a860..44e5516 100644
+index 6f5a860..34cf4f1 100644
 --- a/services/NotifData.qml
 +++ b/services/NotifData.qml
 @@ -52,6 +52,9 @@ QtObject {
@@ -20435,7 +20435,7 @@ index 6f5a860..44e5516 100644
              notif.maybeTriggerDummyImageLoader();
          }
  
-@@ -198,6 +201,20 @@ QtObject {
+@@ -198,6 +201,25 @@ QtObject {
          }
      }
  
@@ -20444,19 +20444,24 @@ index 6f5a860..44e5516 100644
 +        if (!source.startsWith("image://icon/"))
 +            return source;
 +        const name = source.slice(13).split("?")[0];
++        if (name.startsWith("file:"))
++            return name;
 +        if (name.startsWith("/") || Quickshell.iconPath(name, true))
 +            return source;
 +        return Extra.iconFiles[name] ? `file://${Extra.iconFiles[name]}` : "";
 +    }
 +
++    // Icons are looked up by name or path. Some apps, like Claude, send an address (file:///...) instead
 +    function knownIcon(name: string): string {
-+        return !name || name.startsWith("/") || name.startsWith("file:") || Quickshell.iconPath(name, true) ? name : "";
++        if (name.startsWith("file://"))
++            return decodeURIComponent(name.slice(7));
++        return !name || name.startsWith("/") || Quickshell.iconPath(name, true) ? name : Extra.iconFiles[name] ?? "";
 +    }
 +
      function maybeTriggerDummyImageLoader(): void {
          if (image && !image.startsWith("image://icon/") && !image.startsWith(Paths.notifimagecache))
              dummyImageLoader.active = true;
-@@ -218,20 +235,22 @@ QtObject {
+@@ -218,20 +240,23 @@ QtObject {
          if (locks.size === 0 && Notifs.list.includes(this)) {
              Notifs.list = Notifs.list.filter(n => n !== this);
              notification?.dismiss();
@@ -20469,6 +20474,7 @@ index 6f5a860..44e5516 100644
 -        if (!notification)
 +        if (!notification) {
 +            image = known(image);
++            appIcon = knownIcon(appIcon);
              return;
 +        }
  
