@@ -167,5 +167,8 @@
         "icons": {
             "hibernate": "bedtime"
         }
+    },
+    "lock": {
+        "useWallpaper": true
     }
 }

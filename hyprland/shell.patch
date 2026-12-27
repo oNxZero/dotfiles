@@ -12326,10 +12326,10 @@ index 0000000..9acf8f6
 +}
 diff --git a/modules/bar/popouts/UpdatesMenu.qml b/modules/bar/popouts/UpdatesMenu.qml
 new file mode 100644
-index 0000000..f08baeb
+index 0000000..7bd8b73
 --- /dev/null
 +++ b/modules/bar/popouts/UpdatesMenu.qml
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,244 @@
 +pragma ComponentBehavior: Bound
 +
 +// What can be updated, one line per source. Click one to see what is in it.
@@ -12345,6 +12345,7 @@ index 0000000..f08baeb
 +    id: root
 +
 +    property string expanded
++    property bool inPage // In the settings, where the title is already there
 +
 +    function some(items: var): string {
 +        const names = items.map(i => i.name);
@@ -12356,9 +12357,11 @@ index 0000000..f08baeb
 +    Component.onCompleted: Updates.checkIfOld()
 +
 +    MenuHead {
-+        icon: "arrow_circle_up"
-+        title: Updates.running ? "Updating" : Updates.count ? "Updates" : "Up to date"
-+        info: {
++        icon: root.inPage ? "" : "arrow_circle_up"
++        title: root.inPage ? about || "Updates" : Updates.running ? "Updating" : "Updates"
++        info: root.inPage ? "" : about
++
++        readonly property string about: {
 +            if (Updates.running)
 +                return [Updates.run.step, Updates.run.text].filter(t => t).join("  ·  ");
 +            if (Updates.checking)
@@ -12366,7 +12369,7 @@ index 0000000..f08baeb
 +            if (Updates.restart)
 +                return "Restart when it suits you";
 +            if (!Updates.count)
-+                return "Nothing to do";
++                return "";
 +            return Updates.readable(Updates.size) + (Updates.wantsRestart ? "  ·  needs a restart afterwards" : "  ·  no restart needed");
 +        }
 +
@@ -12384,6 +12387,13 @@ index 0000000..f08baeb
 +        visible: Updates.running
 +        value: Updates.run.progress ?? 0
 +        wavy: true
++    }
++
++    EmptyNote {
++        visible: !Updates.running && !Updates.checking && !Updates.count && Updates.run.state !== "failed"
++        icon: Updates.restart ? "restart_alt" : "check_circle"
++        title: Updates.restart ? "Installed" : "Everything is up to date"
++        text: Updates.restart ? "The new versions are used after a restart." : ""
 +    }
 +
 +    Source {
@@ -12566,10 +12576,10 @@ index 0000000..f08baeb
 +}
 diff --git a/modules/bar/popouts/WelcomeMenu.qml b/modules/bar/popouts/WelcomeMenu.qml
 new file mode 100644
-index 0000000..aa7eb21
+index 0000000..f482d72
 --- /dev/null
 +++ b/modules/bar/popouts/WelcomeMenu.qml
-@@ -0,0 +1,350 @@
+@@ -0,0 +1,365 @@
 +pragma ComponentBehavior: Bound
 +
 +// The first thing you see: what you need to know, and whether everything works.
@@ -12582,14 +12592,14 @@ index 0000000..aa7eb21
 +import qs.components.controls
 +import qs.services
 +
-+RowLayout {
++ColumnLayout {
 +    id: root
 +
 +    required property PopoutState popouts
 +    property bool heard // The microphone picked something up
 +
-+    width: 780
-+    spacing: 28
++    width: 700
++    spacing: 8
 +
 +    Component.onCompleted: {
 +        Obs.users++;
@@ -12614,182 +12624,197 @@ index 0000000..aa7eb21
 +        }
 +    }
 +
-+    ColumnLayout {
-+        Layout.fillWidth: true
-+        Layout.preferredWidth: 1
-+        Layout.alignment: Qt.AlignTop
-+        spacing: 14
-+
-+        StyledText {
-+            text: "Welcome"
-+            font: Tokens.font.title.builders.large.weight(Font.Medium).build()
-+        }
-+
-+        Tip {
-+            keys: ["Super"]
-+            title: "Start menu"
-+            line: "Finds apps, files, settings and every menu by name"
-+        }
-+
-+        Tip {
-+            keys: ["Super", "Q"]
-+            title: "Terminal"
-+            line: "And Super + W closes a window"
-+        }
-+
-+        Tip {
-+            keys: ["Alt", "Tab"]
-+            title: "Switch windows"
-+            line: "Super + G shows all four desktops"
-+        }
-+
-+        Tip {
-+            icon: "widgets"
-+            title: "All the small tools"
-+            line: "This button in the bar has everything else"
-+        }
-+
-+        Tip {
-+            keys: ["Super", "F1"]
-+            title: "Every key on one page"
-+            line: "So there is nothing to remember"
-+        }
-+
-+        RowLayout {
-+            Layout.topMargin: 4
-+            spacing: 8
-+
-+            IconTextButton {
-+                text: "Got it"
-+                icon: "check"
-+                onClicked: {
-+                    Extra.welcomed();
-+                    root.popouts.hasCurrent = false;
-+                }
-+            }
-+
-+            IconTextButton {
-+                text: "All keys"
-+                icon: "keyboard"
-+                inactiveColour: Colours.palette.m3surfaceContainerHigh
-+                inactiveOnColour: Colours.palette.m3onSurface
-+                onClicked: {
-+                    Extra.welcomed();
-+                    root.popouts.hasCurrent = false;
-+                    Extra.openTool("keys");
-+                }
-+            }
-+        }
++    MenuHead {
++        icon: "task_alt"
++        title: "Check-up"
++        info: "The keys you need most, and whether everything works"
 +    }
 +
-+    ColumnLayout {
++    RowLayout {
 +        Layout.fillWidth: true
-+        Layout.preferredWidth: 1
-+        Layout.alignment: Qt.AlignTop
-+        spacing: 6
++        spacing: 8
 +
-+        StyledText {
-+            Layout.leftMargin: 6
-+            Layout.bottomMargin: 6
-+            text: "Does everything work?"
-+            font: Tokens.font.title.builders.medium.weight(Font.Medium).build()
++        StyledRect {
++            Layout.fillWidth: true
++            Layout.fillHeight: true
++            Layout.preferredWidth: 1
++            implicitHeight: tips.implicitHeight + 28
++            radius: Tokens.rounding.large
++            color: Colours.palette.m3surfaceContainer
++            raised: true
++
++            ColumnLayout {
++                id: tips
++
++                anchors.fill: parent
++                anchors.margins: 14
++                spacing: 6
++
++                Tip {
++                    keys: ["Super"]
++                    title: "Start menu"
++                    line: "Apps, files and settings"
++                }
++
++                Tip {
++                    keys: ["Super", "Q"]
++                    title: "Terminal"
++                    line: "Super + W closes a window"
++                }
++
++                Tip {
++                    keys: ["Alt", "Tab"]
++                    title: "Switch windows"
++                    line: "Super + G: all desktops"
++                }
++
++                Tip {
++                    icon: "widgets"
++                    title: "All the small tools"
++                    line: "This button in the bar"
++                }
++
++                Tip {
++                    keys: ["Super", "F1"]
++                    title: "Every key on one page"
++                    line: "Nothing to remember"
++                }
++
++                Item {
++                    Layout.fillHeight: true
++                }
++
++                RowLayout {
++                    spacing: 8
++
++                    IconTextButton {
++                        text: "Got it"
++                        icon: "check"
++                        onClicked: {
++                            Extra.welcomed();
++                            root.popouts.hasCurrent = false;
++                        }
++                    }
++
++                    IconTextButton {
++                        text: "All keys"
++                        icon: "keyboard"
++                        inactiveColour: Colours.palette.m3surfaceContainerHigh
++                        inactiveOnColour: Colours.palette.m3onSurface
++                        onClicked: {
++                            Extra.welcomed();
++                            root.popouts.hasCurrent = false;
++                            Extra.openTool("keys");
++                        }
++                    }
++                }
++            }
++
 +        }
 +
-+        Check {
-+            readonly property bool quiet: !Audio.muted && Audio.volume < 0.02
++        ColumnLayout {
++            Layout.fillWidth: true
++            Layout.preferredWidth: 1
++            Layout.alignment: Qt.AlignTop
++            spacing: 6
 +
-+            name: "Sound"
-+            good: !!Audio.sink && !Audio.muted && !quiet
-+            line: !Audio.sink ? "No device found" : Audio.muted ? "Muted" : quiet ? "Turned all the way down" : Audio.about(Audio.sink)[0]
-+            button: !Audio.sink ? "" : Audio.muted || quiet ? "Turn it on" : "Play a sound"
-+            onClicked: {
-+                if (Audio.muted || quiet)
++            Check {
++                readonly property bool quiet: !Audio.muted && Audio.volume < 0.02
++
++                name: "Sound"
++                good: !!Audio.sink && !Audio.muted && !quiet
++                line: !Audio.sink ? "No device found" : Audio.muted ? "Muted" : quiet ? "Turned all the way down" : Audio.about(Audio.sink)[0]
++                button: !Audio.sink ? "" : Audio.muted || quiet ? "Turn it on" : "Play a sound"
++                onClicked: {
++                    if (Audio.muted || quiet)
 +                    Audio.setVolume(Math.max(0.3, Audio.volume));
-+                else
++                    else
 +                    Extra.run("pw-play", "/usr/share/sounds/freedesktop/stereo/complete.oga");
++                }
 +            }
-+        }
 +
-+        Check {
-+            name: "Microphone"
-+            good: !!Audio.source && !Audio.sourceMuted && root.heard
-+            maybe: !!Audio.source && !Audio.sourceMuted
-+            line: !Audio.source ? "No microphone found" : Audio.sourceMuted ? "Muted" : root.heard ? `${Audio.about(Audio.source)[0]} hears you` : "Say something"
-+            button: Audio.source && Audio.sourceMuted ? "Unmute" : "Choose"
-+            onClicked: {
-+                if (Audio.sourceMuted)
++            Check {
++                name: "Microphone"
++                good: !!Audio.source && !Audio.sourceMuted && root.heard
++                maybe: !!Audio.source && !Audio.sourceMuted
++                line: !Audio.source ? "No microphone found" : Audio.sourceMuted ? "Muted" : root.heard ? `${Audio.about(Audio.source)[0]} hears you` : "Say something"
++                button: Audio.source && Audio.sourceMuted ? "Unmute" : "Choose"
++                onClicked: {
++                    if (Audio.sourceMuted)
 +                    Audio.source.audio.muted = false;
-+                else
++                    else
 +                    Extra.popoutRequested("audio");
++                }
 +            }
-+        }
 +
-+        Check {
-+            readonly property bool open: Hypr.toplevels.values.some(t => /discord/i.test(Extra.classOf(t)))
++            Check {
++                readonly property bool open: Hypr.toplevels.values.some(t => /discord/i.test(Extra.classOf(t)))
 +
-+            visible: !!Extra.entryFor("com.discordapp.Discord")
-+            name: "Discord"
-+            good: true
-+            line: Discord.inCall ? "In a call, the bar shows it" : open ? "Open. In a call you can mute from the bar" : "Installed"
-+            button: open ? "" : "Open"
-+            onClicked: Extra.open("com.discordapp.Discord")
-+        }
++                visible: !!Extra.entryFor("com.discordapp.Discord")
++                name: "Discord"
++                good: true
++                line: Discord.inCall ? "In a call, the bar shows it" : open ? "Open. In a call you can mute from the bar" : "Installed"
++                button: open ? "" : "Open"
++                onClicked: Extra.open("com.discordapp.Discord")
++            }
 +
-+        Check {
-+            readonly property string state: Spotify.status.state
++            Check {
++                readonly property string state: Spotify.status.state
 +
-+            visible: !!Extra.entryFor("com.spotify.Client")
-+            name: "Spotify"
-+            good: state === "ready"
-+            maybe: true
-+            line: state === "ready" ? "Like button and queue work" : state === "setup" ? "The like button and queue are off" : state === "restart" ? "Needs a restart of Spotify" : state === "missing" ? "Needs Spicetify for likes and the queue" : "Open it once to check"
-+            button: state === "ready" ? "" : state === "setup" ? "Turn it on" : state === "restart" ? "Restart it" : state === "missing" ? "Get it" : "Open"
-+            onClicked: {
-+                if (state === "setup" || state === "restart")
++                visible: !!Extra.entryFor("com.spotify.Client")
++                name: "Spotify"
++                good: state === "ready"
++                maybe: true
++                line: state === "ready" ? "Like button and queue work" : state === "setup" ? "The like button and queue are off" : state === "restart" ? "Needs a restart of Spotify" : state === "missing" ? "Needs Spicetify for likes and the queue" : "Open it once to check"
++                button: state === "ready" ? "" : state === "setup" ? "Turn it on" : state === "restart" ? "Restart it" : state === "missing" ? "Get it" : "Open"
++                onClicked: {
++                    if (state === "setup" || state === "restart")
 +                    Spotify.send({
-+                        do: state === "setup" ? "add" : "restart"
-+                    });
-+                else if (state === "missing")
++                            do: state === "setup" ? "add" : "restart"
++                        });
++                    else if (state === "missing")
 +                    Qt.openUrlExternally("https://spicetify.app");
-+                else
++                    else
 +                    Extra.open("com.spotify.Client");
++                }
 +            }
-+        }
 +
-+        Check {
-+            visible: !!Extra.entryFor("com.obsproject.Studio")
-+            name: "OBS"
-+            good: Obs.status.state === "ready"
-+            maybe: true
-+            line: good ? "Connected" : Obs.status.state === "setup" ? "Its remote control is off" : Obs.open ? "Connecting" : "Open it once to check"
-+            button: good ? "" : Obs.status.state === "setup" ? "Turn it on" : Obs.open ? "" : "Open"
-+            onClicked: {
-+                if (Obs.status.state === "setup")
++            Check {
++                visible: !!Extra.entryFor("com.obsproject.Studio")
++                name: "OBS"
++                good: Obs.status.state === "ready"
++                maybe: true
++                line: good ? "Connected" : Obs.status.state === "setup" ? "Its remote control is off" : Obs.open ? "Connecting" : "Open it once to check"
++                button: good ? "" : Obs.status.state === "setup" ? "Turn it on" : Obs.open ? "" : "Open"
++                onClicked: {
++                    if (Obs.status.state === "setup")
 +                    Obs.send({
-+                        do: "allow"
-+                    });
-+                else
++                            do: "allow"
++                        });
++                    else
 +                    Extra.open("com.obsproject.Studio");
++                }
++            }
++
++            Check {
++                name: "Phone"
++                good: !!Phone.phone
++                maybe: true
++                line: good ? `${Phone.phone.name} is connected` : Phone.status.state === "missing" ? "Not set up" : "Not connected"
++                button: good ? "" : "Set up"
++                onClicked: Extra.popoutRequested("phone")
++            }
++
++            Check {
++                name: "GitHub"
++                good: Github.state === "ready"
++                maybe: true
++                line: good ? `Signed in as ${Github.me}` : Github.state === "wait" ? "Looking" : Github.state === "offline" ? "Can not reach it right now" : "Not signed in"
++                button: good || Github.state === "wait" || Github.state === "offline" ? "" : "Set up"
++                onClicked: Extra.popoutRequested("github")
 +            }
 +        }
 +
-+        Check {
-+            name: "Phone"
-+            good: !!Phone.phone
-+            maybe: true
-+            line: good ? `${Phone.phone.name} is connected` : Phone.status.state === "missing" ? "Not set up" : "Not connected"
-+            button: good ? "" : "Set up"
-+            onClicked: Extra.popoutRequested("phone")
-+        }
-+
-+        Check {
-+            name: "GitHub"
-+            good: Github.state === "ready"
-+            maybe: true
-+            line: good ? `Signed in as ${Github.me}` : Github.state === "wait" ? "Looking" : Github.state === "offline" ? "Can not reach it right now" : "Not signed in"
-+            button: good || Github.state === "wait" || Github.state === "offline" ? "" : "Set up"
-+            onClicked: Extra.popoutRequested("github")
-+        }
 +    }
 +
 +    component Tip: RowLayout {
@@ -12801,10 +12826,10 @@ index 0000000..aa7eb21
 +        property string line
 +
 +        Layout.fillWidth: true
-+        spacing: 14
++        spacing: 12
 +
 +        Item {
-+            implicitWidth: 104
++            implicitWidth: 92
 +            implicitHeight: 34
 +
 +            Row {
@@ -12820,8 +12845,8 @@ index 0000000..aa7eb21
 +
 +                        required property string modelData
 +
-+                        width: Math.max(32, capText.implicitWidth + 18)
-+                        height: 32
++                        width: Math.max(28, capText.implicitWidth + 14)
++                        height: 28
 +                        radius: 8
 +                        color: Colours.palette.m3surfaceContainerHighest
 +
@@ -12830,7 +12855,7 @@ index 0000000..aa7eb21
 +
 +                            anchors.centerIn: parent
 +                            text: cap.modelData
-+                            font: Tokens.font.label.large
++                            font: Tokens.font.label.medium
 +                        }
 +                    }
 +                }
@@ -12851,7 +12876,7 @@ index 0000000..aa7eb21
 +
 +            StyledText {
 +                text: tip.title
-+                font: Tokens.font.body.builders.large.weight(Font.Medium).build()
++                font: Tokens.font.body.builders.medium.weight(Font.Medium).build()
 +            }
 +
 +            StyledText {
@@ -12876,7 +12901,7 @@ index 0000000..aa7eb21
 +        signal clicked
 +
 +        Layout.fillWidth: true
-+        implicitHeight: 54
++        implicitHeight: 48
 +        radius: Tokens.rounding.large
 +        color: Colours.palette.m3surfaceContainer
 +        raised: true
@@ -20872,7 +20897,7 @@ index a97f437..d239c4a 100644
              }
  
 diff --git a/modules/lock/NotifGroup.qml b/modules/lock/NotifGroup.qml
-index 5e047a9..98f4368 100644
+index 5e047a9..992ebf2 100644
 --- a/modules/lock/NotifGroup.qml
 +++ b/modules/lock/NotifGroup.qml
 @@ -22,7 +22,7 @@ StyledRect {
@@ -20884,17 +20909,22 @@ index 5e047a9..98f4368 100644
                  img = n.image;
              if (!icon && n.appIcon.length > 0)
                  icon = n.appIcon;
-@@ -38,7 +38,8 @@ StyledRect {
+@@ -37,17 +37,20 @@ StyledRect {
+             urgency: hasCritical ? "critical" : hasNormal ? "normal" : "low"
          };
      }
-     readonly property string image: props.img
+-    readonly property string image: props.img
 -    readonly property string appIcon: props.icon
++    readonly property string image: secret ? "" : props.img
 +    property var gone: [] // Pictures that no longer exist
 +    readonly property string appIcon: props.icon || (image ? "" : Extra.noticeIcon(modelData))
      readonly property string urgency: props.urgency
  
      property bool expanded
-@@ -48,6 +49,7 @@ StyledRect {
++    readonly property bool secret: !Look.lockText // Everybody can walk by a locked screen
+ 
+     anchors.left: parent?.left
+     anchors.right: parent?.right
      implicitHeight: content.implicitHeight + Tokens.padding.medium * 2
  
      clip: true
@@ -20902,7 +20932,7 @@ index 5e047a9..98f4368 100644
      radius: Tokens.rounding.large
      color: root.urgency === "critical" ? Colours.palette.m3secondaryContainer : Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
  
-@@ -70,6 +72,10 @@ StyledRect {
+@@ -70,6 +73,10 @@ StyledRect {
                  id: imageComp
  
                  Image {
@@ -20913,7 +20943,7 @@ index 5e047a9..98f4368 100644
                      source: Qt.resolvedUrl(root.image)
                      fillMode: Image.PreserveAspectCrop
                      sourceSize: {
-@@ -98,7 +104,7 @@ StyledRect {
+@@ -98,7 +105,7 @@ StyledRect {
                  id: materialIconComp
  
                  MaterialIcon {
@@ -20922,7 +20952,7 @@ index 5e047a9..98f4368 100644
                      color: root.urgency === "critical" ? Colours.palette.m3onError : root.urgency === "low" ? Colours.palette.m3onSurface : Colours.palette.m3onSecondaryContainer
                      fontStyle: Tokens.font.icon.large
                  }
-@@ -162,7 +168,7 @@ StyledRect {
+@@ -162,7 +169,7 @@ StyledRect {
                  StyledText {
                      animate: true
                      text: root.notifs[0]?.timeStr ?? ""
@@ -20931,7 +20961,45 @@ index 5e047a9..98f4368 100644
                      font: Tokens.font.body.small
                  }
  
-@@ -314,7 +320,7 @@ StyledRect {
+@@ -173,8 +180,8 @@ StyledRect {
+                     color: root.urgency === "critical" ? Colours.palette.m3error : Colours.layer(Colours.palette.m3surfaceContainerHighest, 2)
+                     radius: Tokens.rounding.full
+ 
+-                    opacity: root.notifs.length > Config.notifs.groupPreviewNum ? 1 : 0
+-                    Layout.preferredWidth: root.notifs.length > Config.notifs.groupPreviewNum ? implicitWidth : 0
++                    opacity: !root.secret && root.notifs.length > Config.notifs.groupPreviewNum ? 1 : 0
++                    Layout.preferredWidth: !root.secret && root.notifs.length > Config.notifs.groupPreviewNum ? implicitWidth : 0
+ 
+                     StateLayer {
+                         color: root.urgency === "critical" ? Colours.palette.m3onError : Colours.palette.m3onSurface
+@@ -217,9 +224,14 @@ StyledRect {
+                 }
+             }
+ 
++            StyledText {
++                visible: root.secret
++                text: `${root.notifs.length} new`
++            }
++
+             Repeater {
+                 model: ScriptModel {
+-                    values: root.notifs.slice(0, root.Config.notifs.groupPreviewNum) as Array
++                    values: root.secret ? [] : root.notifs.slice(0, root.Config.notifs.groupPreviewNum) as Array
+                 }
+ 
+                 NotifLine {
+@@ -277,8 +289,8 @@ StyledRect {
+                 asynchronous: true
+                 Layout.fillWidth: true
+ 
+-                opacity: root.expanded ? 1 : 0
+-                Layout.preferredHeight: root.expanded ? implicitHeight : 0
++                opacity: root.expanded && !root.secret ? 1 : 0
++                Layout.preferredHeight: root.expanded && !root.secret ? implicitHeight : 0
+                 active: opacity > 0
+ 
+                 sourceComponent: ColumnLayout {
+@@ -314,7 +326,7 @@ StyledRect {
          text: {
              const summary = modelData.summary.replace(/\n/g, " ");
              const body = modelData.body.replace(/\n/g, " ");
@@ -21141,6 +21209,44 @@ index 50aa5cc..008762f 100644
      radius: Tokens.rounding.full
  
      focus: true
+diff --git a/modules/nexus/PageCompRegistry.qml b/modules/nexus/PageCompRegistry.qml
+index 6377b1b..317da2b 100644
+--- a/modules/nexus/PageCompRegistry.qml
++++ b/modules/nexus/PageCompRegistry.qml
+@@ -95,10 +95,12 @@ QtObject {
+ 
+         // System
+         Component {
+-            PlaceholderComp {}
+-        },
+-        Component {
+-            PlaceholderComp {}
++            // Updates
++            StackPage {
++                Component {
++                    UpdatesPage {}
++                }
++            }
+         },
+ 
+         // Shell
+diff --git a/modules/nexus/PageRegistry.qml b/modules/nexus/PageRegistry.qml
+index 90de4fb..3629ef4 100644
+--- a/modules/nexus/PageRegistry.qml
++++ b/modules/nexus/PageRegistry.qml
+@@ -50,12 +50,6 @@ QtObject {
+             description: Tr.tr("System updates"),
+             category: "system"
+         },
+-        {
+-            label: Tr.tr("Plugins"),
+-            icon: "extension",
+-            description: Tr.tr("Manage plugins"),
+-            category: "system"
+-        },
+ 
+         // Shell
+         {
 diff --git a/modules/nexus/common/ConnectedRect.qml b/modules/nexus/common/ConnectedRect.qml
 index df5b21a..6543a8f 100644
 --- a/modules/nexus/common/ConnectedRect.qml
@@ -21259,11 +21365,40 @@ index fc07bd1..d01c382 100644
                              elide: Text.ElideRight
                          }
  
+diff --git a/modules/nexus/pages/UpdatesPage.qml b/modules/nexus/pages/UpdatesPage.qml
+new file mode 100644
+index 0000000..0037c04
+--- /dev/null
++++ b/modules/nexus/pages/UpdatesPage.qml
+@@ -0,0 +1,23 @@
++import QtQuick
++import QtQuick.Layouts
++import Caelestia.I18n
++import qs.modules.bar.popouts
++import qs.modules.nexus.common
++
++// The same as the menu in the bar
++PageBase {
++    id: root
++
++    title: Tr.tr("Updates")
++
++    ColumnLayout {
++        anchors.horizontalCenter: parent.horizontalCenter
++        anchors.top: parent.top
++        width: root.cappedWidth
++
++        UpdatesMenu {
++            Layout.fillWidth: true
++            inPage: true
++        }
++    }
++}
 diff --git a/modules/nexus/pages/WallpaperAndStyle.qml b/modules/nexus/pages/WallpaperAndStyle.qml
-index c3f3f5d..4400221 100644
+index c3f3f5d..91922ee 100644
 --- a/modules/nexus/pages/WallpaperAndStyle.qml
 +++ b/modules/nexus/pages/WallpaperAndStyle.qml
-@@ -136,5 +136,61 @@ PageBase {
+@@ -136,5 +136,83 @@ PageBase {
              checked: !Colours.light
              onToggled: Colours.setMode(checked ? "dark" : "light")
          }
@@ -21322,6 +21457,28 @@ index c3f3f5d..4400221 100644
 +            opacity: enabled ? 1 : 0.5
 +            value: (Look.blurAmount - 0.1) / 0.9
 +            onMoved: v => Look.set("blurAmount", 0.1 + v * 0.9)
++        }
++
++        SectionHeader {
++            text: "Lock screen"
++        }
++
++        ToggleRow {
++            first: true
++            text: "Your wallpaper behind it"
++            subtext: "Off: a blurred picture of your windows"
++            checked: Config.lock.useWallpaper
++            onToggled: GlobalConfig.lock.useWallpaper = checked
++        }
++
++        ToggleRow {
++            Layout.topMargin: Tokens.spacing.extraSmall / 2 - parent.spacing
++
++            last: true
++            text: "Show what messages say"
++            subtext: "Off: only which app and how many"
++            checked: Look.lockText
++            onToggled: Look.set("lockText", checked)
 +        }
      }
  }
@@ -21461,15 +21618,16 @@ index b79bbfb..976dc5f 100644
  
 diff --git a/modules/overview/Overview.qml b/modules/overview/Overview.qml
 new file mode 100644
-index 0000000..6182cd7
+index 0000000..107327a
 --- /dev/null
 +++ b/modules/overview/Overview.qml
-@@ -0,0 +1,463 @@
+@@ -0,0 +1,545 @@
 +pragma ComponentBehavior: Bound
 +
 +// Super+G, like the grid view in KDE: your four desktops with everything that is open on them, each monitor shows its half.
 +// Click a window or a desktop to go there, drag a window to another desktop, middle click closes it.
 +import QtQuick
++import QtQuick.Effects
 +import Quickshell
 +import Quickshell.Hyprland
 +import Quickshell.Wayland
@@ -21587,7 +21745,23 @@ index 0000000..6182cd7
 +            Rectangle {
 +                anchors.fill: parent
 +                color: Colours.palette.m3surfaceContainerLowest
-+                opacity: 0.9
++
++                Paper {
++                    anchors.fill: parent
++                    layer.enabled: true
++                    layer.effect: MultiEffect {
++                        autoPaddingEnabled: false
++                        blurEnabled: true
++                        blurMax: 64
++                        blur: 1
++                    }
++                }
++
++                Rectangle {
++                    anchors.fill: parent
++                    color: Colours.palette.m3surfaceContainerLowest
++                    opacity: 0.6
++                }
 +            }
 +
 +            MouseArea {
@@ -21668,10 +21842,24 @@ index 0000000..6182cd7
 +                            z: area.busy ? 1 : 0
 +                            spacing: 8
 +
-+                            StyledText {
++                            StyledRect {
++                                readonly property bool here: root.picked === desk.number
++
 +                                anchors.horizontalCenter: parent.horizontalCenter
-+                                text: `Desktop ${desk.number}`
-+                                color: root.picked === desk.number ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
++                                width: name.implicitWidth + 28
++                                height: name.implicitHeight + 10
++                                radius: height / 2
++                                color: here ? Colours.palette.m3primary : Colours.palette.m3surfaceContainerHigh
++                                raised: true
++
++                                StyledText {
++                                    id: name
++
++                                    anchors.centerIn: parent
++                                    text: `Desktop ${desk.number}`
++                                    font: Tokens.font.body.builders.small.weight(Font.Medium).build()
++                                    color: parent.here ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
++                                }
 +                            }
 +
 +                            Item {
@@ -21684,11 +21872,29 @@ index 0000000..6182cd7
 +                                width: page.tileWidth
 +                                height: page.tileHeight
 +
-+                                StyledRect {
++                                RectangularShadow {
++                                    anchors.fill: parent
++                                    radius: Tokens.rounding.large
++                                    blur: 28
++                                    offset.y: 6
++                                    color: Qt.alpha(Colours.palette.m3shadow, 0.45)
++                                }
++
++                                ClippingRectangle {
 +                                    anchors.fill: parent
 +                                    radius: Tokens.rounding.large
 +                                    color: Colours.palette.m3surface
-+                                    border.width: area.lit ? 2 : 1
++
++                                    Paper {
++                                        anchors.fill: parent
++                                    }
++                                }
++
++                                StyledRect {
++                                    anchors.fill: parent
++                                    radius: Tokens.rounding.large
++                                    color: "transparent"
++                                    border.width: area.lit ? 3 : 1
 +                                    border.color: area.lit ? Colours.palette.m3primary : Colours.palette.m3outlineVariant
 +
 +                                    Behavior on border.color {
@@ -21767,6 +21973,14 @@ index 0000000..6182cd7
 +                }
 +            }
 +
++            // The wallpaper, small and only loaded once for all places
++            component Paper: Image {
++                source: `file://${Wallpapers.actualCurrent}`
++                sourceSize.width: 1280
++                fillMode: Image.PreserveAspectCrop
++                asynchronous: true
++            }
++
 +            component Mini: Item {
 +                id: mini
 +
@@ -21816,6 +22030,14 @@ index 0000000..6182cd7
 +                    interval: 400
 +                }
 +
++                RectangularShadow {
++                    anchors.fill: parent
++                    radius: Tokens.rounding.small
++                    blur: 18
++                    offset.y: 4
++                    color: Qt.alpha(Colours.palette.m3shadow, 0.5)
++                }
++
 +                WindowPreview {
 +                    anchors.fill: parent
 +                    win: mini.modelData
@@ -21839,29 +22061,46 @@ index 0000000..6182cd7
 +                    }
 +                }
 +
-+                IconImage {
-+                    anchors.centerIn: parent
-+                    implicitSize: Math.min(48, parent.height / 2)
-+                    source: Extra.iconFor(Extra.classOf(mini.modelData))
-+                    asynchronous: true
-+                }
-+
-+                // Its title while you point at it
++                // What it is. Small ones only have room for the icon
 +                StyledRect {
++                    readonly property bool roomy: mini.width > 150
++
 +                    anchors.horizontalCenter: parent.horizontalCenter
 +                    anchors.bottom: parent.bottom
-+                    anchors.bottomMargin: 8
-+                    visible: mouse.containsMouse && !mini.busy
-+                    width: Math.min(title.implicitWidth + 20, parent.width - 12)
-+                    height: title.implicitHeight + 8
++                    anchors.bottomMargin: Math.min(10, parent.height / 12)
++                    visible: mini.height > 50
++                    width: roomy ? Math.min(Math.ceil(long.advanceWidth) + 54, mini.width - 20) : 34
++                    height: 34
 +                    radius: height / 2
-+                    color: Colours.palette.m3surfaceContainerHighest
++                    color: mouse.containsMouse ? Colours.palette.m3surfaceContainerHighest : Colours.palette.m3surfaceContainer
++                    raised: true
++
++                    TextMetrics {
++                        id: long
++
++                        text: title.text
++                        font: title.font
++                    }
++
++                    IconImage {
++                        id: badge
++
++                        x: 6
++                        anchors.verticalCenter: parent.verticalCenter
++                        implicitSize: 22
++                        source: Extra.iconFor(Extra.classOf(mini.modelData))
++                        asynchronous: true
++                    }
 +
 +                    StyledText {
 +                        id: title
 +
-+                        anchors.centerIn: parent
-+                        width: Math.min(implicitWidth, parent.width - 20)
++                        anchors.left: badge.right
++                        anchors.leftMargin: 8
++                        anchors.right: parent.right
++                        anchors.rightMargin: 14
++                        anchors.verticalCenter: parent.verticalCenter
++                        visible: parent.roomy
 +                        text: mini.modelData.title || Extra.classOf(mini.modelData)
 +                        textFormat: Text.PlainText
 +                        elide: Text.ElideRight
@@ -24957,10 +25196,10 @@ index 0000000..c281249
 +}
 diff --git a/services/Look.qml b/services/Look.qml
 new file mode 100644
-index 0000000..df18b3c
+index 0000000..f88cd6e
 --- /dev/null
 +++ b/services/Look.qml
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,54 @@
 +pragma Singleton
 +
 +// Your choices for how the wallpaper behaves: Settings, Wallpaper & style
@@ -24976,6 +25215,7 @@ index 0000000..df18b3c
 +    property real inkSeconds: 1.3
 +    property bool blur: true
 +    property real blurAmount: 0.6
++    property bool lockText // What messages say, also on the lock screen
 +
 +    function set(name: string, value: var): void {
 +        root[name] = value;
@@ -24990,7 +25230,8 @@ index 0000000..df18b3c
 +            ink: root.ink,
 +            inkSeconds: root.inkSeconds,
 +            blur: root.blur,
-+            blurAmount: root.blurAmount
++            blurAmount: root.blurAmount,
++            lockText: root.lockText
 +        }))
 +    }
 +
@@ -25008,6 +25249,7 @@ index 0000000..df18b3c
 +            ink = saved.ink ?? true;
 +            inkSeconds = Math.max(0.5, Math.min(3, Number(saved.inkSeconds) || 1.3));
 +            blur = saved.blur ?? true;
++            lockText = saved.lockText ?? false;
 +            blurAmount = Math.max(0.1, Math.min(1, Number(saved.blurAmount) || 0.6));
 +        } catch (e) {} // Nothing saved yet
 +    }
