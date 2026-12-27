@@ -88,8 +88,8 @@ def hyprland():
     copy(CONF / "xdg-desktop-portal/hyprland-portals.conf", "hyprland/hyprland-portals.conf")
     # Its colours are the ones of the wallpaper that is set right now. The repo keeps the default ones
     fuzzel = REPO / "hyprland/fuzzel.ini"
-    default = re.search(r"\[colors\][^\[]*", fuzzel.read_text())[0]
-    out("hyprland/fuzzel.ini", re.sub(r"\[colors\][^\[]*", lambda _: default, (CONF / "fuzzel/fuzzel.ini").read_text()))
+    default = fuzzel.read_text().rpartition("[colors]")[2]
+    out("hyprland/fuzzel.ini", "".join((CONF / "fuzzel/fuzzel.ini").read_text().rpartition("[colors]")[:2]) + default)
 
 
 def shell_patch():
