@@ -163,6 +163,13 @@ if not os.getenv("CAELESTIA_TEST") then
     end)
 end
 
+-- Discord has the colours of the wallpaper only here. It gets its own back when Hyprland is gone, also when the PC shuts down
+if not os.getenv("CAELESTIA_TEST") then
+    hl.on("hyprland.start", function()
+        hl.exec_cmd([[systemd-run --user --quiet --collect -p "ExecStopPost=/usr/bin/python3 $HOME/.config/quickshell/caelestia/assets/theme.py discord off" sh -c 'tail --pid=$(pgrep -n -u $(id -u) -x Hyprland) -f /dev/null']])
+    end)
+end
+
 -- Autostart
 if not os.getenv("CAELESTIA_TEST") then
     hl.on("hyprland.start", function()

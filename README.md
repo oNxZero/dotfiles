@@ -98,7 +98,9 @@ An icon only shows up while it matters. All of them are also below the tools but
 
 ## Wallpapers and colours
 
-Every wallpaper brings its own colours for the menus, window borders and terminal: Moon (Catppuccin Macchiato), White, Nord, Gruvbox, Forest, Ocean and Black. For your own pictures the closest one is taken, or choose one below the row of wallpapers. The pictures and themes are made by `tools/themes.py`.
+Every wallpaper brings its own colours for the menus, window borders, terminal, Discord and Spotify: Macchiato (Catppuccin), White, Nord, Gruvbox, Forest, Ocean and Black. For your own pictures the closest one is taken, or choose one below the row of wallpapers. The pictures and themes are made by `tools/themes.py`.
+
+Discord needs [Vencord](https://vencord.dev) or Vesktop with QuickCSS on. Spotify needs [Spicetify](https://spicetify.app) and "Turn it on" in the Media tab. Both keep their own look in KDE. The Discord colours are based on [Catppuccin for Discord](https://github.com/catppuccin/discord) (MIT).
 
 ![Themes](pictures/themes.jpg)
 
