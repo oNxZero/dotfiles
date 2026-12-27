@@ -22,10 +22,20 @@ for _, m in ipairs(pc.monitors or {}) do
 end
 if pc.main then hl.config({ cursor = { default_monitor = pc.main } }) end
 
--- Four desktops on the main monitor, the one with the bar just has one (5)
+-- Four desktops over all monitors, like in KDE: 1 to 4 are the parts on the main monitor, 11 to 14 the ones on the next, and so on.
+-- Only the main ones have names: the shell finds desktops by name, so no name may be there twice
+local halves, last = {}, 0
+if pc.main then halves[pc.main] = 0 end
+if pc.top and pc.top ~= pc.main then halves[pc.top], last = 10, 10 end
+for _, m in ipairs(pc.monitors or {}) do
+    if pc.main and not halves[m.output] then
+        last = last + 10
+        halves[m.output] = last
+    end
+end
 for i, name in ipairs({ "Code", "Game", "Goof", "Edit" }) do
     hl.workspace_rule({ workspace = tostring(i), monitor = pc.main, default_name = name, persistent = true, default = i == 1 })
-end
-if pc.top then
-    hl.workspace_rule({ workspace = "5", monitor = pc.top, persistent = true, default = true })
+    for monitor, base in pairs(halves) do
+        if base > 0 then hl.workspace_rule({ workspace = tostring(base + i), monitor = monitor, persistent = true, default = i == 1 }) end
+    end
 end

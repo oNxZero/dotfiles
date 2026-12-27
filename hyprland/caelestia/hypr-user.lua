@@ -22,13 +22,36 @@ for _, m in ipairs(pc.monitors or {}) do
 end
 if pc.main then hl.config({ cursor = { default_monitor = pc.main } }) end
 
--- Four desktops on the main monitor, the one with the bar just has one (5)
+-- Four desktops over all monitors, like in KDE: 1 to 4 are the parts on the main monitor, 11 to 14 the ones on the next, and so on.
+-- Only the main ones have names: the shell finds desktops by name, so no name may be there twice
+local halves, last = {}, 0
+if pc.main then halves[pc.main] = 0 end
+if pc.top and pc.top ~= pc.main then halves[pc.top], last = 10, 10 end
+for _, m in ipairs(pc.monitors or {}) do
+    if pc.main and not halves[m.output] then
+        last = last + 10
+        halves[m.output] = last
+    end
+end
 for i, name in ipairs({ "Code", "Game", "Goof", "Edit" }) do
     hl.workspace_rule({ workspace = tostring(i), monitor = pc.main, default_name = name, persistent = true, default = i == 1 })
+    for monitor, base in pairs(halves) do
+        if base > 0 then hl.workspace_rule({ workspace = tostring(base + i), monitor = monitor, persistent = true, default = i == 1 }) end
+    end
 end
-if pc.top then
-    hl.workspace_rule({ workspace = "5", monitor = pc.top, persistent = true, default = true })
-end
+
+-- One monitor goes to another desktop: the others follow, whatever started it (keys, dots, Alt+Tab, all desktops)
+hl.on("workspace.active", function(ws)
+    local base = ws and not ws.special and ws.monitor and halves[ws.monitor.name]
+    local n = base and (ws.id or 0) - base
+    if not n or n < 1 or n > 4 then return end
+    for _, m in ipairs(hl.get_monitors()) do
+        local other = halves[m.name]
+        if other and m.name ~= ws.monitor.name and m.active_workspace and m.active_workspace.id ~= other + n then
+            m:set_workspace(other + n)
+        end
+    end
+end)
 
 -- Discord and Spotify open on workspace 2
 hl.window_rule({ match = { class = "discord|com.discordapp.Discord" }, workspace = "2 silent" })
@@ -152,9 +175,9 @@ end
 -- On French and Belgian keyboards the digits need Shift, so the desktops use the keys themselves there
 if ({ fr = true, be = true })[(pc.keyboard or {}).layout or ""] then
     local vars, fn = require("variables"), require("utils.functions")
-    for i = 1, 5 do
+    for i = 1, 4 do
         local key = " + code:" .. (9 + i)
-        hl.bind(vars.kbGoToWs .. key, fn.wsaction("focus", "", i))
+        hl.bind(vars.kbGoToWs .. key, fn.go_to_desktop(i))
         hl.bind(vars.kbMoveWinToWs .. key, fn.wsaction("move", "", i))
         hl.bind(vars.kbMoveWinToWsSilent .. key, fn.wsaction("move_silent", "", i))
     end

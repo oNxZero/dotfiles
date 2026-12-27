@@ -57,7 +57,8 @@ You do not need most of them: the tools button in the bar has every small menu a
 | Super + Q | terminal |
 | Super + W | close window |
 | Super + G | all desktops, drag windows between them |
-| Super + 1 to 4 | go to a desktop |
+| Super + 1 to 4 | go to a desktop, all monitors switch together |
+| Super + drag, then 1 to 4 | bring the window along to that desktop |
 | Alt + Tab | switch windows |
 | Super + F1 | every key on one page |
 | Super + M | sound: volume and device for every app |

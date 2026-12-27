@@ -3600,7 +3600,7 @@ index d9c8d5c..d8c0569 100644
          target: Hypr
 diff --git a/daemons/RestoreApps.qml b/daemons/RestoreApps.qml
 new file mode 100644
-index 0000000..5777fbf
+index 0000000..2182ca6
 --- /dev/null
 +++ b/daemons/RestoreApps.qml
 @@ -0,0 +1,173 @@
@@ -3626,7 +3626,7 @@ index 0000000..5777fbf
 +        for (const t of Hypr.toplevels.values) {
 +            const id = DesktopEntries.heuristicLookup(Extra.classOf(t))?.id;
 +            const ws = root.placeOf(t);
-+            if (id && /^([1-5]|special:.+)$/.test(ws) && !out[id] && !Extra.isGame(t) && !skip.includes(id.toLowerCase()))
++            if (id && /^(\d*[1-4]|special:.+)$/.test(ws) && !out[id] && !Extra.isGame(t) && !skip.includes(id.toLowerCase()))
 +                out[id] = ws;
 +        }
 +        return out;
@@ -3660,7 +3660,7 @@ index 0000000..5777fbf
 +            places = {};
 +            const list = Object.keys(last.apps ?? {}).filter(id => !open[id] && Extra.entryFor(id));
 +            for (const id of list)
-+                places[id] = last.apps[id];
++                places[id] = last.apps[id] === "5" ? "11" : last.apps[id]; // The top monitor was desktop 5 once
 +            starter.queue = list;
 +            starter.start();
 +            // Stays like this if the session does not survive the next minute
@@ -10436,7 +10436,7 @@ index 0000000..2b9a1dd
 +}
 diff --git a/modules/clipboard/Keys.qml b/modules/clipboard/Keys.qml
 new file mode 100644
-index 0000000..5d63203
+index 0000000..2638254
 --- /dev/null
 +++ b/modules/clipboard/Keys.qml
 @@ -0,0 +1,301 @@
@@ -10489,7 +10489,7 @@ index 0000000..5d63203
 +            {
 +                title: "Desktops",
 +                icon: "grid_view",
-+                rows: [["Super+G", "Show all desktops"], ["Super+1 – 4", "Go to a desktop", "64 1"], ["Super+Alt+1 – 4", "Take the window there", "72 1"], ["Super+Shift+1 – 4", "Send the window there", "65 1"], ["Super+Wheel", "Next or previous", "64 mouse_down"]]
++                rows: [["Super+G", "Show all desktops"], ["Super+1 – 4", "Go to a desktop", "64 1"], ["Super+Alt+1 – 4", "Take the window there", "72 1"], ["Super+Shift+1 – 4", "Send the window there", "65 1"], ["Super+Drag+1 – 4", "Bring the window along", "64 mouse:272"], ["Super+Wheel", "Next or previous", "64 mouse_down"]]
 +            },
 +            {
 +                title: "Screen",
@@ -16720,13 +16720,13 @@ index b79bbfb..976dc5f 100644
  
 diff --git a/modules/overview/Overview.qml b/modules/overview/Overview.qml
 new file mode 100644
-index 0000000..2370789
+index 0000000..fc159da
 --- /dev/null
 +++ b/modules/overview/Overview.qml
-@@ -0,0 +1,458 @@
+@@ -0,0 +1,463 @@
 +pragma ComponentBehavior: Bound
 +
-+// Super+G, like the grid view in KDE: your four desktops with everything that is open on them.
++// Super+G, like the grid view in KDE: your four desktops with everything that is open on them, each monitor shows its half.
 +// Click a window or a desktop to go there, drag a window to another desktop, middle click closes it.
 +import QtQuick
 +import Quickshell
@@ -16752,7 +16752,7 @@ index 0000000..2370789
 +        if (!open) {
 +            Hyprland.refreshToplevels();
 +            const now = Number(monitor?.activeWorkspace?.address);
-+            picked = now >= 1 && now <= 4 ? now : 1;
++            picked = now >= 1 && now <= 4 ? now : 1; // The other monitors are always on the same one
 +        }
 +        open = !open;
 +    }
@@ -16821,17 +16821,22 @@ index 0000000..2370789
 +        onPressed: root.toggle()
 +    }
 +
-+    LazyLoader {
-+        active: root.open
++    Variants {
++        model: root.open ? Screens.screens : []
 +
 +        StyledWindow {
 +            id: win
 +
++            required property ShellScreen modelData
++            readonly property HyprlandMonitor mon: Hypr.monitorFor(modelData)
++            readonly property bool main: mon === root.monitor
++            readonly property int base: Hypr.desktopBase(mon)
++
 +            name: "overview"
-+            screen: Quickshell.screens.find(s => Hypr.monitorFor(s) === root.monitor) ?? Quickshell.screens[0]
++            screen: modelData
 +            WlrLayershell.layer: WlrLayer.Overlay
 +            WlrLayershell.exclusionMode: ExclusionMode.Ignore
-+            WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
++            WlrLayershell.keyboardFocus: main ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 +
 +            anchors.top: true
 +            anchors.bottom: true
@@ -16852,7 +16857,7 @@ index 0000000..2370789
 +            Item {
 +                id: page
 +
-+                readonly property real strip: root.hiddenWins.length ? 150 : 0
++                readonly property real strip: win.main && root.hiddenWins.length ? 150 : 0
 +                readonly property real tileWidth: Math.min((width - 160 - 40) / 2, (height - 140 - 100 - strip) / 2 * win.width / win.height)
 +                readonly property real tileHeight: tileWidth * win.height / win.width
 +
@@ -16957,12 +16962,12 @@ index 0000000..2370789
 +                                    hoverEnabled: true
 +                                    cursorShape: Qt.PointingHandCursor
 +                                    onPositionChanged: root.picked = desk.number
-+                                    onClicked: root.goTo(desk.number)
++                                    onClicked: root.goTo(win.base + desk.number)
 +                                }
 +
 +                                Repeater {
 +                                    model: ScriptModel {
-+                                        values: Hypr.toplevels.values.filter(t => t.workspace?.address === String(desk.number) && t.lastIpcObject.size).sort((a, b) => (a.lastIpcObject.fullscreen > 0) - (b.lastIpcObject.fullscreen > 0) || a.lastIpcObject.floating - b.lastIpcObject.floating || b.lastIpcObject.focusHistoryID - a.lastIpcObject.focusHistoryID)
++                                        values: Hypr.toplevels.values.filter(t => t.workspace?.address === String(win.base + desk.number) && t.lastIpcObject.size).sort((a, b) => (a.lastIpcObject.fullscreen > 0) - (b.lastIpcObject.fullscreen > 0) || a.lastIpcObject.floating - b.lastIpcObject.floating || b.lastIpcObject.focusHistoryID - a.lastIpcObject.focusHistoryID)
 +                                    }
 +
 +                                    Mini {
@@ -16985,7 +16990,7 @@ index 0000000..2370789
 +                    anchors.horizontalCenter: parent.horizontalCenter
 +                    anchors.bottom: parent.bottom
 +                    anchors.bottomMargin: 50
-+                    visible: root.hiddenWins.length > 0
++                    visible: win.main && root.hiddenWins.length > 0
 +                    spacing: 8
 +
 +                    StyledText {
@@ -17150,8 +17155,8 @@ index 0000000..2370789
 +                            return;
 +                        const to = tiles.dropOn;
 +                        tiles.dropOn = 0;
-+                        if (to && String(to) !== mini.modelData.workspace?.address)
-+                            root.moveTo(mini.modelData, to);
++                        if (to && String(win.base + to) !== mini.modelData.workspace?.address)
++                            root.moveTo(mini.modelData, win.base + to);
 +                        glide.restart();
 +                        mini.x = Qt.binding(() => mini.homeX);
 +                        mini.y = Qt.binding(() => mini.homeY);
@@ -19478,10 +19483,23 @@ index 0000000..c365c81
 +    }
 +}
 diff --git a/services/Hypr.qml b/services/Hypr.qml
-index fa4a99c..e66d476 100644
+index fa4a99c..80a7f23 100644
 --- a/services/Hypr.qml
 +++ b/services/Hypr.qml
-@@ -57,7 +57,8 @@ Singleton {
+@@ -48,6 +48,12 @@ Singleton {
+         return ws ? workspaces.values.find(w => w.address === ws) ?? null : null;
+     }
+ 
++    // Every desktop has a half on each monitor: 1 to 4 on the main one, 11 to 14 on the next. This is the number before the first
++    function desktopBase(mon: HyprlandMonitor): int {
++        const n = Number(mon?.activeWorkspace?.address);
++        return n > 0 ? Math.floor((n - 1) / 10) * 10 : 0;
++    }
++
+     function isSpecialWorkspace(ws: HyprlandWorkspace): bool {
+         return ws?.lastIpcObject.type === "special";
+     }
+@@ -57,7 +63,8 @@ Singleton {
      }
  
      function hasFullscreenWindowOnWs(ws: HyprlandWorkspace): bool {

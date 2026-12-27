@@ -1,5 +1,3 @@
-local ok, pc = pcall(require, "pc")
-if not ok then pc = {} end
 local vars = require("variables")
 local fn   = require("utils.functions")
 
@@ -78,31 +76,114 @@ end, locked)
 create_bind("CTRL + SUPER + SHIFT + R", hl.dsp.exec_cmd("caelestia shell -k"), release)
 create_bind("CTRL + SUPER + ALT + R", hl.dsp.exec_cmd("caelestia shell -r -d"), release)
 
--- 1-4 are your desktops on the main monitor, 5 is the top monitor
-for i = 1, 5 do
+-- Your four desktops. The window stays on its monitor when it goes to another one
+-- Hold a window with Super + mouse and press 1 to 4: it comes along, like in KDE. Hyprland itself lets go of a window at every key
+-- press and can only grab it with a new click, so from then on it is moved along with the mouse here, until you let go of the button
+local held -- { address, x, y (where the mouse holds it, 0 to 1), carried, tiled, w, h }
+local follow
+
+local function held_window()
+    return held and hl.get_window("address:" .. held.address)
+end
+
+-- To another desktop, without the mouse jumping to the middle of the window
+local function bring(ws)
+    local mouse = hl.get_cursor_pos()
+    hl.dispatch(hl.dsp.window.move({ workspace = ws, window = "address:" .. held.address }))
+    if mouse then hl.dispatch(hl.dsp.cursor.move({ x = math.floor(mouse.x), y = math.floor(mouse.y) })) end
+end
+
+-- Below the mouse, on the monitor where the mouse is. Hyprland shifts a window when it changes desktops, so its real place is checked
+local function to_mouse()
+    local win, mouse, monitor = held_window(), hl.get_cursor_pos(), hl.get_monitor_at_cursor()
+    if not win or not mouse then return end
+    local here, id = monitor and monitor.active_workspace, "address:" .. held.address
+    if here and win.workspace and win.workspace.id ~= here.id then
+        bring(here.id)
+        win = held_window()
+        if not win then return end
+    end
+    local x, y = math.floor(mouse.x - held.x * held.w), math.floor(mouse.y - held.y * held.h)
+    if math.abs(win.at.x - x) > 1 or math.abs(win.at.y - y) > 1 then
+        hl.dispatch(hl.dsp.window.move({ x = x, y = y, relative = false, window = id }))
+    end
+end
+
+local function stop_following()
+    if follow then follow:set_enabled(false) end
+    follow = nil
+end
+
+local function go(i)
+    return function()
+        local win, monitor = held_window(), hl.get_monitor_at_cursor()
+        local here = monitor and monitor.active_workspace
+        if not win or not here or not here.id or here.id < 1 or (win.fullscreen or 0) > 0 then
+            return fn.wsaction("focus", "", i)()
+        end
+        local id = "address:" .. held.address
+        if not held.carried then
+            held.carried, held.tiled = true, not win.floating
+            local size = held.tiled and 0.85 or 1
+            held.w, held.h = math.floor(win.size.x * size), math.floor(win.size.y * size)
+            hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "1", window = id }))
+        end
+        bring(math.floor((here.id - 1) / 10) * 10 + i)
+        hl.dispatch(hl.dsp.window.float({ action = "enable", window = id }))
+        hl.dispatch(hl.dsp.window.resize({ x = held.w, y = held.h, relative = false, window = id }))
+        to_mouse()
+        if not follow then
+            follow = hl.timer(function()
+                if held_window() then to_mouse() else stop_following() end
+            end, { timeout = 4, type = "repeat" })
+        end
+    end
+end
+
+fn.go_to_desktop = go
+
+for i = 1, 4 do
     local key = i
-    create_bind(extend_keybind(vars.kbGoToWs, key), fn.wsaction("focus", "", i))
+    create_bind(extend_keybind(vars.kbGoToWs, key), go(i))
     create_bind(extend_keybind(vars.kbMoveWinToWs, key), fn.wsaction("move", "", i))
     create_bind(extend_keybind(vars.kbMoveWinToWsSilent, key), fn.wsaction("move_silent", "", i))
 end
 
--- Previous/next desktop: always one of the four on the main monitor, wherever the mouse is
-local function desktop(step)
-    local ws = pc.main and hl.get_active_workspace(pc.main) or hl.get_active_workspace()
-    local id = ws and ws.id or 1
-    if id < 1 or id > 4 then id = 1 end
-    return (id - 1 + step) % 4 + 1
+-- Which window the mouse holds, and where
+create_bind("SUPER + mouse:272", function()
+    local win, mouse = hl.get_active_window(), hl.get_cursor_pos()
+    held = nil
+    if not win or not mouse or win.size.x < 1 or win.size.y < 1 then return end
+    local dx, dy, near = mouse.x - win.at.x, mouse.y - win.at.y, 40 -- The gap next to a window counts too
+    if dx < -near or dy < -near or dx > win.size.x + near or dy > win.size.y + near then return end
+    held = { address = win.address, x = math.max(0, math.min(1, dx / win.size.x)), y = math.max(0, math.min(1, dy / win.size.y)) }
+end, { non_consuming = true, transparent = true })
+create_bind("mouse:272", function()
+    stop_following()
+    local win = held_window()
+    if win and held.carried then
+        local id = "address:" .. held.address
+        to_mouse() -- Twice: the first one may only have changed the monitor
+        to_mouse()
+        hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "unset", window = id }))
+        if held.tiled then hl.dispatch(hl.dsp.window.float({ action = "disable", window = id })) end
+    end
+    held = nil
+end, { release = true, non_consuming = true, transparent = true, ignore_mods = true })
+
+-- Previous/next desktop
+local function step_to(action, step)
+    return function()
+        local ws = hl.get_active_workspace()
+        local n = ws and ws.id and ws.id > 0 and (ws.id - 1) % 10 + 1 or 1
+        local i = (n - 1 + step) % 4 + 1
+        if action == "focus" then go(i)() else fn.wsaction(action, "", i)() end
+    end
 end
-local function go(step)
-    return function() hl.dispatch(hl.dsp.focus({ workspace = desktop(step) })) end
-end
-local function move(step)
-    return function() hl.dispatch(hl.dsp.window.move({ workspace = desktop(step) })) end
-end
-create_bind(vars.kbPrevWs, go(-1), repeating_unless_mouse)
-create_bind(vars.kbNextWs, go(1), repeating_unless_mouse)
-create_bind(vars.kbMoveWinToWsNext, move(1), repeating_unless_mouse)
-create_bind(vars.kbMoveWinToWsPrev, move(-1), repeating_unless_mouse)
+create_bind(vars.kbPrevWs, step_to("focus", -1), repeating_unless_mouse)
+create_bind(vars.kbNextWs, step_to("focus", 1), repeating_unless_mouse)
+create_bind(vars.kbMoveWinToWsNext, step_to("move", 1), repeating_unless_mouse)
+create_bind(vars.kbMoveWinToWsPrev, step_to("move", -1), repeating_unless_mouse)
 
 -- Move window to/from special workspace
 create_bind(vars.kbMoveWinToWsSpecial, hl.dsp.window.move({ workspace = "special:special" }))

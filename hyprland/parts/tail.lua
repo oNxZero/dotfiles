@@ -18,9 +18,9 @@ end
 -- On French and Belgian keyboards the digits need Shift, so the desktops use the keys themselves there
 if ({ fr = true, be = true })[(pc.keyboard or {}).layout or ""] then
     local vars, fn = require("variables"), require("utils.functions")
-    for i = 1, 5 do
+    for i = 1, 4 do
         local key = " + code:" .. (9 + i)
-        hl.bind(vars.kbGoToWs .. key, fn.wsaction("focus", "", i))
+        hl.bind(vars.kbGoToWs .. key, fn.go_to_desktop(i))
         hl.bind(vars.kbMoveWinToWs .. key, fn.wsaction("move", "", i))
         hl.bind(vars.kbMoveWinToWsSilent .. key, fn.wsaction("move_silent", "", i))
     end
