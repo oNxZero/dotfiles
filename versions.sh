@@ -24,4 +24,4 @@ PINGER_NEEDS="ping3==5.1.6 colorama==0.4.6"
 DUMPY_NEEDS="colorama==0.4.6"
 FINDER_NEEDS="colorama==0.4.6"
 SNAKY_REPO=https://github.com/oNxZero/snaky
-SNAKY_COMMIT=638a2f677bc4ae4f4e940c7ce3940440c9aa7371
+SNAKY_COMMIT=241ec4415524a0d3cdd6ba09849abac7936912de

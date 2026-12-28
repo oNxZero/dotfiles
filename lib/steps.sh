@@ -389,6 +389,8 @@ pkgs_tools() { install_packages "$REPO/packages/tools"; }
 config_tools() {
     local rc="$HOME/.bashrc"
     put "$REPO/terminal/bat/config" "$HOME/.config/bat/config"
+    put "$REPO/terminal/tools.sh" "$HOME/.local/bin/tools" # lists all of them
+    chmod 755 "$HOME/.local/bin/tools"
     # In a file of its own, so your .bashrc stays yours
     put "$REPO/terminal/shortcuts.sh" "$HOME/.bashrc.d/dotfiles.sh"
     # Fedora's .bashrc reads that folder already. Others get one line at the end

@@ -213,6 +213,7 @@ def terminal():
         sys.exit(".bashrc: resolvefix is not there any more. Update tools/collect.py")
     parts += ["", "# Makes a video that DaVinci Resolve on Linux can open", fix[0]]
     out("terminal/shortcuts.sh", "\n".join(parts) + "\n")
+    copy(HOME / ".local/bin/tools", "terminal/tools.sh")
     for t in ("dumpy", "finder"):
         copy(Path("/usr/local/bin") / t, f"mytools/{t}.py")
     themes = re.findall(r"(?m)^--theme=.*$", (CONF / "bat/config").read_text())
