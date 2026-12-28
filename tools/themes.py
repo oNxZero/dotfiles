@@ -9,7 +9,7 @@ from pathlib import Path
 
 # background, text, accent, red, orange, yellow, green, teal, blue, pink
 THEMES = {
-    "paper/light": "f7f7f5 2c3038 3d4654 c4384b c2622d a87a16 4b8b3b 2f8580 3a6ea5 b8527a",
+    "paper/light": "f7f7f5 0c0e12 20252d b8283c a84a15 835c00 2f7020 156a66 235a94 a13a64",
     "nord/dark": "2e3440 e5e9f0 88c0d0 e07b86 d08770 ebcb8b a3be8c 8fbcbb 81a1c1 d99bab",
     "kanagawa/dark": "1f1f28 dcd7ba e6c384 e46876 ffa066 e6c384 98bb6c 7aa89f 7e9cd8 d27e99",
     "forest/dark": "272e33 d3c6aa a7c080 e67e80 e69875 dbbc7f a7c080 83c092 7fbbb3 e0a3a8",
@@ -32,11 +32,12 @@ def scheme(name):
     light = name.endswith("light")
     on = "ffffff" if light else bg
     s = lambda t: mix(bg, text, t)
+    quiet = lambda dark, bright: s(bright if light else dark)  # Grey text on white needs more ink to be easy to read
     c = {
         "background": bg, "onBackground": text, "surface": bg, "surfaceDim": mix(bg, "000000", .06 if light else .16), "surfaceBright": "ffffff" if light else s(.19),
         "surfaceContainerLowest": "ffffff" if light else mix(bg, "000000", .25), "surfaceContainerLow": s(.025), "surfaceContainer": s(.045),
-        "surfaceContainerHigh": s(.1), "surfaceContainerHighest": s(.17), "onSurface": text, "surfaceVariant": s(.17), "onSurfaceVariant": s(.76),
-        "inverseSurface": text, "inverseOnSurface": bg, "outline": s(.55 if light else .45), "outlineVariant": s(.19), "shadow": "000000", "scrim": "000000", "surfaceTint": accent,
+        "surfaceContainerHigh": s(.1), "surfaceContainerHighest": s(.17), "onSurface": text, "surfaceVariant": s(.17), "onSurfaceVariant": quiet(.76, .86),
+        "inverseSurface": text, "inverseOnSurface": bg, "outline": quiet(.45, .66), "outlineVariant": s(.19), "shadow": "000000", "scrim": "000000", "surfaceTint": accent,
     }
     for role, col in (("primary", accent), ("secondary", mix(accent, text, .45)), ("tertiary", mix(accent, text, .7))):
         up = role[0].upper() + role[1:]
@@ -46,13 +47,13 @@ def scheme(name):
     for role, col in (("error", red), ("success", green)):
         up = role[0].upper() + role[1:]
         c |= {role: col, f"on{up}": on, f"{role}Container": mix(bg, col, .25), f"on{up}Container": mix(col, text, .6)}
-    terms = [s(.19), red, green, yellow, blue, pink, teal, s(.8), s(.36), red, green, yellow, blue, pink, teal, s(.92)]
+    terms = [s(.19), red, green, yellow, blue, pink, teal, quiet(.8, .9), quiet(.36, .66), red, green, yellow, blue, pink, teal, quiet(.92, 1)]
     c |= {f"term{i}": t for i, t in enumerate(terms)}
     c |= {"rosewater": mix(pink, text, .6), "flamingo": mix(pink, text, .4), "pink": pink, "mauve": accent, "red": red, "maroon": mix(red, text, .2), "peach": orange,
           "yellow": yellow, "green": green, "teal": teal, "sky": mix(teal, blue, .4), "sapphire": mix(teal, blue, .7), "blue": blue, "lavender": accent}
     for k, col in (("klink", blue), ("kvisited", mix(blue, teal, .5)), ("knegative", red), ("kneutral", yellow), ("kpositive", green)):
         c |= {k: col, k + "Selection": col}
-    c |= {"text": text, "subtext1": s(.88), "subtext0": s(.76), "overlay2": s(.65), "overlay1": s(.55), "overlay0": s(.45), "surface2": s(.32), "surface1": s(.19),
+    c |= {"text": text, "subtext1": quiet(.88, .94), "subtext0": quiet(.76, .86), "overlay2": quiet(.65, .78), "overlay1": quiet(.55, .7), "overlay0": quiet(.45, .62), "surface2": s(.32), "surface1": s(.19),
           "surface0": s(.1), "base": bg, "mantle": mix(bg, "000000", .1), "crust": mix(bg, "000000", .2)}
     return "".join(f"{k} {v}\n" for k, v in c.items())
 

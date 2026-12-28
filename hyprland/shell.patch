@@ -3384,10 +3384,10 @@ index 0000000..c883b8d
 +print(json.dumps(res))
 diff --git a/assets/theme.py b/assets/theme.py
 new file mode 100644
-index 0000000..8b97be6
+index 0000000..cff3661
 --- /dev/null
 +++ b/assets/theme.py
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,362 @@
 +#!/usr/bin/env python3
 +"""Colour themes that belong to wallpapers.
 +
@@ -3475,6 +3475,8 @@ index 0000000..8b97be6
 +                 f"active_tab_background #{c['primary']}", f"active_tab_foreground #{c['onPrimary']}",
 +                 f"inactive_tab_background #{c['surfaceContainerHigh']}", f"inactive_tab_foreground #{c['onSurfaceVariant']}"]
 +        lines += [f"color{i} #{c[f'term{i}']}" for i in range(16)]
++        if int(c["surface"][:2], 16) > 128:
++            lines.append("dim_opacity 0.7")  # Weak text would be hard to read on white. For new windows
 +        conf.write_text("\n".join(lines) + "\n")
 +    for sock in glob.glob(f"{os.environ.get('XDG_RUNTIME_DIR', '')}/kitty-agents-*"):
 +        subprocess.run(["kitty", "@", "--to", f"unix:{sock}", "set-colors", "--all", "--configured", str(conf)], capture_output=True, timeout=5)
@@ -3618,10 +3620,10 @@ index 0000000..8b97be6
 +    return found
 +
 +
-+def kde():
++def kde(scheme=None):
 +    """Dolphin and other KDE programs that were started from Hyprland. Your files in ~/.config stay as they are: Hyprland gives
 +    these programs one more folder with settings (XDG_CONFIG_DIRS in env.lua), and "$i" makes them win. KDE does not know that folder"""
-+    scheme, out = json.loads((STATE / "scheme.json").read_text()), STATE / "kde"
++    scheme, out = scheme or json.loads((STATE / "scheme.json").read_text()), STATE / "kde"
 +    conf, c = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"), scheme["colours"]
 +    mine = settings(conf / "kdeglobals")
 +    files = {}
@@ -3716,12 +3718,16 @@ index 0000000..8b97be6
 +    if source(theme) != there and (not there.exists() or there.read_text() != source(theme).read_text()):
 +        there.parent.mkdir(parents=True, exist_ok=True)
 +        shutil.copyfile(source(theme), there)
++    # First: ChatGPT and others only hear "bright" or "dark" from KDE's settings, and are slow to repaint. The ink must not get there before them
++    try:
++        kde({"flavour": theme, "mode": mode, "colours": colours(theme)})
++    except OSError as e:  # The rest gets its colours anyway
++        print(e, file=sys.stderr)
 +    subprocess.run([CLI, "scheme", "set", "-n", "kitty", "-f", theme, "-m", mode], check=True)
 +    terminals(None if theme == "macchiato" else colours(theme))
 +    terminal_tools()
 +    discord(True)
 +    gtk(True)
-+    kde()
 +
 +
 +what, *rest = sys.argv[1:] or ["list"]
@@ -4442,117 +4448,117 @@ index 0000000..3c6e025
 +crust 252a33
 diff --git a/assets/themes/paper/light.txt b/assets/themes/paper/light.txt
 new file mode 100644
-index 0000000..0f44261
+index 0000000..a0c0f14
 --- /dev/null
 +++ b/assets/themes/paper/light.txt
 @@ -0,0 +1,110 @@
 +background f7f7f5
-+onBackground 2c3038
++onBackground 0c0e12
 +surface f7f7f5
 +surfaceDim e8e8e6
 +surfaceBright ffffff
 +surfaceContainerLowest ffffff
-+surfaceContainerLow f2f2f0
-+surfaceContainer eeeeec
-+surfaceContainerHigh e3e3e2
-+surfaceContainerHighest d4d5d5
-+onSurface 2c3038
-+surfaceVariant d4d5d5
-+onSurfaceVariant 5d6065
-+inverseSurface 2c3038
++surfaceContainerLow f1f1ef
++surfaceContainer ecedeb
++surfaceContainerHigh e0e0de
++surfaceContainerHighest cfcfce
++onSurface 0c0e12
++surfaceVariant cfcfce
++onSurfaceVariant 2d2f32
++inverseSurface 0c0e12
 +inverseOnSurface f7f7f5
-+outline 878a8d
-+outlineVariant d0d1d1
++outline 5c5d5f
++outlineVariant cacbca
 +shadow 000000
 +scrim 000000
-+surfaceTint 3d4654
-+primary 3d4654
++surfaceTint 20252d
++primary 20252d
 +onPrimary ffffff
-+primaryContainer ced0d2
-+onPrimaryContainer 2c3038
-+primaryFixed 3d4654
-+primaryFixedDim 59616c
++primaryContainer c8c9c9
++onPrimaryContainer 0c0e12
++primaryFixed 20252d
++primaryFixedDim 40444b
 +onPrimaryFixed ffffff
-+onPrimaryFixedVariant d0d1d1
-+primary_paletteKeyColor 3d4654
-+secondary 353c47
++onPrimaryFixedVariant cacbca
++primary_paletteKeyColor 20252d
++secondary 171b21
 +onSecondary ffffff
-+secondaryContainer cccecf
-+onSecondaryContainer 2c3038
-+secondaryFixed 353c47
-+secondaryFixedDim 525861
++secondaryContainer c6c7c6
++onSecondaryContainer 0c0e12
++secondaryFixed 171b21
++secondaryFixedDim 393c41
 +onSecondaryFixed ffffff
-+onSecondaryFixedVariant d0d1d1
-+secondary_paletteKeyColor 353c47
-+tertiary 313740
++onSecondaryFixedVariant cacbca
++secondary_paletteKeyColor 171b21
++tertiary 12151a
 +onTertiary ffffff
-+tertiaryContainer cbcdcd
-+onTertiaryContainer 2c3038
-+tertiaryFixed 313740
-+tertiaryFixedDim 4f545b
++tertiaryContainer c5c5c5
++onTertiaryContainer 0c0e12
++tertiaryFixed 12151a
++tertiaryFixedDim 34373b
 +onTertiaryFixed ffffff
-+onTertiaryFixedVariant d0d1d1
-+tertiary_paletteKeyColor 313740
-+inversePrimary 9a9ea4
-+neutral_paletteKeyColor 9c9da0
-+neutral_variant_paletteKeyColor 9c9da0
-+error c4384b
++onTertiaryFixedVariant cacbca
++tertiary_paletteKeyColor 12151a
++inversePrimary 8c8e91
++neutral_paletteKeyColor 8d8e8f
++neutral_variant_paletteKeyColor 8d8e8f
++error b8283c
 +onError ffffff
-+errorContainer eac7ca
-+onErrorContainer 693340
-+success 4b8b3b
++errorContainer e7c3c7
++onErrorContainer 511823
++success 2f7020
 +onSuccess ffffff
-+successContainer ccdcc6
-+onSuccessContainer 385439
-+term0 d0d1d1
-+term1 c4384b
-+term2 4b8b3b
-+term3 a87a16
-+term4 3a6ea5
-+term5 b8527a
-+term6 2f8580
-+term7 55585e
-+term8 aeafb1
-+term9 c4384b
-+term10 4b8b3b
-+term11 a87a16
-+term12 3a6ea5
-+term13 b8527a
-+term14 2f8580
-+term15 3c4047
-+rosewater 643e52
-+flamingo 804460
-+pink b8527a
-+mauve 3d4654
-+red c4384b
-+maroon a63647
-+peach c2622d
-+yellow a87a16
-+green 4b8b3b
-+teal 2f8580
-+sky 337c8f
-+sapphire 37759a
-+blue 3a6ea5
-+lavender 3d4654
-+klink 3a6ea5
-+klinkSelection 3a6ea5
-+kvisited 347a92
-+kvisitedSelection 347a92
-+knegative c4384b
-+knegativeSelection c4384b
-+kneutral a87a16
-+kneutralSelection a87a16
-+kpositive 4b8b3b
-+kpositiveSelection 4b8b3b
-+text 2c3038
-+subtext1 44484f
-+subtext0 5d6065
-+overlay2 73767a
-+overlay1 878a8d
-+overlay0 9c9da0
-+surface2 b6b7b9
-+surface1 d0d1d1
-+surface0 e3e3e2
++successContainer c5d5c0
++onSuccessContainer 1a3518
++term0 cacbca
++term1 b8283c
++term2 2f7020
++term3 835c00
++term4 235a94
++term5 a13a64
++term6 156a66
++term7 242529
++term8 5c5d5f
++term9 b8283c
++term10 2f7020
++term11 835c00
++term12 235a94
++term13 a13a64
++term14 156a66
++term15 0c0e12
++rosewater 482033
++flamingo 652843
++pink a13a64
++mauve 20252d
++red b8283c
++maroon 962334
++peach a84a15
++yellow 835c00
++green 2f7020
++teal 156a66
++sky 1b6478
++sapphire 1f5f86
++blue 235a94
++lavender 20252d
++klink 235a94
++klinkSelection 235a94
++kvisited 1c627d
++kvisitedSelection 1c627d
++knegative b8283c
++knegativeSelection b8283c
++kneutral 835c00
++kneutralSelection 835c00
++kpositive 2f7020
++kpositiveSelection 2f7020
++text 0c0e12
++subtext1 1a1c20
++subtext0 2d2f32
++overlay2 404144
++overlay1 525456
++overlay0 656768
++surface2 acacac
++surface1 cacbca
++surface0 e0e0de
 +base f7f7f5
 +mantle dededc
 +crust c6c6c4
