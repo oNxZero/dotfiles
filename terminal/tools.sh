@@ -38,7 +38,7 @@ while IFS='|' read -r cmd what example; do
 done <<'LIST'
 # My tools
 snaky|snake that plays itself|snaky -s max
-county|countdown|county -d 10:00
+county|countdown|county 25m
 pinger|ping with stats|pinger google.com
 dumpy|watches pings coming in and out|dumpy google.com
 finder|all addresses of a website or host|finder google.com
