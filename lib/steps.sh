@@ -196,6 +196,14 @@ PY
     fi
     put "$REPO/hyprland/hyprland-portals.conf" "$c/xdg-desktop-portal/hyprland-portals.conf"
     put "$REPO/hyprland/fuzzel.ini" "$c/fuzzel/fuzzel.ini"
+    # Files open in the same apps as in KDE. Without this Hyprland takes any app that can, like a game launcher for zip files.
+    # What you picked yourself (~/.config/mimeapps.list) still comes first
+    f="$HOME/.local/share/applications/hyprland-mimeapps.list"
+    if [ -e /usr/share/applications/kde-mimeapps.list ]; then
+        guard "$f"
+        mkdir -p "$(dirname "$f")"
+        ln -sfn /usr/share/applications/kde-mimeapps.list "$f"
+    fi
 }
 
 config_wallpaper() {
