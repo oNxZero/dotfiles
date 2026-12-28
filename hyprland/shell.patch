@@ -572,20 +572,23 @@ index 0000000..e9b696a
 +    main(sys.argv[1:])
 diff --git a/assets/clip.sh b/assets/clip.sh
 new file mode 100644
-index 0000000..480c2d4
+index 0000000..11cae1c
 --- /dev/null
 +++ b/assets/clip.sh
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,42 @@
 +#!/bin/bash
 +# Behind the clipboard menu, started by wl-paste --watch.
 +#   store  remembers what you copy, except passwords
-+#   keep   when the app you copied from closes, puts its last copy back (like KDE does)
++#   keep   when the app you copied from closes, puts its last copy back (like KDE does).
++#          Many apps also empty the clipboard for a moment before a new copy, so it waits and only fills one that stays empty
 +#   pick N copies entry N again
++empty() { ! wl-paste --list-types >/dev/null 2>&1; }
++
 +put() {
 +    local tmp
 +    tmp="$(mktemp -p "$XDG_RUNTIME_DIR" clip.XXXXXX)" || return
 +    cliphist decode "$1" >"$tmp"
-+    if [ -s "$tmp" ]; then
++    if [ -s "$tmp" ] && { [ "$2" != empty ] || empty; }; then
 +        # Copied files stay files, so you can paste them in Dolphin or Discord
 +        if [ "$(head -c 7 "$tmp")" = "file://" ]; then
 +            wl-copy --type text/uri-list <"$tmp"
@@ -604,8 +607,12 @@ index 0000000..480c2d4
 +    ;;
 +keep)
 +    [ "$CLIPBOARD_STATE" = nil ] || exit
++    for _ in 1 2 3 4 5; do
++        sleep 0.1
++        empty || exit
++    done
 +    last="$(cliphist list | head -1 | cut -f1)"
-+    [ -n "$last" ] && put "$last"
++    [ -n "$last" ] && put "$last" empty
 +    ;;
 +pick)
 +    put "$2"
