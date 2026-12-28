@@ -3384,10 +3384,10 @@ index 0000000..c883b8d
 +print(json.dumps(res))
 diff --git a/assets/theme.py b/assets/theme.py
 new file mode 100644
-index 0000000..cff3661
+index 0000000..83bdf0c
 --- /dev/null
 +++ b/assets/theme.py
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,367 @@
 +#!/usr/bin/env python3
 +"""Colour themes that belong to wallpapers.
 +
@@ -3465,6 +3465,8 @@ index 0000000..cff3661
 +def terminals(c):
 +    """kitty windows of this session, open ones and new ones. ~/.config/kitty stays as it is"""
 +    conf = STATE / "kitty.conf"
++    strong = lambda: conf.exists() and "text_composition_strategy" in conf.read_text()
++    before = strong()
 +    if c is None:
 +        # Not "--reset": a window that was opened in another theme would go back to that one
 +        conf.write_text("".join(f"{k} {v}\n" for k, v in own(Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "kitty/kitty.conf").items()))
@@ -3476,10 +3478,13 @@ index 0000000..cff3661
 +                 f"inactive_tab_background #{c['surfaceContainerHigh']}", f"inactive_tab_foreground #{c['onSurfaceVariant']}"]
 +        lines += [f"color{i} #{c[f'term{i}']}" for i in range(16)]
 +        if int(c["surface"][:2], 16) > 128:
-+            lines.append("dim_opacity 0.7")  # Weak text would be hard to read on white. For new windows
++            # Thin black letters look grey on white: draw them stronger, and weak text less weak
++            lines += ["dim_opacity 0.7", "text_composition_strategy 1.7 30"]
 +        conf.write_text("\n".join(lines) + "\n")
 +    for sock in glob.glob(f"{os.environ.get('XDG_RUNTIME_DIR', '')}/kitty-agents-*"):
 +        subprocess.run(["kitty", "@", "--to", f"unix:{sock}", "set-colors", "--all", "--configured", str(conf)], capture_output=True, timeout=5)
++        if strong() != before:  # Only a window that reads its settings again draws letters differently
++            subprocess.run(["kitty", "@", "--to", f"unix:{sock}", "load-config"], capture_output=True, timeout=5)
 +    if c is None:
 +        conf.unlink()  # New windows just use your config
 +
