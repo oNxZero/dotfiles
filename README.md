@@ -35,7 +35,7 @@ You can pick any mix of:
 | **Colours and icons** | Catppuccin Macchiato, Colloid icons, Bibata mouse pointer |
 | **Terminal** | kitty, fastfetch, cava, btop. In Hyprland they take the colours of the wallpaper, open windows too, and fastfetch shows a piece of it |
 | **Tools and shortcuts** | lsd, bat, ripgrep, tmux, jq, gh, cmatrix, pipes, my prompt and a few shortcuts. `tools` lists all of them. They go in a file of their own, your `.bashrc` is not replaced |
-| **My tools** | [county](https://github.com/oNxZero/county) (countdown), [pinger](https://github.com/oNxZero/pinger) (ping with stats), [snaky](https://github.com/oNxZero/snaky) (snake that plays itself), [dumpy](mytools/dumpy.py) (watches pings coming in and out), [finder](mytools/finder.py) (address of a host) |
+| **My tools** | [county](https://github.com/oNxZero/county) (countdown), [pinger](https://github.com/oNxZero/pinger) (ping with stats), [snaky](https://github.com/oNxZero/snaky) (snake that plays itself), [dumpy](mytools/dumpy.py) (watches pings coming in and out), [finder](mytools/finder.py) (all addresses of a host) |
 | **Apps** | Discord, Spotify, Steam, Easy Effects, KeePassXC, Nextcloud, GPU Screen Recorder |
 
 The installer finds your monitors and asks where they stand. With two, the bar goes on one and the taskbar on the main one. With one, both are on it.

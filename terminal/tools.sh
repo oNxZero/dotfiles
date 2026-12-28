@@ -41,7 +41,7 @@ snaky|snake that plays itself|snaky -s max
 county|countdown|county -d 10:00
 pinger|ping with stats|pinger google.com
 dumpy|watches pings coming in and out|dumpy google.com
-finder|IP address of a website or host|finder google.com
+finder|all addresses of a website or host|finder google.com
 # System
 btop|processor, memory, network and programs|btop
 fastfetch|your PC at a glance|fastfetch

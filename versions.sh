@@ -20,7 +20,5 @@ COUNTY_REPO=https://github.com/oNxZero/county
 COUNTY_COMMIT=7a0589deafe513115bae8c763bd4b8f8185d6d5f
 PINGER_REPO=https://github.com/oNxZero/pinger
 PINGER_COMMIT=2eeea600be0ddb7233e0470d5b2274ffbab43956
-DUMPY_NEEDS="colorama==0.4.6"
-FINDER_NEEDS="colorama==0.4.6"
 SNAKY_REPO=https://github.com/oNxZero/snaky
 SNAKY_COMMIT=0d902af493d268d71961a9f0f5587b099be8da5c
