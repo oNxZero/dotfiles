@@ -109,7 +109,12 @@ def shell_patch():
     # The build switches this off again
     (CACHE / "shell.qml").write_text((SHELL / "shell.qml").read_text().replace("settings.watchFiles: false", "settings.watchFiles: true"))
     git("-c", "core.fileMode=false", "add", "-A")
-    out("hyprland/shell.patch", git("-c", "core.fileMode=false", "diff", "--cached", "--binary", commit).decode())
+    patch = git("-c", "core.fileMode=false", "diff", "--cached", "--binary", commit).decode()
+    out("hyprland/shell.patch", patch)
+    # caelestia-update on this PC puts the same changes on a new version. The package has that one setting off already
+    mine = CONF / "caelestia/top-bar.patch"
+    if mine.exists():
+        mine.write_text(patch.replace("settings.watchFiles: true", "settings.watchFiles: false"))
 
 
 def groups(text):

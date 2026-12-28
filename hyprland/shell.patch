@@ -29647,7 +29647,7 @@ index 0000000..a55bf7b
 +}
 diff --git a/services/Themes.qml b/services/Themes.qml
 new file mode 100644
-index 0000000..c0a2b10
+index 0000000..131e58e
 --- /dev/null
 +++ b/services/Themes.qml
 @@ -0,0 +1,170 @@
@@ -29672,7 +29672,7 @@ index 0000000..c0a2b10
 +            "cat.jpg": "macchiato",
 +            "raiden.jpg": "macchiato",
 +            "moon-phases.jpg": "moon",
-+            "winter-room.jpg": "nord",
++            "snow-city.jpg": "nord",
 +            "ink.jpg": "paper",
 +            "red-samurai.jpg": "crimson",
 +            "starry-night.jpg": "kanagawa",
