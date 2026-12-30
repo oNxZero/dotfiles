@@ -15064,10 +15064,10 @@ index 0000000..16a2ea6
 +}
 diff --git a/modules/clipboard/Displays.qml b/modules/clipboard/Displays.qml
 new file mode 100644
-index 0000000..3d996b7
+index 0000000..701f237
 --- /dev/null
 +++ b/modules/clipboard/Displays.qml
-@@ -0,0 +1,351 @@
+@@ -0,0 +1,343 @@
 +pragma ComponentBehavior: Bound
 +
 +// Super+Shift+D: brightness, refresh rate, and switching a monitor off.
@@ -15091,15 +15091,7 @@ index 0000000..3d996b7
 +    readonly property int running: monitors.filter(m => !m.disabled).length
 +
 +    function where(m: var, all: var): string {
-+        if (all.length < 2)
-+            return "Monitor";
-+        const xs = [...new Set(all.map(o => o.x))].sort((a, b) => a - b);
-+        const ys = [...new Set(all.map(o => o.y))].sort((a, b) => a - b);
-+        if (xs.length === 1 && ys.length === 2)
-+            return m.y === ys[0] ? "Top monitor" : "Bottom monitor";
-+        if (xs.length === 2 && all.length === 2)
-+            return m.x === xs[0] ? "Left monitor" : "Right monitor";
-+        return `Monitor ${m.name}`;
++        return Extra.monitorName(m, all);
 +    }
 +
 +    function rates(m: var): var {
@@ -24745,6 +24737,97 @@ index c3f3f5d..91922ee 100644
 +        }
      }
  }
+diff --git a/modules/nexus/pages/services/NotificationsPage.qml b/modules/nexus/pages/services/NotificationsPage.qml
+index 3d2650b..2ee3409 100644
+--- a/modules/nexus/pages/services/NotificationsPage.qml
++++ b/modules/nexus/pages/services/NotificationsPage.qml
+@@ -1,8 +1,10 @@
+ import QtQuick
+ import QtQuick.Layouts
++import Quickshell
+ import Caelestia.Config
+ import Caelestia.I18n
+ import qs.components.controls
++import qs.services
+ import qs.modules.nexus.common
+ 
+ PageBase {
+@@ -46,6 +48,20 @@ PageBase {
+         width: root.cappedWidth
+         spacing: Tokens.spacing.extraSmall / 2
+ 
++        Variants {
++            id: monitorItems
++
++            model: Quickshell.screens
++
++            MenuItem {
++                required property ShellScreen modelData
++
++                text: Extra.monitorName(modelData, Quickshell.screens)
++                icon: "desktop_windows"
++                value: modelData.name
++            }
++        }
++
+         // Notifications
+         SectionHeader {
+             first: true
+@@ -54,6 +70,25 @@ PageBase {
+ 
+         SelectRow {
+             first: true
++            label: "Show on"
++            subtext: "Which monitor shows notifications and toasts"
++            menuItems: [allMonitors, ...monitorItems.instances]
++            active: monitorItems.instances.find(i => i.value === Extra.noticeScreen) ?? allMonitors
++            onSelected: item => {
++                Extra.noticeScreen = item.value;
++                Extra.save();
++            }
++
++            MenuItem {
++                id: allMonitors
++
++                text: "All monitors"
++                icon: "select_all"
++                value: ""
++            }
++        }
++
++        SelectRow {
+             label: Tr.tr("Show in fullscreen")
+             subtext: Tr.tr("Whether notifications appear over fullscreen apps")
+             menuItems: root.notifFullscreenItems
+diff --git a/modules/notifications/Content.qml b/modules/notifications/Content.qml
+index 94d7ea3..575bd6e 100644
+--- a/modules/notifications/Content.qml
++++ b/modules/notifications/Content.qml
+@@ -21,6 +21,15 @@ Item {
+     readonly property int padding: Tokens.padding.large
+     readonly property int clampedPadding: CUtils.clamp(padding - Config.border.thickness, 0, padding)
+ 
++    // Keeps its name while the monitor goes away
++    readonly property string screenNow: (QsWindow.window as QsWindow)?.screen?.name ?? ""
++    property string screenName
++
++    onScreenNowChanged: {
++        if (screenNow)
++            screenName = screenNow;
++    }
++
+     anchors.top: parent.top
+     anchors.bottom: parent.bottom
+     anchors.right: parent.right
+@@ -69,7 +78,7 @@ Item {
+             id: list
+ 
+             model: ScriptModel {
+-                values: Notifs.popups.filter(n => !n.closed)
++                values: Extra.noticesOn(root.screenName) ? Notifs.popups.filter(n => !n.closed) : []
+             }
+ 
+             anchors.fill: parent
 diff --git a/modules/notifications/Notification.qml b/modules/notifications/Notification.qml
 index 118cdbe..227319c 100644
 --- a/modules/notifications/Notification.qml
@@ -26372,6 +26455,35 @@ index 6cf1669..338665b 100644
 +        }
      }
  }
+diff --git a/modules/utilities/toasts/Toasts.qml b/modules/utilities/toasts/Toasts.qml
+index 4f6cef1..f8b5a20 100644
+--- a/modules/utilities/toasts/Toasts.qml
++++ b/modules/utilities/toasts/Toasts.qml
+@@ -13,6 +13,15 @@ Item {
+     readonly property int spacing: Tokens.spacing.small
+     property bool flag
+ 
++    // Keeps its name while the monitor goes away
++    readonly property string screenNow: (QsWindow.window as QsWindow)?.screen?.name ?? ""
++    property string screenName
++
++    onScreenNowChanged: {
++        if (screenNow)
++            screenName = screenNow;
++    }
++
+     function shouldShowToast(toast: Toast): bool {
+         if (!Notifs.hasFullscreen())
+             return true;
+@@ -40,6 +49,8 @@ Item {
+         model: ScriptModel {
+             values: {
+                 const toasts = [];
++                if (!Extra.noticesOn(root.screenName))
++                    return toasts;
+                 let count = 0;
+                 for (const toast of Toaster.toasts) {
+                     if (!root.shouldShowToast(toast))
 diff --git a/services/Audio.qml b/services/Audio.qml
 index c83d80a..1a389ad 100644
 --- a/services/Audio.qml
@@ -26961,10 +27073,10 @@ index 0000000..ba566f7
 +}
 diff --git a/services/Extra.qml b/services/Extra.qml
 new file mode 100644
-index 0000000..ee79b57
+index 0000000..a9a785f
 --- /dev/null
 +++ b/services/Extra.qml
-@@ -0,0 +1,793 @@
+@@ -0,0 +1,834 @@
 +pragma Singleton
 +pragma ComponentBehavior: Bound
 +
@@ -27232,6 +27344,45 @@ index 0000000..ee79b57
 +    // A copied link to a video: Parabolic can save it
 +    property string videoLink
 +    property bool askDownload: true
++
++    // The one monitor that shows notifications, or nothing for all of them
++    property string noticeScreen
++
++    function noticesOn(name: string): bool {
++        return !noticeScreen || name === noticeScreen || noticeScreenGone;
++    }
++
++    // Unplugged or off: better everywhere than nowhere. Checked a moment later, because changing the lists while a monitor goes away crashes the shell
++    property bool noticeScreenGone
++
++    onNoticeScreenChanged: screenCheck.restart()
++
++    Connections {
++        function onScreensChanged(): void {
++            screenCheck.restart();
++        }
++
++        target: Quickshell
++    }
++
++    Timer {
++        id: screenCheck
++
++        interval: 1000
++        onTriggered: root.noticeScreenGone = !!root.noticeScreen && !Quickshell.screens.some(s => s.name === root.noticeScreen)
++    }
++
++    function monitorName(m: var, all: var): string {
++        if (all.length < 2)
++            return "Monitor";
++        const xs = [...new Set(all.map(o => o.x))].sort((a, b) => a - b);
++        const ys = [...new Set(all.map(o => o.y))].sort((a, b) => a - b);
++        if (xs.length === 1 && ys.length === 2)
++            return m.y === ys[0] ? "Top monitor" : "Bottom monitor";
++        if (xs.length === 2 && all.length === 2)
++            return m.x === xs[0] ? "Left monitor" : "Right monitor";
++        return `Monitor ${m.name}`;
++    }
 +    property var linkPopup: null
 +    readonly property var videoSites: /^https?:\/\/([\w-]+\.)*(youtube\.com\/(watch|shorts|live|playlist)|youtu\.be\/|twitch\.tv\/(videos|\w+\/clip)|clips\.twitch\.tv\/|vimeo\.com\/\d|tiktok\.com\/.*\/?\w|instagram\.com\/(reel|p)\/|(x|twitter)\.com\/\w+\/status\/|soundcloud\.com\/[^\/]+\/|reddit\.com\/r\/\w+\/(comments|s)\/|v\.redd\.it\/)\S*$/i
 +
@@ -27465,7 +27616,8 @@ index 0000000..ee79b57
 +            pins: [...pins],
 +            favourites: [...favourites],
 +            tearing: tearing,
-+            askDownload: askDownload
++            askDownload: askDownload,
++            noticeScreen: noticeScreen
 +        }));
 +    }
 +
@@ -27499,6 +27651,7 @@ index 0000000..ee79b57
 +            favourites = saved.favourites;
 +            tearing = saved.tearing ?? false;
 +            askDownload = saved.askDownload ?? true;
++            noticeScreen = saved.noticeScreen ?? "";
 +        } catch (e) {} // Nothing saved yet
 +    }
 +
