@@ -66,6 +66,12 @@ hl.window_rule({
     border_size      = 0,
 })
 
+-- A fullscreen video in one of these must not switch the monitor to HDR: the screen goes black for seconds and the colours are off. Games still may
+hl.window_rule({
+    match       = { class = "(?i)(com\\.anthropic\\.claude|claude.*|chatgpt|.*discord.*|vesktop|.*firefox.*|.*(google-chrome|com\\.google\\.chrome|chromium|brave).*|spotify|com\\.spotify\\.client|com\\.github\\.rafostar\\.clapper|mpv|vlc|org\\.kde\\.(gwenview|haruna|dragonplayer))" },
+    no_auto_hdr = true,
+})
+
 
 ----------------------
 ---- Tagged rules ----
