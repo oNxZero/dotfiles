@@ -2197,13 +2197,14 @@ index 0000000..9c21cde
 +normal()
 diff --git a/assets/shot.sh b/assets/shot.sh
 new file mode 100644
-index 0000000..6881962
+index 0000000..b1c1197
 --- /dev/null
 +++ b/assets/shot.sh
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,41 @@
 +#!/bin/bash
 +# What happens with a screenshot: copy, save or text. The picture in /tmp goes away afterwards.
 +# Copied ones stay in the screenshots menu until you log out, the newest twelve
++# notify-send waits for a click on the popup, and without the time limit it would wait forever
 +pic="$2"
 +told() { # So the menu and its icon in the bar know
 +    mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/caelestia"
@@ -2218,7 +2219,7 @@ index 0000000..6881962
 +        rm -f "$pic"
 +        find "$dir" -name '*.png' -printf '%T@ %p\n' | sort -rn | tail -n +13 | cut -d' ' -f2- | tr '\n' '\0' | xargs -0r rm -f
 +        told
-+        [ "$(notify-send -a Screenshot -i "$to" -A default="Show it" "Screenshot copied" "Paste it with Ctrl+V")" = default ] && hyprctl dispatch 'hl.dsp.global("caelestia:shots")'
++        [ "$(timeout 10m notify-send -a Screenshot -i "$to" -A default="Show it" "Screenshot copied" "Paste it with Ctrl+V")" = default ] && hyprctl dispatch 'hl.dsp.global("caelestia:shots")'
 +    else # No room left there
 +        rm -f "$to"
 +        notify-send -a Screenshot -i "$pic" "Screenshot copied" "Paste it with Ctrl+V"
@@ -2237,7 +2238,7 @@ index 0000000..6881962
 +    rm -f "$pic"
 +    wl-copy --type image/png <"$to"
 +    told
-+    [ "$(notify-send -a Screenshot -i "$to" -A default="Show it" "Screenshot saved" "In Pictures/Screenshots, and copied too")" = default ] && xdg-open "$dir"
++    [ "$(timeout 10m notify-send -a Screenshot -i "$to" -A default="Show it" "Screenshot saved" "In Pictures/Screenshots, and copied too")" = default ] && xdg-open "$dir"
 +    ;;
 +text) exec bash "${0%/*}/ocr.sh" "$pic" ;;
 +esac
