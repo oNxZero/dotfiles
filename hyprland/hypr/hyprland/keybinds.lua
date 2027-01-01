@@ -83,6 +83,22 @@ create_bind("CTRL + SUPER + ALT + R", hl.dsp.exec_cmd("caelestia shell -r -d"), 
 local held -- { address, x, y (where the mouse holds it, 0 to 1), w, h, mx, my (where it was grabbed), lifted, tiled, pinned, spot }
 local follow
 
+-- What is being dragged is also in a file: Hyprland may read its settings again meanwhile (the shell does that shortly after you leave a
+-- fullscreen game) and forgets everything in here. The window would stay floating and pinned for good
+local instance = os.getenv("HYPRLAND_INSTANCE_SIGNATURE")
+local held_file = instance and (os.getenv("XDG_RUNTIME_DIR") or "/tmp") .. "/caelestia-held-" .. instance
+
+local function remember()
+    local f = held_file and io.open(held_file, "w")
+    if not f then return end
+    f:write("return {\n")
+    for k, v in pairs(held) do
+        if type(v) ~= "table" then f:write(("    %s = %s,\n"):format(k, type(v) == "string" and ("%q"):format(v) or tostring(v))) end
+    end
+    f:write("}\n")
+    f:close()
+end
+
 local function by(address)
     return address and hl.get_window("address:" .. address)
 end
@@ -222,6 +238,9 @@ local function lift()
     if held.tiled then
         held.w, held.h = math.floor(held.w * 0.85), math.floor(held.h * 0.85)
         held.spot = find_spot()
+    end
+    remember()
+    if held.tiled then
         local spot = by(held.spot)
         if spot and ws and win.workspace and ws.id == win.workspace.id and not ws.has_fullscreen then
             -- Shares its tile for a moment and then has it alone, so nothing else moves yet
@@ -256,7 +275,29 @@ local function put_down()
         if held.tiled and win and win.floating then on(held.address, "float", { action = "disable" }) end -- Shares the tile of the outline
     end
     if held and held.spot then hide_spot(held.spot) end -- and now has it alone
+    if held and held.lifted and held_file then os.remove(held_file) end
     held = nil
+end
+
+local function start_following()
+    follow = hl.timer(function()
+        if not held or not by(held.address) then
+            put_down()
+        elseif held.lifted then
+            to_mouse()
+            follow_spot()
+        else
+            local now = hl.get_cursor_pos()
+            if now and math.abs(now.x - held.mx) + math.abs(now.y - held.my) > 6 then lift() end
+        end
+    end, { timeout = 2, type = "repeat" })
+end
+
+-- The settings were read again in the middle of dragging: go on with it
+local kept, before = pcall(dofile, held_file or "")
+if kept and type(before) == "table" and before.address then
+    held = before
+    start_following()
 end
 
 local function pick_up()
@@ -269,17 +310,7 @@ local function pick_up()
         x = math.max(0.02, math.min(0.98, (mouse.x - win.at.x) / win.size.x)),
         y = math.max(0.02, math.min(0.98, (mouse.y - win.at.y) / win.size.y)),
     }
-    follow = hl.timer(function()
-        if not held or not by(held.address) then
-            put_down()
-        elseif held.lifted then
-            to_mouse()
-            follow_spot()
-        else
-            local now = hl.get_cursor_pos()
-            if now and math.abs(now.x - held.mx) + math.abs(now.y - held.my) > 6 then lift() end
-        end
-    end, { timeout = 2, type = "repeat" })
+    start_following()
 end
 
 local function go(i)
